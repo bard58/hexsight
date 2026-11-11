@@ -421,7 +421,7 @@ pub struct Shared {
     /// game then does not write the file again.
     pub history_ready: bool,
     /// The history thread reads the match list now (or waits to try again).
-    /// My games says "Reading your last 20 games…" while this is true and the list is empty.
+    /// My games says "Reading your last 20 gamesâ€¦" while this is true and the list is empty.
     pub importing: bool,
     /// The League install folder is known (the client runs, or a known place has it).
     pub league_found: bool,
@@ -733,6 +733,70 @@ pub fn start(ctx: egui::Context, keys: Keys, scan_always: bool, last_locale: Str
     }
 }
 
+/// The forced refresh of the data thread. The refresh button starts it. While it is on, the
+/// static data and the stats index download again, also when the cached file is young. It ends
+/// when both loads worked. A load that fails keeps it on, and the retry every 60 seconds is
+/// forced too. Only the data thread holds this value, so the fetch and icon threads always use
+/// the normal cache rules. A stale file counts as a load that worked: the cache gives it back
+/// when the download fails.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Refresh {
+    on: bool,
+    static_ok: bool,
+    stats_ok: bool,
+}
+
+impl Refresh {
+    /// The refresh button: both loads are due again.
+    fn start() -> Refresh {
+        Refresh {
+            on: true,
+            static_ok: false,
+            stats_ok: false,
+        }
+    }
+
+    /// Whether the cache calls of the data thread must download again.
+    fn force(self) -> bool {
+        self.on
+    }
+
+    /// Another client language: the static data is due again, with a fresh download.
+    fn locale_changed(self) -> Refresh {
+        Refresh {
+            static_ok: false,
+            ..self
+        }
+    }
+
+    /// The static data loaded.
+    fn static_loaded(self) -> Refresh {
+        Refresh {
+            static_ok: true,
+            ..self
+        }
+        .settled()
+    }
+
+    /// The stats index loaded.
+    fn stats_loaded(self) -> Refresh {
+        Refresh {
+            stats_ok: true,
+            ..self
+        }
+        .settled()
+    }
+
+    /// Off once both loads worked. Without a refresh, a load records nothing.
+    fn settled(self) -> Refresh {
+        if !self.on || (self.static_ok && self.stats_ok) {
+            Refresh::default()
+        } else {
+            self
+        }
+    }
+}
+
 /// Static data (client language) and the stats index. Runs apart from the
 /// poll thread, so slow downloads never freeze champ select. After the static
 /// data loads, it hands all augment icon URLs to `warm` once, so the first
@@ -757,7 +821,7 @@ fn data_loop(
     let mut next_stats = Instant::now();
     // The next update request. One per day, and none while the setting is off.
     let mut next_update = Instant::now();
-    let mut forced = false;
+    let mut refresh = Refresh::default();
     let mut first = true;
     let mut warmed: HashSet<String> = HashSet::new();
     loop {
@@ -772,12 +836,12 @@ fn data_loop(
             Ok(DataCmd::Locale(l)) => {
                 if l != want_loc {
                     want_loc = l;
+                    refresh = refresh.locale_changed();
                     static_retry = Instant::now();
                 }
             }
             Ok(DataCmd::Reload) => {
-                cache::force_refresh(true);
-                forced = true;
+                refresh = Refresh::start();
                 loaded_loc = None;
                 static_retry = Instant::now();
                 next_stats = Instant::now();
@@ -791,7 +855,7 @@ fn data_loop(
         }
         let now = Instant::now();
         if loaded_loc.as_deref() != Some(want_loc.as_str()) && now >= static_retry {
-            match data::load_static(&web, &want_loc) {
+            match data::load_static(&web, &want_loc, refresh.force()) {
                 Ok(sd) => {
                     let urls = sd
                         .augments
@@ -801,6 +865,7 @@ fn data_loop(
                     warm(urls.collect());
                     shared.lock().unwrap().static_data = Some(Arc::new(sd));
                     loaded_loc = Some(want_loc.clone());
+                    refresh = refresh.static_loaded();
                 }
                 Err(e) => {
                     shared.lock().unwrap().error = Some(e);
@@ -810,7 +875,7 @@ fn data_loop(
             ctx.request_repaint();
         }
         if now >= next_stats {
-            match Stats::load(&web) {
+            match Stats::load(&web, refresh.force()) {
                 Ok(st) => {
                     let mut s = shared.lock().unwrap();
                     s.stats = Some(Arc::new(st));
@@ -821,6 +886,7 @@ fn data_loop(
                     s.failed.clear();
                     s.error = None;
                     next_stats = now + Duration::from_secs(3 * 3600);
+                    refresh = refresh.stats_loaded();
                     if let Some(c) = s.my_champion {
                         let _ = want.send(c);
                     }
@@ -842,6 +908,7 @@ fn data_loop(
                 &web,
                 &update::api_url(update::REPO),
                 update::check_cache_age(),
+                false,
             );
             // A failed request is no answer: it must not clear a known update.
             let answer = update::check_answer(release.as_ref(), &update::current_version());
@@ -849,10 +916,6 @@ fn data_loop(
                 !matches!(answer, update::CheckAnswer::Newer(_)) || exe_folder_writable();
             store_found_update(&shared, answer, writable);
             ctx.request_repaint();
-        }
-        if forced && loaded_loc.is_some() && next_stats > now {
-            cache::force_refresh(false);
-            forced = false;
         }
     }
 }
@@ -2354,7 +2417,7 @@ fn icon_loop(
             continue;
         }
         tried.insert(url.clone(), Instant::now());
-        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600)) {
+        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600), false) {
             shared
                 .lock()
                 .unwrap()
@@ -2426,7 +2489,7 @@ fn history_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<His
                 ),
             };
             if done || t.tries >= limit {
-                // The sync is over (it worked, or it gave up): My games stops saying "Reading…".
+                // The sync is over (it worked, or it gave up): My games stops saying "Readingâ€¦".
                 if matches!(todo.remove(i).job, HistoryJob::Sync) {
                     shared.lock().unwrap().importing = false;
                     ctx.request_repaint();
@@ -3265,6 +3328,54 @@ fn key_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
 mod tests {
     use super::*;
     use crate::suggest::testkit;
+
+    #[test]
+    fn a_refresh_is_off_until_the_button_starts_it() {
+        assert!(!Refresh::default().force());
+        // Loads without a refresh change nothing.
+        assert_eq!(Refresh::default().static_loaded(), Refresh::default());
+        assert_eq!(Refresh::default().stats_loaded(), Refresh::default());
+        assert!(Refresh::start().force());
+    }
+
+    #[test]
+    fn a_refresh_ends_when_both_loads_worked_in_any_order() {
+        assert!(!Refresh::start().static_loaded().stats_loaded().force());
+        assert!(!Refresh::start().stats_loaded().static_loaded().force());
+    }
+
+    #[test]
+    fn a_refresh_stays_on_while_one_load_keeps_failing() {
+        // The static load works, the stats load fails again and again: no event, still forced.
+        let r = Refresh::start().static_loaded();
+        assert!(r.force());
+        let r = Refresh::start().stats_loaded();
+        assert!(r.force());
+        // The retry that works ends it.
+        assert!(!r.static_loaded().force());
+    }
+
+    #[test]
+    fn a_new_language_during_a_refresh_forces_the_static_data_again() {
+        let r = Refresh::start().static_loaded().locale_changed();
+        assert!(r.force());
+        assert!(!r.static_ok && !r.stats_ok);
+        assert!(r.stats_loaded().force());
+        assert!(!r.stats_loaded().static_loaded().force());
+    }
+
+    #[test]
+    fn a_language_change_without_a_refresh_stays_normal() {
+        assert!(!Refresh::default().locale_changed().force());
+    }
+
+    #[test]
+    fn a_second_button_press_restarts_a_running_refresh() {
+        let r = Refresh::start().static_loaded().stats_loaded();
+        assert!(!r.force());
+        let again = Refresh::start();
+        assert!(again.force() && !again.static_ok && !again.stats_ok);
+    }
 
     #[test]
     fn picks_due_follows_level() {

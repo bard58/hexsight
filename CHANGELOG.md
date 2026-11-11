@@ -7,6 +7,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 ### Fixed
 
 - Clicks on the bench, the trade buttons, "Update now" and the item set now work at once, not at the next poll. A game that ends while the client does not answer now ends correctly, so "Update now" turns on again.
+- The refresh button no longer makes the icon and image downloads ignore their cache while one data host is down.
 
 ## [0.1.5] - 2026-11-09
 

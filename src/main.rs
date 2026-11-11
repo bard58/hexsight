@@ -58,7 +58,7 @@ fn ocr_file_test(path: &str) {
         }
     ));
     let locale = std::env::var("HEXSIGHT_LOCALE").unwrap_or_else(|_| "tr_TR".into());
-    let sd = data::load_static(&cache::web_agent(), &locale).expect("static data");
+    let sd = data::load_static(&cache::web_agent(), &locale, false).expect("static data");
     let names = sd
         .augments
         .iter()

@@ -66,8 +66,8 @@ fn u(v: &Value) -> u32 {
 }
 
 /// Name and icon of each entry, by id. `None` when the file did not download.
-fn icon_list(agent: &ureq::Agent, url: &str) -> Option<HashMap<i64, Item>> {
-    let v = cache::get_json(agent, url, DAY)?;
+fn icon_list(agent: &ureq::Agent, url: &str, force: bool) -> Option<HashMap<i64, Item>> {
+    let v = cache::get_json(agent, url, DAY, force)?;
     let mut out = HashMap::new();
     for x in arr(&v) {
         if let Some(id) = x["id"].as_i64() {
@@ -181,7 +181,12 @@ pub fn live_champion(champions: &HashMap<i64, Champion>, raw: &str, name: &str) 
         .min()
 }
 
-pub fn load_static(agent: &ureq::Agent, locale: &str) -> Result<StaticData, LoadError> {
+/// `force` downloads every file again, also when the cached file is young.
+pub fn load_static(
+    agent: &ureq::Agent,
+    locale: &str,
+    force: bool,
+) -> Result<StaticData, LoadError> {
     let loc = cdragon_locale(locale);
     let mut out = StaticData::default();
 
@@ -189,6 +194,7 @@ pub fn load_static(agent: &ureq::Agent, locale: &str) -> Result<StaticData, Load
         agent,
         &format!("{CDRAGON}/{loc}/v1/champion-summary.json"),
         DAY,
+        force,
     )
     .ok_or(LoadError::Download(Key::FileChampions))?;
     out.champions = parse_champions(&champs);
@@ -199,6 +205,7 @@ pub fn load_static(agent: &ureq::Agent, locale: &str) -> Result<StaticData, Load
         agent,
         &format!("{CDRAGON}/default/v1/augment-lists.json"),
         DAY,
+        force,
     )
     .ok_or(LoadError::Download(Key::FileAugmentSet))?;
     let kiwi_names: std::collections::HashSet<String> = arr(&lists)
@@ -211,6 +218,7 @@ pub fn load_static(agent: &ureq::Agent, locale: &str) -> Result<StaticData, Load
         agent,
         &format!("{CDRAGON}/default/v1/cherry-augments.json"),
         DAY,
+        force,
     )
     .ok_or(LoadError::Download(Key::FileAugmentList))?;
     // Names in the client language are required. English names cannot match the
@@ -222,6 +230,7 @@ pub fn load_static(agent: &ureq::Agent, locale: &str) -> Result<StaticData, Load
             agent,
             &format!("{CDRAGON}/{loc}/v1/cherry-augments.json"),
             DAY,
+            force,
         )
         .ok_or_else(|| LoadError::Names(loc.clone()))?
     };
@@ -251,12 +260,16 @@ pub fn load_static(agent: &ureq::Agent, locale: &str) -> Result<StaticData, Load
     }
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
-    let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY)
+    let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
         .ok_or(LoadError::Download(Key::FileItems))?;
     (out.items, out.item_info) = parse_items(&item_file);
     // The spell names are an extra. Without them the spell card stays away, and the rest works.
-    out.spells =
-        icon_list(agent, &format!("{CDRAGON}/{loc}/v1/summoner-spells.json")).unwrap_or_default();
+    out.spells = icon_list(
+        agent,
+        &format!("{CDRAGON}/{loc}/v1/summoner-spells.json"),
+        force,
+    )
+    .unwrap_or_default();
     Ok(out)
 }
 
@@ -300,20 +313,21 @@ impl Stats {
         version_date(&self.data_path)
     }
 
-    pub fn load(agent: &ureq::Agent) -> Result<Stats, LoadError> {
-        match Self::load_aramkit(agent) {
+    /// `force` downloads the index files again, also when the cached file is young.
+    pub fn load(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
+        match Self::load_aramkit(agent, force) {
             Ok(s) => Ok(s),
-            Err(e1) => {
-                Self::load_aramhex(agent).map_err(|e2| LoadError::Both(Box::new(e1), Box::new(e2)))
-            }
+            Err(e1) => Self::load_aramhex(agent, force)
+                .map_err(|e2| LoadError::Both(Box::new(e1), Box::new(e2))),
         }
     }
 
-    fn load_aramkit(agent: &ureq::Agent) -> Result<Stats, LoadError> {
+    fn load_aramkit(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
         let idx = cache::get_json(
             agent,
             &format!("{ARAMKIT}/data/versions.json"),
             Duration::from_secs(1800),
+            force,
         )
         .ok_or(LoadError::Download(Key::FileAramkitIndex))?;
         // The index must name the newest version and the path of its data.
@@ -328,6 +342,7 @@ impl Stats {
             agent,
             &format!("{ARAMKIT}/{data_path}/stats/all/champion-rankings.json"),
             STATS_AGE,
+            force,
         )
         .ok_or(LoadError::Download(Key::FileAramkitChampions))?;
         let mut champions = HashMap::new();
@@ -354,22 +369,29 @@ impl Stats {
         })
     }
 
-    fn load_aramhex(agent: &ureq::Agent) -> Result<Stats, LoadError> {
+    fn load_aramhex(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
         let latest = cache::get_json(
             agent,
             &format!("{ARAMHEX}/latest.json"),
             Duration::from_secs(1800),
+            force,
         )
         .ok_or(LoadError::Download(Key::FileAramhexIndex))?;
         let path = latest["path"]
             .as_str()
             .ok_or(LoadError::Invalid(Key::FileAramhexIndex))?;
-        let heroes = cache::get_json(agent, &format!("{ARAMHEX}/{path}/heroes.json"), STATS_AGE)
-            .ok_or(LoadError::Download(Key::FileAramhexChampions))?;
+        let heroes = cache::get_json(
+            agent,
+            &format!("{ARAMHEX}/{path}/heroes.json"),
+            STATS_AGE,
+            force,
+        )
+        .ok_or(LoadError::Download(Key::FileAramhexChampions))?;
         let table = cache::get_json(
             agent,
             &format!("{ARAMHEX}/{path}/hero_augments.json"),
             STATS_AGE,
+            force,
         )
         .ok_or(LoadError::Download(Key::FileAramhexAugments))?;
         let mut champions = HashMap::new();
@@ -414,7 +436,7 @@ impl Stats {
             "{ARAMKIT}/{}/stats/all/champion-details/{id}.json",
             self.data_path
         );
-        match cache::get_json_why(agent, &url, STATS_AGE) {
+        match cache::get_json_why(agent, &url, STATS_AGE, false) {
             Ok(d) => Ok(kit_champion(&d)),
             Err(f) => Err(no_stats(f.why, self.champions.contains_key(&id))),
         }

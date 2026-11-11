@@ -4,11 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
-
-/// When on, no cached file is fresh. Set it with `force_refresh`.
-static FORCE: AtomicBool = AtomicBool::new(false);
 
 /// The name this app had before it became Hexsight. Its data folder
 /// `%LOCALAPPDATA%\Augur` moves to the new one at the first start. Legacy name, keep it.
@@ -252,13 +248,6 @@ pub fn user_agent() -> String {
     format!("Hexsight/0.1 (+https://github.com/{})", crate::update::REPO)
 }
 
-/// Turn the forced refresh on or off. While it is on, `get` and `get_json`
-/// download again, even when the cached file is young. When the download
-/// fails, they still return the stale file.
-pub fn force_refresh(on: bool) {
-    FORCE.store(on, Ordering::Relaxed);
-}
-
 /// Delete the cache files that are older than `max_age`. Ignore errors.
 pub fn cleanup(max_age: Duration) {
     let Ok(entries) = std::fs::read_dir(dir()) else {
@@ -391,16 +380,10 @@ fn get_checked(
     agent: &ureq::Agent,
     url: &str,
     max_age: Duration,
+    force: bool,
     valid: impl Fn(&[u8]) -> bool,
 ) -> Result<Vec<u8>, Failure> {
-    let got = get_in(
-        &dir(),
-        agent,
-        url,
-        max_age,
-        FORCE.load(Ordering::Relaxed),
-        valid,
-    );
+    let got = get_in(&dir(), agent, url, max_age, force, valid);
     if let Some(f) = &got.failed {
         log_failure(url, f);
     }
@@ -476,16 +459,23 @@ fn get_in(
 }
 
 /// Return cached bytes when younger than `max_age`. Else download and store.
+/// With `force`, download again even when the cached file is young. Only the
+/// caller that asks for it is forced: no other thread sees the flag.
 /// A body that fails the `valid_body` check is not stored. It counts as a
 /// failed download. After a failed download, return stale bytes when they
 /// exist and pass the check.
-pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration) -> Option<Vec<u8>> {
-    get_checked(agent, url, max_age, |b| valid_body(url, b, false)).ok()
+pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration, force: bool) -> Option<Vec<u8>> {
+    get_checked(agent, url, max_age, force, |b| valid_body(url, b, false)).ok()
 }
 
 /// Like `get`. The bytes must also parse as JSON.
-pub fn get_json(agent: &ureq::Agent, url: &str, max_age: Duration) -> Option<serde_json::Value> {
-    get_json_why(agent, url, max_age).ok()
+pub fn get_json(
+    agent: &ureq::Agent,
+    url: &str,
+    max_age: Duration,
+    force: bool,
+) -> Option<serde_json::Value> {
+    get_json_why(agent, url, max_age, force).ok()
 }
 
 /// Like `get_json`, with the reason when no file came.
@@ -493,8 +483,9 @@ pub fn get_json_why(
     agent: &ureq::Agent,
     url: &str,
     max_age: Duration,
+    force: bool,
 ) -> Result<serde_json::Value, Failure> {
-    let bytes = get_checked(agent, url, max_age, |b| valid_body(url, b, true))?;
+    let bytes = get_checked(agent, url, max_age, force, |b| valid_body(url, b, true))?;
     serde_json::from_slice(&bytes).map_err(|_| {
         let f = Failure {
             why: Fail::Invalid,
@@ -890,6 +881,25 @@ mod tests {
                 .as_deref(),
             Some(DETAILS)
         );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn only_the_forced_call_tries_the_network_for_a_fresh_file() {
+        let folder = temp_base("force-scope");
+        let url = offline_url();
+        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
+        let agent = web_agent();
+        // A normal call answers from the fresh file and starts no download.
+        let normal = get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url));
+        assert!(normal.failed.is_none());
+        // A forced call tries the download. It fails here, and the file still answers.
+        let forced = get_in(&folder, &agent, &url, STATS_AGE, true, json_ok(&url));
+        assert!(forced.failed.is_some());
+        assert_eq!(forced.bytes.as_deref(), Some(DETAILS));
+        // The next normal call is not affected: nothing global remembers the force.
+        let after = get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url));
+        assert!(after.failed.is_none());
         let _ = std::fs::remove_dir_all(&folder);
     }
 
