@@ -221,10 +221,14 @@ impl ShopSets {
         }
     }
 
-    /// When the next try of a failed write is due. `None` when none waits.
-    pub fn retry_at(self) -> Option<Instant> {
+    /// When the next try of a failed write of `champion` is due. `None` when none waits.
+    pub fn retry_at(self, champion: i64) -> Option<Instant> {
         match self {
-            ShopSets::Failed { tries, at, .. } if tries < SETS_MAX_TRIES => Some(at + SETS_RETRY),
+            ShopSets::Failed {
+                champion: c,
+                tries,
+                at,
+            } if c == champion && tries < SETS_MAX_TRIES => Some(at + SETS_RETRY),
             _ => None,
         }
     }
@@ -4641,7 +4645,7 @@ WindowMode=2
         assert_eq!(s.written(), Some(7));
         assert!(!s.due(7, t));
         assert!(s.due(3, t));
-        assert_eq!(s.retry_at(), None);
+        assert_eq!(s.retry_at(7), None);
     }
 
     #[test]
@@ -4660,7 +4664,9 @@ WindowMode=2
         // The pause first, then the same champion is due again.
         assert!(!s.due(7, t));
         assert!(!s.due(7, t + SETS_RETRY - Duration::from_millis(1)));
-        assert_eq!(s.retry_at(), Some(t + SETS_RETRY));
+        assert_eq!(s.retry_at(7), Some(t + SETS_RETRY));
+        // A retry waits for its own champion only.
+        assert_eq!(s.retry_at(3), None);
         assert!(s.due(7, t + SETS_RETRY));
         // The second ask counts, and a second failure waits again.
         let t2 = t + SETS_RETRY;
@@ -4705,7 +4711,7 @@ WindowMode=2
         }
         // No more tries, and no wake-up for one, however long the wait.
         assert!(!s.due(7, t + Duration::from_secs(3600)));
-        assert_eq!(s.retry_at(), None);
+        assert_eq!(s.retry_at(7), None);
         // Another champion in the same champ select starts new.
         assert!(s.due(8, t));
         assert_eq!(

@@ -1232,6 +1232,29 @@ fn item_set_due(
     sets.due(c, now).then_some(c)
 }
 
+/// When the window wakes up for the next try of a failed write, or `None`. Only while a try
+/// would run then: the same conditions as `item_set_due`. Otherwise a try that is due but not
+/// allowed (the data of a new champion loads) would repaint every frame.
+fn item_set_retry_at(
+    on: bool,
+    phase: Phase,
+    queue: Option<i64>,
+    mine: Option<i64>,
+    ready: bool,
+    sets: worker::ShopSets,
+) -> Option<std::time::Instant> {
+    let c = item_set_due(
+        on,
+        phase,
+        queue,
+        mine,
+        ready,
+        worker::ShopSets::None,
+        std::time::Instant::now(),
+    )?;
+    sets.retry_at(c)
+}
+
 /// The newest saved game, when it is not the one that was newest before the
 /// game ended (`seen`). The history thread saves a game some seconds after it ends.
 fn fresh_game(history: &[Game], seen: Option<i64>) -> Option<&Game> {
@@ -3356,11 +3379,15 @@ impl eframe::App for App {
                 s.shop_sets = s.shop_sets.clear_started();
                 let _ = self.h.cmd.send(Cmd::ClearItemSets);
             }
-            // After a failed write, wake up once when the next try is due. Only in a champ select.
-            if self.settings.item_sets
-                && phase == Phase::ChampSelect
-                && let Some(at) = s.shop_sets.retry_at()
-            {
+            // After a failed write, wake up once when the next try is due.
+            if let Some(at) = item_set_retry_at(
+                self.settings.item_sets,
+                phase,
+                queue,
+                mine,
+                ready,
+                s.shop_sets,
+            ) {
                 ctx.request_repaint_after(at.saturating_duration_since(now));
             }
         }
@@ -12122,6 +12149,28 @@ mod tests {
             item_set_due(true, Phase::ChampSelect, Some(2400), None, true, none, now),
             None
         );
+    }
+
+    #[test]
+    fn the_retry_of_the_item_sets_wakes_up_only_when_a_try_can_run() {
+        let at = std::time::Instant::now();
+        let failed = |c: i64| worker::ShopSets::Failed {
+            champion: c,
+            tries: 1,
+            at,
+        };
+        let wake = |on: bool, phase: Phase, queue: i64, mine: i64, ready: bool, c: i64| {
+            item_set_retry_at(on, phase, Some(queue), Some(mine), ready, failed(c))
+        };
+        let next = Some(at + worker::SETS_RETRY);
+        assert_eq!(wake(true, Phase::ChampSelect, 2400, 7, true, 7), next);
+        // Not ready (the data of a new champion loads), off, another phase or mode: no wake-up.
+        assert_eq!(wake(true, Phase::ChampSelect, 2400, 7, false, 7), None);
+        assert_eq!(wake(false, Phase::ChampSelect, 2400, 7, true, 7), None);
+        assert_eq!(wake(true, Phase::InGame, 2400, 7, true, 7), None);
+        assert_eq!(wake(true, Phase::ChampSelect, 450, 7, true, 7), None);
+        // The failed write is for another champion than the one picked now.
+        assert_eq!(wake(true, Phase::ChampSelect, 2400, 8, true, 7), None);
     }
 
     #[test]
