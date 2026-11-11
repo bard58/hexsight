@@ -539,9 +539,6 @@ pub struct App {
     last_phase: Phase,
     seen_overlay: u32,
     seen_lock: u32,
-    item_set_for: Option<i64>,
-    /// The item sets of Hexsight were deleted for the setting that is off.
-    item_sets_cleared: bool,
     hwnd: Option<isize>,
     /// The old exe of an update was deleted, or there is none to delete.
     old_exe_cleaned: bool,
@@ -1218,20 +1215,21 @@ fn best_swap_parts(lang: Lang, theirs: &str, yours: &str) -> [String; 4] {
 }
 
 /// The champion whose item sets the window asks for now, or `None`. Once per
-/// champion in a Mayhem champ select, and only when the data is `ready` (the
-/// stats of the champion and the static data): before that, the worker could
-/// not write the sets.
+/// champion in a Mayhem champ select (again after a failed write, see
+/// `ShopSets::due`), and only when the data is `ready` (the stats of the
+/// champion and the static data): before that, the worker could not write the sets.
 fn item_set_due(
     on: bool,
     phase: Phase,
     queue: Option<i64>,
     mine: Option<i64>,
     ready: bool,
-    asked: Option<i64>,
+    sets: worker::ShopSets,
+    now: std::time::Instant,
 ) -> Option<i64> {
     let c = mine
         .filter(|_| on && ready && phase == Phase::ChampSelect && queue.is_some_and(is_mayhem))?;
-    (asked != Some(c)).then_some(c)
+    sets.due(c, now).then_some(c)
 }
 
 /// The newest saved game, when it is not the one that was newest before the
@@ -2826,7 +2824,7 @@ struct View {
     /// Pick screens that closed in this game.
     picks_done: usize,
     /// The item sets of this champion are in the shop folder.
-    item_sets_for: Option<i64>,
+    sets_written: Option<i64>,
     /// The tag of a newer release (for example "v0.2.0"). `None` when this build is
     /// current, or the setting "Check for new versions" is off.
     update: Option<String>,
@@ -2933,8 +2931,6 @@ impl App {
             last_phase: Phase::Offline,
             seen_overlay: 0,
             seen_lock: 0,
-            item_set_for: None,
-            item_sets_cleared: false,
             hwnd,
             old_exe_cleaned: false,
             started: std::time::Instant::now(),
@@ -3307,11 +3303,10 @@ impl eframe::App for App {
                 if champ_select_resets_page(queue) {
                     self.page = Page::Main;
                 }
-                self.item_set_for = None;
-                // A clear that did not run or failed gets one more try in this champ select.
-                if std::mem::take(&mut self.h.shared.lock().unwrap().item_sets_clear_failed) {
-                    self.item_sets_cleared = false;
-                }
+                // The sets of the last champ select are forgotten. A clear that failed gets one more try.
+                let mut s = self.h.shared.lock().unwrap();
+                s.shop_sets = s.shop_sets.new_champ_select();
+                drop(s);
                 // A hidden (minimized) window comes back: `show_no_activate` restores it without
                 // taking the focus. Not in a queue without a bench (Ranked, Normal).
                 if raises_on_champ_select(self.settings.show_on_champ_select, self.overlay, queue)
@@ -3334,28 +3329,40 @@ impl eframe::App for App {
         }
         // Item sets for the shop: once per champion in a Mayhem champ select, after the data loaded.
         let ready = mine_details.is_some() && static_loaded;
-        if let (Some(c), Some(d)) = (
-            item_set_due(
-                self.settings.item_sets,
-                phase,
-                queue,
-                mine,
-                ready,
-                self.item_set_for,
-            ),
-            mine_details.clone(),
-        ) {
-            self.item_set_for = Some(c);
-            let _ = self
-                .h
-                .cmd
-                .send(Cmd::WriteItemSet(c, d, self.settings.tiers_only));
-        }
-        // With the setting off, no file of ours stays in the shop folder. Once per run
-        // is enough for files from an older run. The switch itself deletes at once.
-        if !self.settings.item_sets && !self.item_sets_cleared && phase == Phase::ChampSelect {
-            self.item_sets_cleared = true;
-            let _ = self.h.cmd.send(Cmd::ClearItemSets);
+        {
+            let now = std::time::Instant::now();
+            let mut s = self.h.shared.lock().unwrap();
+            if let (Some(c), Some(d)) = (
+                item_set_due(
+                    self.settings.item_sets,
+                    phase,
+                    queue,
+                    mine,
+                    ready,
+                    s.shop_sets,
+                    now,
+                ),
+                mine_details.clone(),
+            ) {
+                s.shop_sets = s.shop_sets.ask(c);
+                let _ = self
+                    .h
+                    .cmd
+                    .send(Cmd::WriteItemSet(c, d, self.settings.tiers_only));
+            }
+            // With the setting off, no file of ours stays in the shop folder. One clear per
+            // champ select is enough for files from an older run. The switch itself deletes at once.
+            if !self.settings.item_sets && s.shop_sets.clear_due() && phase == Phase::ChampSelect {
+                s.shop_sets = s.shop_sets.clear_started();
+                let _ = self.h.cmd.send(Cmd::ClearItemSets);
+            }
+            // After a failed write, wake up once when the next try is due. Only in a champ select.
+            if self.settings.item_sets
+                && phase == Phase::ChampSelect
+                && let Some(at) = s.shop_sets.retry_at()
+            {
+                ctx.request_repaint_after(at.saturating_duration_since(now));
+            }
         }
 
         if std::mem::take(&mut self.debug_overlay) {
@@ -3524,7 +3531,7 @@ impl eframe::App for App {
                 capture: self.debug_capture.unwrap_or(s.capture),
                 level: s.live.level,
                 picks_done: s.picks_done,
-                item_sets_for: s.item_sets_for,
+                sets_written: s.shop_sets.written(),
                 update: s.update.clone().filter(|_| self.settings.check_updates),
                 update_state: s.update_state.clone(),
                 update_blocked: update::update_allowed(s.phase, s.game_window, s.live.level, false)
@@ -4290,7 +4297,7 @@ impl App {
                 self.team_card(ui, v);
                 self.spells_card(ui, v);
                 // The note at the right of the header says that the sets are in the shop.
-                let shop = (v.mine.is_some() && v.item_sets_for == v.mine)
+                let shop = (v.mine.is_some() && v.sets_written == v.mine)
                     .then(|| format!("{} {}", glyph::CHECK, lang.t(Key::ShopReady)));
                 section_note(
                     ui,
@@ -6353,11 +6360,12 @@ impl App {
                     ) {
                         if self.settings.item_sets {
                             // Write the sets again in the next champ select.
-                            self.item_set_for = None;
-                            self.item_sets_cleared = false;
+                            let mut s = self.h.shared.lock().unwrap();
+                            s.shop_sets = s.shop_sets.switch_on();
                         } else {
+                            let mut s = self.h.shared.lock().unwrap();
+                            s.shop_sets = s.shop_sets.switch_off();
                             let _ = self.h.cmd.send(Cmd::ClearItemSets);
-                            self.item_sets_cleared = true;
                         }
                         changed = true;
                     }
@@ -10944,7 +10952,7 @@ mod tests {
             capture: CaptureHealth::Fine,
             level: 7,
             picks_done: 1,
-            item_sets_for: None,
+            sets_written: None,
             update: None,
             update_state: update::UpdateState::Idle,
             update_blocked: false,
@@ -11349,7 +11357,7 @@ mod tests {
             cs: Some(champ_select(n, trades)),
             stats: Some(select_stats()),
             offer: None,
-            item_sets_for: Some(1),
+            sets_written: Some(1),
             ..base()
         };
         // The worst first-run card: every check needs the player, and the question about Windows.
@@ -11418,7 +11426,7 @@ mod tests {
                 details: None,
                 stats: Some(select_stats()),
                 offer: None,
-                item_sets_for: Some(1),
+                sets_written: Some(1),
                 ..base()
             };
             views.push((format!("champ select, {n} offered champions"), first_step));
@@ -12054,47 +12062,86 @@ mod tests {
 
     #[test]
     fn the_item_sets_wait_for_the_data() {
-        let due = |ready: bool, asked: Option<i64>| {
-            item_set_due(true, Phase::ChampSelect, Some(2400), Some(7), ready, asked)
+        let now = std::time::Instant::now();
+        let asked = |c: i64| worker::ShopSets::Asked {
+            champion: c,
+            tries: 1,
+        };
+        let none = worker::ShopSets::None;
+        let due = |ready: bool, sets: worker::ShopSets| {
+            item_set_due(
+                true,
+                Phase::ChampSelect,
+                Some(2400),
+                Some(7),
+                ready,
+                sets,
+                now,
+            )
         };
         // While the data loads, nothing is asked, so no "League not found" shows.
-        assert_eq!(due(false, None), None);
+        assert_eq!(due(false, none), None);
         // Once the data is there: once per champion.
-        assert_eq!(due(true, None), Some(7));
-        assert_eq!(due(true, Some(7)), None);
-        assert_eq!(due(true, Some(3)), Some(7));
+        assert_eq!(due(true, none), Some(7));
+        assert_eq!(due(true, asked(7)), None);
+        assert_eq!(due(true, asked(3)), Some(7));
         // Off, another phase, another mode, or no champion: nothing.
         assert_eq!(
-            item_set_due(false, Phase::ChampSelect, Some(2400), Some(7), true, None),
+            item_set_due(
+                false,
+                Phase::ChampSelect,
+                Some(2400),
+                Some(7),
+                true,
+                none,
+                now
+            ),
             None
         );
         assert_eq!(
-            item_set_due(true, Phase::InGame, Some(2400), Some(7), true, None),
+            item_set_due(true, Phase::InGame, Some(2400), Some(7), true, none, now),
             None
         );
         assert_eq!(
-            item_set_due(true, Phase::ChampSelect, Some(450), Some(7), true, None),
+            item_set_due(
+                true,
+                Phase::ChampSelect,
+                Some(450),
+                Some(7),
+                true,
+                none,
+                now
+            ),
             None
         );
         assert_eq!(
-            item_set_due(true, Phase::ChampSelect, None, Some(7), true, None),
+            item_set_due(true, Phase::ChampSelect, None, Some(7), true, none, now),
             None
         );
         assert_eq!(
-            item_set_due(true, Phase::ChampSelect, Some(2400), None, true, None),
+            item_set_due(true, Phase::ChampSelect, Some(2400), None, true, none, now),
             None
         );
     }
 
     #[test]
     fn no_item_sets_are_due_while_the_session_names_no_champion() {
+        let now = std::time::Instant::now();
         // The last game was Swain (50). A new champ select starts, and the session says champion 0.
         let picked = worker::keep_picked(Phase::ChampSelect, Some(0), None);
         let mine = worker::next_champion(Phase::ChampSelect, true, true, picked, Some(50));
         assert_eq!(mine, None);
         // The data is there (Swain's stats and the static data), and the setting is on: still nothing is asked.
         assert_eq!(
-            item_set_due(true, Phase::ChampSelect, Some(2400), mine, true, None),
+            item_set_due(
+                true,
+                Phase::ChampSelect,
+                Some(2400),
+                mine,
+                true,
+                worker::ShopSets::None,
+                now
+            ),
             None
         );
         // Also when the first pass could not read the session.
@@ -12109,11 +12156,30 @@ mod tests {
         let picked = worker::keep_picked(Phase::ChampSelect, Some(164), picked);
         let mine = worker::next_champion(Phase::ChampSelect, false, true, picked, mine);
         assert_eq!(
-            item_set_due(true, Phase::ChampSelect, Some(2400), mine, true, None),
+            item_set_due(
+                true,
+                Phase::ChampSelect,
+                Some(2400),
+                mine,
+                true,
+                worker::ShopSets::None,
+                now
+            ),
             Some(164)
         );
         assert_eq!(
-            item_set_due(true, Phase::ChampSelect, Some(2400), mine, true, Some(164)),
+            item_set_due(
+                true,
+                Phase::ChampSelect,
+                Some(2400),
+                mine,
+                true,
+                worker::ShopSets::Asked {
+                    champion: 164,
+                    tries: 1
+                },
+                now
+            ),
             None
         );
     }
@@ -12159,7 +12225,7 @@ mod tests {
             choices,
             ..Default::default()
         };
-        // `item_sets_for` and the details still name Swain of the game before.
+        // `sets_written` and the details still name Swain of the game before.
         View {
             phase: Phase::ChampSelect,
             cs: Some(cs),
@@ -12168,7 +12234,7 @@ mod tests {
             stats: Some(Arc::new(stats)),
             details: None,
             offer: None,
-            item_sets_for: Some(50),
+            sets_written: Some(50),
             ..pick_view()
         }
     }
@@ -12286,7 +12352,7 @@ mod tests {
             cs: Some(champ_select(3, 0)),
             mine: Some(1),
             details: Some(details),
-            item_sets_for: Some(1),
+            sets_written: Some(1),
             ..View {
                 sd: Some(sd),
                 stats: Some(select_stats()),
@@ -16419,12 +16485,12 @@ mod tests {
             builds,
             ..(*pick_view().details.unwrap()).clone()
         });
-        // The sets are in the shop (item_sets_for == mine): the old check mark at the end of the first row is gone.
+        // The sets are in the shop (sets_written == mine): the old check mark at the end of the first row is gone.
         let v = View {
             phase: Phase::ChampSelect,
             sd: Some(sd),
             details: Some(details),
-            item_sets_for: Some(1),
+            sets_written: Some(1),
             offer: None,
             ..pick_view()
         };
@@ -16651,7 +16717,7 @@ mod tests {
             capture: v.capture,
             level: v.level,
             picks_done: v.picks_done,
-            item_sets_for: v.item_sets_for,
+            sets_written: v.sets_written,
             update: v.update.clone(),
             update_state: v.update_state.clone(),
             update_blocked: v.update_blocked,
@@ -18588,7 +18654,7 @@ mod tests {
             details: Some(details.clone()),
             stats: Some(select_stats()),
             offer: None,
-            item_sets_for: Some(1),
+            sets_written: Some(1),
             ..pick_view()
         };
         let frame_meshes = |v: &View, monitor_h: f32| {

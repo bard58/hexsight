@@ -166,6 +166,142 @@ pub enum ChampSource {
     LiveClient,
 }
 
+/// How many times the window writes the item sets of one champion in a champ select.
+pub const SETS_MAX_TRIES: u8 = 3;
+/// The pause after a failed write, before the window tries again.
+pub const SETS_RETRY: Duration = Duration::from_secs(5);
+
+/// The item sets of the shop folder. One value holds what the window asked, what the worker
+/// answered, and what a clear did. The window and the worker both change it under the `Shared`
+/// lock, only through the methods below.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum ShopSets {
+    /// Nothing asked in this champ select.
+    #[default]
+    None,
+    /// The window asked the worker to write the sets of this champion. `tries` counts the asks.
+    Asked { champion: i64, tries: u8 },
+    /// The sets of this champion are in the shop folder.
+    Written(i64),
+    /// The last write failed at `at`. The window may try again after `SETS_RETRY`.
+    Failed {
+        champion: i64,
+        tries: u8,
+        at: Instant,
+    },
+    /// The worker deletes our sets (the setting is off).
+    Clearing,
+    /// Our sets are deleted.
+    Cleared,
+    /// The last clear did not run (no League folder yet) or failed. The next champ select tries again.
+    ClearFailed,
+}
+
+impl ShopSets {
+    /// The champion whose sets are in the shop now.
+    pub fn written(self) -> Option<i64> {
+        match self {
+            ShopSets::Written(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Whether the window should ask for the sets of `champion` at `now`. A new champion always
+    /// qualifies. After a failed write the same champion qualifies again after `SETS_RETRY`, up to
+    /// `SETS_MAX_TRIES` asks.
+    pub fn due(self, champion: i64, now: Instant) -> bool {
+        match self {
+            ShopSets::Asked { champion: c, .. } | ShopSets::Written(c) => c != champion,
+            ShopSets::Failed {
+                champion: c,
+                tries,
+                at,
+            } => c != champion || (tries < SETS_MAX_TRIES && now >= at + SETS_RETRY),
+            ShopSets::None | ShopSets::Clearing | ShopSets::Cleared | ShopSets::ClearFailed => true,
+        }
+    }
+
+    /// When the next try of a failed write is due. `None` when none waits.
+    pub fn retry_at(self) -> Option<Instant> {
+        match self {
+            ShopSets::Failed { tries, at, .. } if tries < SETS_MAX_TRIES => Some(at + SETS_RETRY),
+            _ => None,
+        }
+    }
+
+    /// The window sends `Cmd::WriteItemSet` for `champion`.
+    pub fn ask(self, champion: i64) -> ShopSets {
+        let tries = match self {
+            ShopSets::Failed {
+                champion: c, tries, ..
+            } if c == champion => tries,
+            _ => 0,
+        };
+        ShopSets::Asked {
+            champion,
+            tries: tries.saturating_add(1),
+        }
+    }
+
+    /// The worker finished the write for `champion`. An answer for a champion that is no longer
+    /// asked (the setting went off, a new champ select) changes nothing.
+    pub fn write_done(self, champion: i64, ok: bool, now: Instant) -> ShopSets {
+        match self {
+            ShopSets::Asked { champion: c, tries } if c == champion => {
+                if ok {
+                    ShopSets::Written(champion)
+                } else {
+                    ShopSets::Failed {
+                        champion,
+                        tries,
+                        at: now,
+                    }
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// A new champ select starts. Sets of the last one are forgotten, and a clear that failed
+    /// gets one more try. A clear that runs or is done stays as it is.
+    pub fn new_champ_select(self) -> ShopSets {
+        match self {
+            ShopSets::Clearing | ShopSets::Cleared => self,
+            _ => ShopSets::None,
+        }
+    }
+
+    /// The setting goes on: write again in the next champ select.
+    pub fn switch_on(self) -> ShopSets {
+        ShopSets::None
+    }
+
+    /// The setting goes off and the window sends `Cmd::ClearItemSets` at once.
+    pub fn switch_off(self) -> ShopSets {
+        ShopSets::Clearing
+    }
+
+    /// With the setting off, the window sends one clear in a champ select that has none yet
+    /// (for files of an older run).
+    pub fn clear_due(self) -> bool {
+        self == ShopSets::None
+    }
+
+    /// The window sends `Cmd::ClearItemSets`.
+    pub fn clear_started(self) -> ShopSets {
+        ShopSets::Clearing
+    }
+
+    /// The worker finished a clear. After the setting went on again, the answer changes nothing.
+    pub fn clear_done(self, ok: bool) -> ShopSets {
+        match self {
+            ShopSets::Clearing if ok => ShopSets::Cleared,
+            ShopSets::Clearing => ShopSets::ClearFailed,
+            other => other,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Shared {
     pub phase: Phase,
@@ -210,12 +346,8 @@ pub struct Shared {
     pub picks_done: usize,
     /// The wait gave up on a pick screen in this game, so `picks_done` is a guess.
     pub picks_guessed: bool,
-    /// The champion whose item sets are in the League folder now. `None` when
-    /// none are: the setting is off, the write failed, or the folder is unknown.
-    pub item_sets_for: Option<i64>,
-    /// The last clear of the item sets did not run (no League folder yet) or
-    /// failed. The window tries again in the next champ select.
-    pub item_sets_clear_failed: bool,
+    /// The item sets in the League folder: asked, written, failed, or cleared.
+    pub shop_sets: ShopSets,
     /// A note for the Settings page and the overlay (a key, so it follows the language).
     pub ocr_note: Option<Key>,
     pub scan_always: bool,
@@ -1538,12 +1670,9 @@ fn handle_cmd(
             };
             // The build card shows a success (a check mark and a line), so it needs no toast.
             let mut s = shared.lock().unwrap();
-            match r {
-                Ok(_) => s.item_sets_for = Some(id),
-                Err(e) => {
-                    s.item_sets_for = None;
-                    s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
-                }
+            s.shop_sets = s.shop_sets.write_done(id, r.is_ok(), Instant::now());
+            if let Err(e) = r {
+                s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
             }
             drop(s);
             ctx.request_repaint();
@@ -1573,12 +1702,11 @@ fn handle_cmd(
             ctx.request_repaint();
         }
         Cmd::ClearItemSets => {
-            shared.lock().unwrap().item_sets_for = None;
             ctx.request_repaint();
             // The folder may not be known yet. That is no error to show, but the window must try again later.
             let result = lcu.install_dir().map(crate::itemset::clear);
             let mut s = shared.lock().unwrap();
-            s.item_sets_clear_failed = !matches!(result, Some(Ok(())));
+            s.shop_sets = s.shop_sets.clear_done(matches!(result, Some(Ok(()))));
             if let Some(Err(e)) = result {
                 let lang = s.lang;
                 s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
@@ -4488,5 +4616,173 @@ WindowMode=2
         let r = wait_cmds(&rx, start, |_| {});
         assert_eq!(r, Waited::Closed);
         assert!(start.elapsed() < TEST_WAIT);
+    }
+
+    // ---- The shop item sets.
+
+    #[test]
+    fn shop_sets_write_once_per_champion() {
+        let t = Instant::now();
+        let s = ShopSets::None;
+        assert!(s.due(7, t));
+        let s = s.ask(7);
+        assert_eq!(
+            s,
+            ShopSets::Asked {
+                champion: 7,
+                tries: 1
+            }
+        );
+        // While the write runs, and after it worked: not again. A new champion: again.
+        assert!(!s.due(7, t));
+        assert!(s.due(3, t));
+        let s = s.write_done(7, true, t);
+        assert_eq!(s, ShopSets::Written(7));
+        assert_eq!(s.written(), Some(7));
+        assert!(!s.due(7, t));
+        assert!(s.due(3, t));
+        assert_eq!(s.retry_at(), None);
+    }
+
+    #[test]
+    fn shop_sets_try_again_after_a_failed_write() {
+        let t = Instant::now();
+        let s = ShopSets::None.ask(7).write_done(7, false, t);
+        assert_eq!(
+            s,
+            ShopSets::Failed {
+                champion: 7,
+                tries: 1,
+                at: t
+            }
+        );
+        assert_eq!(s.written(), None);
+        // The pause first, then the same champion is due again.
+        assert!(!s.due(7, t));
+        assert!(!s.due(7, t + SETS_RETRY - Duration::from_millis(1)));
+        assert_eq!(s.retry_at(), Some(t + SETS_RETRY));
+        assert!(s.due(7, t + SETS_RETRY));
+        // The second ask counts, and a second failure waits again.
+        let t2 = t + SETS_RETRY;
+        let s = s.ask(7);
+        assert_eq!(
+            s,
+            ShopSets::Asked {
+                champion: 7,
+                tries: 2
+            }
+        );
+        let s = s.write_done(7, false, t2);
+        assert_eq!(
+            s,
+            ShopSets::Failed {
+                champion: 7,
+                tries: 2,
+                at: t2
+            }
+        );
+        // The retry that works ends it.
+        let s = s.ask(7).write_done(7, true, t2 + SETS_RETRY);
+        assert_eq!(s, ShopSets::Written(7));
+    }
+
+    #[test]
+    fn shop_sets_stop_after_the_cap() {
+        let mut t = Instant::now();
+        let mut s = ShopSets::None;
+        for n in 1..=SETS_MAX_TRIES {
+            assert!(s.due(7, t));
+            s = s.ask(7).write_done(7, false, t);
+            assert_eq!(
+                s,
+                ShopSets::Failed {
+                    champion: 7,
+                    tries: n,
+                    at: t
+                }
+            );
+            t += SETS_RETRY;
+        }
+        // No more tries, and no wake-up for one, however long the wait.
+        assert!(!s.due(7, t + Duration::from_secs(3600)));
+        assert_eq!(s.retry_at(), None);
+        // Another champion in the same champ select starts new.
+        assert!(s.due(8, t));
+        assert_eq!(
+            s.ask(8),
+            ShopSets::Asked {
+                champion: 8,
+                tries: 1
+            }
+        );
+        // A new champ select starts new for the same champion.
+        let s = s.new_champ_select();
+        assert_eq!(s, ShopSets::None);
+        assert!(s.due(7, t));
+        assert_eq!(
+            s.ask(7),
+            ShopSets::Asked {
+                champion: 7,
+                tries: 1
+            }
+        );
+    }
+
+    #[test]
+    fn shop_sets_ignore_a_stale_answer() {
+        let t = Instant::now();
+        // The answer for another champion, or after a new champ select or a clear, changes nothing.
+        let asked = ShopSets::None.ask(7);
+        assert_eq!(asked.write_done(3, true, t), asked);
+        assert_eq!(ShopSets::None.write_done(7, true, t), ShopSets::None);
+        assert_eq!(ShopSets::Cleared.write_done(7, true, t), ShopSets::Cleared);
+        assert_eq!(
+            ShopSets::Clearing.write_done(7, false, t),
+            ShopSets::Clearing
+        );
+        let written = ShopSets::Written(7);
+        assert_eq!(written.write_done(7, false, t), written);
+    }
+
+    #[test]
+    fn shop_sets_clear_when_the_setting_is_off() {
+        let t = Instant::now();
+        // The switch clears at once; the sets leave the shop view.
+        let s = ShopSets::Written(7).switch_off();
+        assert_eq!(s, ShopSets::Clearing);
+        assert_eq!(s.written(), None);
+        assert!(!s.clear_due());
+        // A late write answer does not bring the sets back.
+        assert_eq!(s.write_done(7, true, t), ShopSets::Clearing);
+        // Cleared: no second clear, also not in the next champ select.
+        let s = s.clear_done(true);
+        assert_eq!(s, ShopSets::Cleared);
+        assert!(!s.clear_due());
+        assert_eq!(s.new_champ_select(), ShopSets::Cleared);
+        // The switch back on writes again in the next champ select.
+        let s = s.switch_on();
+        assert_eq!(s, ShopSets::None);
+        assert!(s.due(7, t));
+        // An answer of the old clear after the switch on changes nothing.
+        assert_eq!(s.clear_done(true), ShopSets::None);
+    }
+
+    #[test]
+    fn shop_sets_retry_a_failed_clear_in_the_next_champ_select() {
+        // Files of an older run: the first champ select sends one clear.
+        let s = ShopSets::None;
+        assert!(s.clear_due());
+        let s = s.clear_started();
+        assert_eq!(s, ShopSets::Clearing);
+        // It failed (or the folder is unknown): no new clear in this champ select.
+        let s = s.clear_done(false);
+        assert_eq!(s, ShopSets::ClearFailed);
+        assert!(!s.clear_due());
+        // The next champ select tries once more.
+        let s = s.new_champ_select();
+        assert_eq!(s, ShopSets::None);
+        assert!(s.clear_due());
+        // A clear that still runs is not sent twice.
+        assert_eq!(ShopSets::Clearing.new_champ_select(), ShopSets::Clearing);
     }
 }
