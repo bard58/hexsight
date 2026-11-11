@@ -43,6 +43,10 @@ const WAIT_GIVE_UP: Duration = Duration::from_secs(45);
 /// is seen after 1.5 s at most, not 5 s.
 const HEARTBEAT: Duration = Duration::from_millis(1500);
 
+/// The heartbeat after the last normal pick screen (`Picks::Finished`). A game has four
+/// screens, so a fifth one is rare (a Headliner). Five seconds still finds it.
+const HEARTBEAT_FINISHED: Duration = Duration::from_secs(5);
+
 /// A heartbeat capture without cards is not read. But a full read still runs
 /// at least this often, so a screen layout that the check does not know (a
 /// window shape or a color filter that nobody tested) is still seen.
@@ -342,10 +346,15 @@ pub struct Shared {
     pub icons: HashMap<String, egui::load::Bytes>,
     pub live: Live,
     pub offer: Option<Offer>,
-    /// Pick screens that closed in this game.
+    /// Pick screens that closed in this game. Only the OCR thread writes it, together with
+    /// `picks_gen`. Read it with `picks_done_now()`.
     pub picks_done: usize,
-    /// The wait gave up on a pick screen in this game, so `picks_done` is a guess.
-    pub picks_guessed: bool,
+    /// The value of `game_gen` when the OCR thread wrote `picks_done`.
+    pub picks_gen: u64,
+    /// Grows by one each time a game ends (`end_game`). It is the reset signal for the OCR
+    /// thread: the thread throws away its pick state when the number changes, and it stores
+    /// no result that it read under an older number.
+    pub game_gen: u64,
     /// The item sets in the League folder: asked, written, failed, or cleared.
     pub shop_sets: ShopSets,
     /// A note for the Settings page and the overlay (a key, so it follows the language).
@@ -554,14 +563,25 @@ impl Shared {
         true
     }
 
+    /// Pick screens that closed in this game. A count that the OCR thread wrote in an
+    /// older game is no count of this one, so it reads as 0 until the thread has reset.
+    pub fn picks_done_now(&self) -> usize {
+        if self.picks_gen == self.game_gen {
+            self.picks_done
+        } else {
+            0
+        }
+    }
+
     fn end_game(&mut self) {
         self.roster = None;
         self.advice = None;
         self.prefetched.clear();
         self.recap = suggest::recap::Tracker::default();
+        // The OCR thread owns the pick state. It resets when it sees the new number, and it
+        // drops a result that it read before. The offer goes at once, so no card shows late.
         self.offer = None;
-        self.picks_done = 0;
-        self.picks_guessed = false;
+        self.game_gen += 1;
         self.offered.clear();
         self.live = Live::default();
         self.capture = CaptureHealth::Fine;
@@ -2507,11 +2527,10 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     let mut ocr: Option<Ocr> = None;
     let mut matcher: Option<(Arc<StaticData>, Matcher)> = None;
     let mut seen_presses = 0;
-    let mut misses = 0;
-    // The cards and the screen number of the last screen that closed in this game.
-    let mut last_closed: Option<(Vec<i64>, usize)> = None;
-    // Since when a pick is due but no cards showed. Gives up after `WAIT_GIVE_UP`.
-    let mut waiting: Option<Instant> = None;
+    // The pick screens of this game. Only this thread writes the state and the count.
+    let mut picks = PickState::default();
+    // The game number (`Shared::game_gen`) that `picks` belongs to.
+    let mut seen_gen = 0;
     let mut last_scan: Option<Instant> = None;
     // The last full OCR read. A heartbeat capture without cards skips the read.
     let mut last_read: Option<Instant> = None;
@@ -2520,17 +2539,24 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     // The last OCR read of the title band. An equal band is not read again.
     let mut memo: Option<BandMemo> = None;
     loop {
-        let (phase, queue, live, sd, has_offer, presses, always, picks_done) = {
-            let s = shared.lock().unwrap();
+        let (phase, queue, live, sd, presses, always) = {
+            let mut s = shared.lock().unwrap();
+            if s.game_gen != seen_gen {
+                // A game ended: the pick state, the shared part and the reading go together.
+                seen_gen = s.game_gen;
+                picks = PickState::default();
+                memo = None;
+                s.offer = None;
+                s.picks_done = 0;
+                s.picks_gen = seen_gen;
+            }
             (
                 s.phase,
                 s.queue,
                 s.live.clone(),
                 s.static_data.clone(),
-                s.offer.is_some(),
                 s.scan_presses,
                 s.scan_always,
-                s.picks_done,
             )
         };
         let manual = presses != seen_presses;
@@ -2539,40 +2565,50 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
         if !in_game && !manual {
             // Free the OCR engine outside games.
             ocr = None;
-            waiting = None;
             // The first screen of the next game must not match the last screen of this one.
-            last_closed = None;
+            picks = picks.away();
             watch = CaptureWatch::default();
             memo = None;
             std::thread::sleep(Duration::from_secs(1));
             continue;
         }
         let due = live.picks_due();
-        let pending = due > picks_done;
-        if pending && !has_offer {
-            if waiting.get_or_insert_with(Instant::now).elapsed() > WAIT_GIVE_UP {
-                // A screen that OCR never saw (picked fast, or another UI scale), or
-                // cards that the player opens later. The count is a guess from now on.
-                let mut s = shared.lock().unwrap();
-                s.picks_done = due;
-                s.picks_guessed = true;
+        let (next, fx) = picks.step(PickEvent::Tick {
+            due,
+            now: Instant::now(),
+        });
+        picks = next;
+        if fx.gave_up {
+            // A screen that OCR never saw (picked fast, or another UI scale), or
+            // cards that the player opens later. The count is a guess from now on.
+            let mut s = shared.lock().unwrap();
+            if s.game_gen == seen_gen {
+                s.picks_done = picks.done();
+                s.picks_gen = seen_gen;
                 // Say so: without a note the player sees nothing at all.
                 if s.ocr_note.is_none() {
                     s.ocr_note = Some(Key::OcrGaveUp);
                     ctx.request_repaint();
                 }
-                drop(s);
-                waiting = None;
-                continue;
             }
-        } else {
-            waiting = None;
+            continue;
         }
+        let has_offer = picks.showing();
+        let pending = due > picks.done();
         let mayhem = queue.is_some_and(is_mayhem);
         let armed = in_game && mayhem && live.level > 0;
         let likely = armed && (always || pending || has_offer);
         let since_scan = last_scan.map(|t| t.elapsed());
-        if !(manual || scan_wanted(armed, always, pending, has_offer, picks_done, since_scan)) {
+        if !(manual
+            || scan_wanted(
+                armed,
+                always,
+                pending,
+                has_offer,
+                picks.heartbeat(),
+                since_scan,
+            ))
+        {
             std::thread::sleep(Duration::from_millis(500));
             continue;
         }
@@ -2660,6 +2696,11 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             .is_some_and(|(r, shot)| ocr::crop_overlaps(shot.crop, r));
         {
             let mut s = shared.lock().unwrap();
+            if s.game_gen != seen_gen {
+                // The game ended while this scan ran: its cards belong to the old game.
+                // The next pass resets the state.
+                continue;
+            }
             if !covered {
                 s.scan = Some(Arc::new(rec));
             }
@@ -2668,12 +2709,11 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                 ctx.request_repaint();
             }
             if found.len() >= 2 {
-                misses = 0;
                 // The screen that shows keeps its number. Cards that came back (closed
                 // without a pick, or a reroll) are the screen that closed.
-                let open = s.offer.as_ref().map(|o| o.screen);
-                let closed = last_closed.as_ref().map(|(c, n)| (c.as_slice(), *n));
-                let screen = offer_screen(open, closed, &ids, s.picks_done, s.picks_guessed, due);
+                let (next, _) = picks.step(PickEvent::Cards { ids: &ids, due });
+                picks = next;
+                let screen = picks.screen().unwrap_or(1);
                 // A move of the game window changes the badges, so it wakes the window too.
                 if s.offer.as_ref().map(|o| (o.augment_ids(), o.geometry)) != Some((ids, geometry))
                 {
@@ -2688,14 +2728,14 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                 if s.ocr_note == Some(Key::OcrGaveUp) {
                     s.ocr_note = None;
                 }
-            } else if s.offer.is_some() {
-                misses += 1;
+            } else if picks.showing() {
                 // Cards gone: the player picked. Two misses avoid flicker.
-                if misses >= 2 {
-                    if let Some(o) = s.offer.take() {
-                        s.picks_done = count_closed(s.picks_done, o.screen);
-                        last_closed = Some((o.augment_ids(), o.screen));
-                    }
+                let (next, fx) = picks.step(PickEvent::NoCards);
+                picks = next;
+                if fx.closed {
+                    s.offer = None;
+                    s.picks_done = picks.done();
+                    s.picks_gen = seen_gen;
                     ctx.request_repaint();
                 }
             }
@@ -2860,23 +2900,233 @@ fn may_skip_read(must_read: bool, since_read: Option<Duration>) -> bool {
 
 /// Should the card reader scan now? `armed` means a Mayhem game with a known
 /// level. While a pick is due, cards show, or the setting "all game" is on, the
-/// answer is yes. Else the answer is yes once every `HEARTBEAT`, while picks
-/// are left: a pick screen can come at a level that nobody confirmed.
+/// answer is yes. Else the answer is yes once every `heartbeat` (see
+/// `PickState::heartbeat`, `None` for no heartbeat): a pick screen can come at a
+/// level that nobody confirmed.
 fn scan_wanted(
     armed: bool,
     always: bool,
     pending: bool,
     has_offer: bool,
-    picks_done: usize,
+    heartbeat: Option<Duration>,
     since_scan: Option<Duration>,
 ) -> bool {
     if !armed {
         return false;
     }
-    always
-        || pending
-        || has_offer
-        || (picks_done < MAX_PICKS && since_scan.is_none_or(|t| t >= HEARTBEAT))
+    always || pending || has_offer || heartbeat.is_some_and(|h| since_scan.is_none_or(|t| t >= h))
+}
+
+/// One owner for the pick screens of a game: the OCR thread.
+#[derive(Clone, Debug, PartialEq)]
+enum Picks {
+    /// Nothing seen yet in this game, no pick due.
+    Quiet { done: usize },
+    /// A pick is due and no cards show. Since `since`. `last` is the screen that closed before.
+    Waiting {
+        done: usize,
+        since: Instant,
+        last: Option<Last>,
+    },
+    /// Cards show. `screen` is their number, `ids` their augments. `missed` counts the scans
+    /// since without cards.
+    Showing {
+        done: usize,
+        screen: usize,
+        ids: Vec<i64>,
+        missed: u8,
+    },
+    /// The last screen closed. The same cards may come back.
+    Closed { done: usize, last: Last },
+    /// All normal screens are done (`PICK_LEVELS`). The heartbeat slows down.
+    Finished { done: usize, last: Option<Last> },
+}
+
+/// The cards and the number of a screen that closed.
+type Last = (Vec<i64>, usize);
+
+/// What happened to the pick screens.
+#[derive(Clone, Copy, Debug)]
+enum PickEvent<'a> {
+    /// The loop looks at the game. `due` is the number of screens due by level.
+    Tick { due: usize, now: Instant },
+    /// A scan read two or more cards.
+    Cards { ids: &'a [i64], due: usize },
+    /// A scan read fewer than two cards.
+    NoCards,
+}
+
+/// What the loop does after a step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PickFx {
+    /// The wait for a screen gave up: publish the count, say so, and skip this pass.
+    gave_up: bool,
+    /// The cards closed: clear the offer and publish the count.
+    closed: bool,
+}
+
+/// The pick screens of one game, and whether the count is a guess.
+#[derive(Clone, Debug, PartialEq)]
+struct PickState {
+    picks: Picks,
+    /// The wait gave up on a pick screen in this game, so the count is a guess.
+    guessed: bool,
+}
+
+impl Default for PickState {
+    fn default() -> Self {
+        PickState {
+            picks: Picks::Quiet { done: 0 },
+            guessed: false,
+        }
+    }
+}
+
+impl PickState {
+    /// Pick screens that closed in this game.
+    fn done(&self) -> usize {
+        match &self.picks {
+            Picks::Quiet { done }
+            | Picks::Waiting { done, .. }
+            | Picks::Showing { done, .. }
+            | Picks::Closed { done, .. }
+            | Picks::Finished { done, .. } => *done,
+        }
+    }
+
+    /// Do cards show?
+    fn showing(&self) -> bool {
+        matches!(self.picks, Picks::Showing { .. })
+    }
+
+    /// The number of the screen that shows.
+    fn screen(&self) -> Option<usize> {
+        match self.picks {
+            Picks::Showing { screen, .. } => Some(screen),
+            _ => None,
+        }
+    }
+
+    /// The pause between idle scans. `None` once the count is past `MAX_PICKS`.
+    fn heartbeat(&self) -> Option<Duration> {
+        match self.picks {
+            Picks::Finished { done, .. } if done >= MAX_PICKS => None,
+            Picks::Finished { .. } => Some(HEARTBEAT_FINISHED),
+            _ => Some(HEARTBEAT),
+        }
+    }
+
+    /// The state at rest for a count, with the screen that closed last.
+    fn rest(done: usize, last: Option<Last>) -> Picks {
+        match last {
+            _ if done >= PICK_LEVELS.len() => Picks::Finished { done, last },
+            Some(last) => Picks::Closed { done, last },
+            None => Picks::Quiet { done },
+        }
+    }
+
+    /// The state outside a game: the count stays, the wait and the last screen go. The
+    /// first screen of the next game then does not match the last screen of this one.
+    fn away(&self) -> PickState {
+        PickState {
+            picks: Self::rest(self.done(), None),
+            guessed: self.guessed,
+        }
+    }
+
+    /// The new state after `event`, and what the loop does about it. It touches nothing else.
+    fn step(&self, event: PickEvent) -> (PickState, PickFx) {
+        let mut fx = PickFx::default();
+        let mut guessed = self.guessed;
+        let picks = match event {
+            PickEvent::Tick { due, now } => match &self.picks {
+                Picks::Showing { .. } => self.picks.clone(),
+                // Nothing is due (the count caught up): the wait ends.
+                Picks::Waiting { done, last, .. } if due <= *done => {
+                    Self::rest(*done, last.clone())
+                }
+                Picks::Waiting { done, since, last } => {
+                    if now.saturating_duration_since(*since) > WAIT_GIVE_UP {
+                        guessed = true;
+                        fx.gave_up = true;
+                        Self::rest(due, last.clone())
+                    } else {
+                        Picks::Waiting {
+                            done: *done,
+                            since: *since,
+                            last: last.clone(),
+                        }
+                    }
+                }
+                Picks::Quiet { done } if due > *done => Picks::Waiting {
+                    done: *done,
+                    since: now,
+                    last: None,
+                },
+                Picks::Closed { done, last } if due > *done => Picks::Waiting {
+                    done: *done,
+                    since: now,
+                    last: Some(last.clone()),
+                },
+                _ => self.picks.clone(),
+            },
+            PickEvent::Cards { ids, due } => {
+                let (done, last) = match &self.picks {
+                    Picks::Showing {
+                        done,
+                        screen,
+                        missed: _,
+                        ids: _,
+                    } => {
+                        // The screen that shows keeps its number.
+                        let picks = Picks::Showing {
+                            done: *done,
+                            screen: *screen,
+                            ids: ids.to_vec(),
+                            missed: 0,
+                        };
+                        return (PickState { picks, guessed }, fx);
+                    }
+                    Picks::Quiet { done } => (*done, None),
+                    Picks::Waiting { done, last, .. } | Picks::Finished { done, last } => {
+                        (*done, last.clone())
+                    }
+                    Picks::Closed { done, last } => (*done, Some(last.clone())),
+                };
+                let closed = last.as_ref().map(|(c, n)| (c.as_slice(), *n));
+                let screen = offer_screen(None, closed, ids, done, guessed, due);
+                Picks::Showing {
+                    done,
+                    screen,
+                    ids: ids.to_vec(),
+                    missed: 0,
+                }
+            }
+            PickEvent::NoCards => match &self.picks {
+                Picks::Showing {
+                    done,
+                    screen,
+                    ids,
+                    missed,
+                } => {
+                    // Cards gone: the player picked. Two misses avoid flicker.
+                    if *missed + 1 >= 2 {
+                        fx.closed = true;
+                        Self::rest(count_closed(*done, *screen), Some((ids.clone(), *screen)))
+                    } else {
+                        Picks::Showing {
+                            done: *done,
+                            screen: *screen,
+                            ids: ids.clone(),
+                            missed: missed + 1,
+                        }
+                    }
+                }
+                other => other.clone(),
+            },
+        };
+        (PickState { picks, guessed }, fx)
+    }
 }
 
 /// Pause after a scan: while cards show, 0.6 s, or 0.3 s when the last scan
@@ -3017,19 +3267,20 @@ mod tests {
     #[test]
     fn scan_waits_for_a_mayhem_game_then_follows_the_pick_state() {
         let ago = |s: u64| Some(Duration::from_secs(s));
+        let beat = Some(HEARTBEAT);
         // Outside a Mayhem game with a known level nothing scans.
-        assert!(!scan_wanted(false, true, true, true, 0, None));
+        assert!(!scan_wanted(false, true, true, true, beat, None));
         // A pick is due, or cards show, or "all game" is on: scan.
-        assert!(scan_wanted(true, false, true, false, 0, ago(0)));
-        assert!(scan_wanted(true, false, false, true, 2, ago(0)));
-        assert!(scan_wanted(true, true, false, false, 4, ago(0)));
+        assert!(scan_wanted(true, false, true, false, beat, ago(0)));
+        assert!(scan_wanted(true, false, false, true, beat, ago(0)));
+        assert!(scan_wanted(true, true, false, false, None, ago(0)));
         // Nothing due: a heartbeat every 1.5 seconds while picks are left.
         assert!(!scan_wanted(
             true,
             false,
             false,
             false,
-            1,
+            beat,
             Some(Duration::from_millis(1400))
         ));
         assert!(scan_wanted(
@@ -3037,16 +3288,16 @@ mod tests {
             false,
             false,
             false,
-            1,
+            beat,
             Some(Duration::from_millis(1500))
         ));
-        assert!(scan_wanted(true, false, false, false, 1, None));
-        // A Headliner can add a fifth pick, so the heartbeat continues.
-        assert!(scan_wanted(true, false, false, false, 4, ago(60)));
-        // After the sixth pick the heartbeat stops.
-        assert!(!scan_wanted(true, false, false, false, MAX_PICKS, ago(60)));
+        assert!(scan_wanted(true, false, false, false, beat, None));
+        // After the fourth screen the heartbeat is slow, and it stops after the sixth.
+        let slow = Some(HEARTBEAT_FINISHED);
+        assert!(!scan_wanted(true, false, false, false, slow, ago(4)));
+        assert!(scan_wanted(true, false, false, false, slow, ago(5)));
+        assert!(!scan_wanted(true, false, false, false, None, ago(60)));
     }
-
     #[test]
     fn scan_pause_keeps_the_known_rates() {
         assert_eq!(scan_pause(true, true, false), Duration::from_millis(600));
@@ -3410,10 +3661,261 @@ mod tests {
             s.offered,
             vec![(1, vec![10, 13, 12]), (2, vec![20, 21, 22])]
         );
-        s.picks_guessed = true;
         s.end_game();
         assert!(s.offered.is_empty());
-        assert!(!s.picks_guessed);
+    }
+
+    // ---- The pick screens as one state.
+
+    fn at(secs: u64, base: Instant) -> Instant {
+        base + Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn end_game_asks_the_ocr_thread_to_reset_and_the_old_count_reads_as_zero() {
+        let mut s = Shared {
+            picks_done: 3,
+            offer: Some(Offer {
+                cards: Vec::new(),
+                screen: 3,
+                geometry: None,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(s.picks_done_now(), 3);
+        s.end_game();
+        assert_eq!(s.game_gen, 1);
+        assert!(s.offer.is_none());
+        // The OCR thread has not reset yet: the old count is no count of the new game.
+        assert_eq!(s.picks_done_now(), 0);
+        s.picks_done = 0;
+        s.picks_gen = s.game_gen;
+        assert_eq!(s.picks_done_now(), 0);
+    }
+
+    #[test]
+    fn a_pick_state_walks_quiet_waiting_showing_closed() {
+        let t = Instant::now();
+        let s = PickState::default();
+        assert_eq!(s.picks, Picks::Quiet { done: 0 });
+        // Nothing due: still quiet.
+        let (s, fx) = s.step(PickEvent::Tick { due: 0, now: t });
+        assert_eq!(s.picks, Picks::Quiet { done: 0 });
+        assert_eq!(fx, PickFx::default());
+        // Level 3: waiting.
+        let (s, _) = s.step(PickEvent::Tick { due: 1, now: t });
+        assert!(matches!(s.picks, Picks::Waiting { done: 0, .. }));
+        // Two cards: screen 1 shows.
+        let (s, _) = s.step(PickEvent::Cards {
+            ids: &[1, 2, 3],
+            due: 1,
+        });
+        assert_eq!(s.screen(), Some(1));
+        assert!(s.showing());
+        // One miss does not close, and a card read resets the miss.
+        let (s, fx) = s.step(PickEvent::NoCards);
+        assert!(!fx.closed && s.showing());
+        let (s, _) = s.step(PickEvent::Cards {
+            ids: &[1, 2, 3],
+            due: 1,
+        });
+        let (s, fx) = s.step(PickEvent::NoCards);
+        assert!(!fx.closed);
+        let (s, fx) = s.step(PickEvent::NoCards);
+        assert!(fx.closed);
+        assert_eq!(
+            s.picks,
+            Picks::Closed {
+                done: 1,
+                last: (vec![1, 2, 3], 1)
+            }
+        );
+        // The same cards come back: the same screen, and the count stays.
+        let (s, _) = s.step(PickEvent::Cards {
+            ids: &[1, 2, 9],
+            due: 1,
+        });
+        assert_eq!(s.screen(), Some(1));
+        assert_eq!(s.done(), 1);
+    }
+
+    #[test]
+    fn the_wait_gives_up_after_45_seconds_and_the_count_is_a_guess() {
+        let t = Instant::now();
+        let s = PickState::default();
+        let (s, _) = s.step(PickEvent::Tick { due: 1, now: t });
+        let (s, fx) = s.step(PickEvent::Tick {
+            due: 1,
+            now: at(45, t),
+        });
+        assert!(!fx.gave_up);
+        let (s, fx) = s.step(PickEvent::Tick {
+            due: 1,
+            now: at(46, t),
+        });
+        assert!(fx.gave_up && s.guessed);
+        assert_eq!(s.picks, Picks::Quiet { done: 1 });
+        // Nothing is due after the guess: no new wait.
+        let (s, fx) = s.step(PickEvent::Tick {
+            due: 1,
+            now: at(47, t),
+        });
+        assert_eq!(s.picks, Picks::Quiet { done: 1 });
+        assert_eq!(fx, PickFx::default());
+    }
+
+    #[test]
+    fn a_wait_ends_when_nothing_is_due_any_more() {
+        let t = Instant::now();
+        let (s, _) = PickState::default().step(PickEvent::Tick { due: 1, now: t });
+        let (s, fx) = s.step(PickEvent::Tick {
+            due: 0,
+            now: at(1, t),
+        });
+        assert_eq!(s.picks, Picks::Quiet { done: 0 });
+        assert_eq!(fx, PickFx::default());
+    }
+
+    #[test]
+    fn the_last_screen_survives_a_wait_and_the_cards_keep_their_number() {
+        let t = Instant::now();
+        let mut s = PickState::default();
+        for ev in [
+            PickEvent::Cards {
+                ids: &[1, 2, 3],
+                due: 1,
+            },
+            PickEvent::NoCards,
+            PickEvent::NoCards,
+            PickEvent::Tick { due: 2, now: t },
+        ] {
+            s = s.step(ev).0;
+        }
+        assert!(matches!(
+            s.picks,
+            Picks::Waiting {
+                done: 1,
+                last: Some(_),
+                ..
+            }
+        ));
+        // The old cards come back while the next screen is due: still screen 1.
+        let (s, _) = s.step(PickEvent::Cards {
+            ids: &[1, 2, 3],
+            due: 2,
+        });
+        assert_eq!(s.screen(), Some(1));
+        // Other cards are the next screen.
+        let mut s = s;
+        s = s.step(PickEvent::NoCards).0;
+        s = s.step(PickEvent::NoCards).0;
+        let (s, _) = s.step(PickEvent::Cards {
+            ids: &[4, 5, 6],
+            due: 2,
+        });
+        assert_eq!(s.screen(), Some(2));
+    }
+
+    #[test]
+    fn the_fourth_screen_finishes_the_picks_and_the_heartbeat_slows_down() {
+        let mut g = Game::default();
+        for (level, ids) in [(3, [1, 2, 3]), (7, [4, 5, 6]), (11, [7, 8, 9])] {
+            g.level = level;
+            g.pick(ids);
+            assert_eq!(g.state.heartbeat(), Some(HEARTBEAT));
+        }
+        g.level = 15;
+        g.pick([10, 11, 12]);
+        assert!(matches!(g.state.picks, Picks::Finished { done: 4, .. }));
+        assert_eq!(g.state.heartbeat(), Some(Duration::from_secs(5)));
+        // Cards come back after the fourth screen: still screen 4, still finished.
+        assert_eq!(g.pick([10, 11, 12]), 4);
+        assert!(matches!(g.state.picks, Picks::Finished { done: 4, .. }));
+        // The count was wrong: other cards are a fifth screen, and the full read stays on.
+        assert_eq!(g.pick([20, 21, 22]), 5);
+        assert_eq!(g.done(), 5);
+        assert_eq!(g.state.heartbeat(), Some(HEARTBEAT_FINISHED));
+        // After the sixth the heartbeat stops.
+        g.pick([23, 24, 25]);
+        assert_eq!(g.done(), 6);
+        assert_eq!(g.state.heartbeat(), None);
+    }
+
+    #[test]
+    fn a_give_up_at_the_last_level_finishes_the_picks() {
+        let mut g = Game {
+            level: 15,
+            ..Default::default()
+        };
+        g.wait();
+        assert!(matches!(g.state.picks, Picks::Finished { done: 4, .. }));
+        assert!(g.state.guessed);
+    }
+
+    #[test]
+    fn leaving_the_game_keeps_the_count_and_forgets_the_last_screen() {
+        let mut g = Game {
+            level: 3,
+            ..Default::default()
+        };
+        g.pick([1, 2, 3]);
+        g.level = 7;
+        g.tick();
+        let away = g.state.away();
+        assert_eq!(away.picks, Picks::Quiet { done: 1 });
+        // The same cards in the next game are a new screen, not the one that closed.
+        let (s, _) = away.step(PickEvent::Cards {
+            ids: &[1, 2, 3],
+            due: 2,
+        });
+        assert_eq!(s.screen(), Some(2));
+    }
+
+    #[test]
+    fn a_new_game_starts_from_quiet() {
+        let mut g = Game {
+            level: 3,
+            ..Default::default()
+        };
+        g.wait();
+        assert!(g.state.guessed);
+        g.state = PickState::default();
+        assert_eq!(g.state.picks, Picks::Quiet { done: 0 });
+        assert!(!g.state.guessed);
+        assert_eq!(g.pick([1, 2, 3]), 1);
+    }
+
+    /// The store step of the OCR thread with the game number check.
+    fn store_scan(shared: &mut Shared, seen_gen: u64, picks: &mut PickState, ids: &[i64]) -> bool {
+        if shared.game_gen != seen_gen {
+            return false;
+        }
+        let (next, _) = picks.step(PickEvent::Cards { ids, due: 1 });
+        *picks = next;
+        shared.offer = Some(Offer {
+            cards: Vec::new(),
+            screen: picks.screen().unwrap_or(1),
+            geometry: None,
+        });
+        true
+    }
+
+    #[test]
+    fn an_offer_read_before_the_game_ended_is_never_stored() {
+        let mut shared = Shared::default();
+        let mut picks = PickState::default();
+        // The scan starts in game 0 ...
+        let seen = shared.game_gen;
+        // ... the game ends while it runs ...
+        shared.end_game();
+        // ... so the result is dropped: no offer after the game.
+        assert!(!store_scan(&mut shared, seen, &mut picks, &[1, 2, 3]));
+        assert!(shared.offer.is_none());
+        assert_eq!(picks, PickState::default());
+        // A scan that starts after the reset stores.
+        let now = shared.game_gen;
+        assert!(store_scan(&mut shared, now, &mut picks, &[1, 2, 3]));
+        assert!(shared.offer.is_some());
     }
 
     // ---- Stats of the own champion: retries and the text of the window.
@@ -3676,15 +4178,24 @@ mod tests {
         assert!(FETCH_TICK * 10 <= STATS_RETRY);
     }
 
-    /// The pick count of `ocr_loop` without a screen: the level, the wait that
-    /// gives up, and cards that show and close. It calls the same functions as the loop.
-    #[derive(Default)]
+    /// The pick screens of `ocr_loop` without a screen: the level, the wait that
+    /// gives up, and cards that show and close. It runs the same `PickState`.
     struct Game {
         level: i64,
-        done: usize,
-        guessed: bool,
-        offer: Option<(Vec<i64>, usize)>,
-        closed: Option<(Vec<i64>, usize)>,
+        state: PickState,
+        t0: Instant,
+        offset: Duration,
+    }
+
+    impl Default for Game {
+        fn default() -> Self {
+            Game {
+                level: 0,
+                state: PickState::default(),
+                t0: Instant::now(),
+                offset: Duration::ZERO,
+            }
+        }
     }
 
     impl Game {
@@ -3696,34 +4207,42 @@ mod tests {
             .picks_due()
         }
 
+        fn done(&self) -> usize {
+            self.state.done()
+        }
+
+        fn tick(&mut self) -> PickFx {
+            let (next, fx) = self.state.step(PickEvent::Tick {
+                due: self.due(),
+                now: self.t0 + self.offset,
+            });
+            self.state = next;
+            fx
+        }
+
         /// `WAIT_GIVE_UP` passes without cards.
         fn wait(&mut self) {
-            if self.due() > self.done && self.offer.is_none() {
-                self.done = self.due();
-                self.guessed = true;
-            }
+            self.tick();
+            self.offset += WAIT_GIVE_UP + Duration::from_secs(1);
+            self.tick();
         }
 
         /// A scan reads these cards. Returns the screen number.
         fn show(&mut self, ids: [i64; 3]) -> usize {
-            let closed = self.closed.as_ref().map(|(c, n)| (c.as_slice(), *n));
-            let screen = offer_screen(
-                self.offer.as_ref().map(|o| o.1),
-                closed,
-                &ids,
-                self.done,
-                self.guessed,
-                self.due(),
-            );
-            self.offer = Some((ids.to_vec(), screen));
-            screen
+            self.tick();
+            let (next, _) = self.state.step(PickEvent::Cards {
+                ids: &ids,
+                due: self.due(),
+            });
+            self.state = next;
+            self.state.screen().unwrap()
         }
 
         /// Two scans without cards.
         fn close(&mut self) {
-            if let Some((ids, screen)) = self.offer.take() {
-                self.done = count_closed(self.done, screen);
-                self.closed = Some((ids, screen));
+            for _ in 0..2 {
+                let (next, _) = self.state.step(PickEvent::NoCards);
+                self.state = next;
             }
         }
 
@@ -3749,7 +4268,7 @@ mod tests {
             screens.push(g.pick(ids));
         }
         assert_eq!(screens, vec![1, 2, 3, 4]);
-        assert_eq!(g.done, 4);
+        assert_eq!(g.done(), 4);
     }
 
     #[test]
@@ -3762,15 +4281,15 @@ mod tests {
         assert_eq!(g.pick([1, 2, 3]), 1);
         g.level = 7;
         g.wait();
-        assert_eq!(g.done, 2);
+        assert_eq!(g.done(), 2);
         assert_eq!(g.pick([4, 5, 6]), 2);
         // The late screen does not count again.
-        assert_eq!(g.done, 2);
+        assert_eq!(g.done(), 2);
         g.level = 11;
         assert_eq!(g.pick([7, 8, 9]), 3);
         g.level = 15;
         assert_eq!(g.pick([10, 11, 12]), 4);
-        assert_eq!(g.done, 4);
+        assert_eq!(g.done(), 4);
     }
 
     #[test]
@@ -3787,7 +4306,7 @@ mod tests {
         assert_eq!(g.pick([7, 8, 9]), 3);
         g.level = 15;
         g.wait();
-        assert_eq!(g.done, 4);
+        assert_eq!(g.done(), 4);
     }
 
     #[test]
@@ -3801,7 +4320,7 @@ mod tests {
         g.level = 7;
         assert_eq!(g.pick([4, 5, 6]), 2);
         assert_eq!(g.pick([4, 5, 13]), 2);
-        assert_eq!(g.done, 2);
+        assert_eq!(g.done(), 2);
         g.level = 11;
         assert_eq!(g.pick([7, 8, 9]), 3);
         // The same after a give-up: the late cards come back as the same screen.
@@ -3814,7 +4333,7 @@ mod tests {
         g.wait();
         assert_eq!(g.pick([4, 5, 6]), 2);
         assert_eq!(g.pick([4, 5, 6]), 2);
-        assert_eq!(g.done, 2);
+        assert_eq!(g.done(), 2);
         g.level = 11;
         assert_eq!(g.pick([7, 8, 9]), 3);
     }
@@ -3833,7 +4352,7 @@ mod tests {
         g.level = 11;
         assert_eq!(g.show([4, 5, 6]), 2);
         g.close();
-        assert_eq!(g.done, 2);
+        assert_eq!(g.done(), 2);
     }
 
     #[test]
@@ -3850,7 +4369,7 @@ mod tests {
         g.level = 11;
         assert_eq!(g.pick([4, 5, 6]), 3);
         assert_eq!(g.pick([7, 8, 9]), 3);
-        assert_eq!(g.done, 3);
+        assert_eq!(g.done(), 3);
         g.level = 15;
         assert_eq!(g.pick([10, 11, 12]), 4);
     }
@@ -3893,7 +4412,7 @@ mod tests {
             ..Default::default()
         };
         g.wait();
-        assert_eq!(g.done, 3);
+        assert_eq!(g.done(), 3);
         assert_eq!(g.pick([7, 8, 9]), 3);
         g.level = 15;
         assert_eq!(g.pick([10, 11, 12]), 4);

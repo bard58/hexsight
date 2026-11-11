@@ -3722,7 +3722,7 @@ impl eframe::App for App {
                         matched: scan.map_or(0, |r| r.matched.len()),
                         engine_failed: scan.is_some_and(|r| r.engine_failed),
                         due: s.live.picks_due(),
-                        done: s.picks_done,
+                        done: s.picks_done_now(),
                         capture: self.debug_capture.unwrap_or(s.capture),
                     }
                 } else {
@@ -3735,7 +3735,7 @@ impl eframe::App for App {
                 ocr_probe: s.ocr_probe,
                 capture: self.debug_capture.unwrap_or(s.capture),
                 level: s.live.level,
-                picks_done: s.picks_done,
+                picks_done: s.picks_done_now(),
                 sets_written: s.shop_sets.written(),
                 update: s
                     .update
