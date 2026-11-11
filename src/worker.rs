@@ -573,6 +573,26 @@ impl Shared {
         }
     }
 
+    /// The OCR thread calls this at the top of each pass with the game number that its pick
+    /// state belongs to. When a game has ended since, the shared part resets and the answer is
+    /// true: the thread must reset its own state too. The thread stores no scan when
+    /// `scan_is_stale` says so.
+    fn sync_picks(&mut self, seen_gen: &mut u64) -> bool {
+        if self.game_gen == *seen_gen {
+            return false;
+        }
+        *seen_gen = self.game_gen;
+        self.offer = None;
+        self.picks_done = 0;
+        self.picks_gen = *seen_gen;
+        true
+    }
+
+    /// Did a game end after a scan started under `seen_gen`? Then its cards are old.
+    fn scan_is_stale(&self, seen_gen: u64) -> bool {
+        self.game_gen != seen_gen
+    }
+
     fn end_game(&mut self) {
         self.roster = None;
         self.advice = None;
@@ -2541,14 +2561,10 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     loop {
         let (phase, queue, live, sd, presses, always) = {
             let mut s = shared.lock().unwrap();
-            if s.game_gen != seen_gen {
+            if s.sync_picks(&mut seen_gen) {
                 // A game ended: the pick state, the shared part and the reading go together.
-                seen_gen = s.game_gen;
                 picks = PickState::default();
                 memo = None;
-                s.offer = None;
-                s.picks_done = 0;
-                s.picks_gen = seen_gen;
             }
             (
                 s.phase,
@@ -2582,7 +2598,7 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             // A screen that OCR never saw (picked fast, or another UI scale), or
             // cards that the player opens later. The count is a guess from now on.
             let mut s = shared.lock().unwrap();
-            if s.game_gen == seen_gen {
+            if !s.scan_is_stale(seen_gen) {
                 s.picks_done = picks.done();
                 s.picks_gen = seen_gen;
                 // Say so: without a note the player sees nothing at all.
@@ -2696,7 +2712,7 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
             .is_some_and(|(r, shot)| ocr::crop_overlaps(shot.crop, r));
         {
             let mut s = shared.lock().unwrap();
-            if s.game_gen != seen_gen {
+            if s.scan_is_stale(seen_gen) {
                 // The game ended while this scan ran: its cards belong to the old game.
                 // The next pass resets the state.
                 continue;
@@ -3027,9 +3043,15 @@ impl PickState {
 
     /// The state outside a game: the count stays, the wait and the last screen go. The
     /// first screen of the next game then does not match the last screen of this one.
+    /// Cards that still show stay: a scan by hand outside a game must find them again, and
+    /// close them when they are gone.
     fn away(&self) -> PickState {
+        let picks = match &self.picks {
+            Picks::Showing { .. } => self.picks.clone(),
+            _ => Self::rest(self.done(), None),
+        };
         PickState {
-            picks: Self::rest(self.done(), None),
+            picks,
             guessed: self.guessed,
         }
     }
@@ -3298,6 +3320,7 @@ mod tests {
         assert!(scan_wanted(true, false, false, false, slow, ago(5)));
         assert!(!scan_wanted(true, false, false, false, None, ago(60)));
     }
+
     #[test]
     fn scan_pause_keeps_the_known_rates() {
         assert_eq!(scan_pause(true, true, false), Duration::from_millis(600));
@@ -3887,7 +3910,7 @@ mod tests {
 
     /// The store step of the OCR thread with the game number check.
     fn store_scan(shared: &mut Shared, seen_gen: u64, picks: &mut PickState, ids: &[i64]) -> bool {
-        if shared.game_gen != seen_gen {
+        if shared.scan_is_stale(seen_gen) {
             return false;
         }
         let (next, _) = picks.step(PickEvent::Cards { ids, due: 1 });
@@ -3898,6 +3921,53 @@ mod tests {
             geometry: None,
         });
         true
+    }
+
+    #[test]
+    fn cards_that_show_survive_leaving_the_game_so_a_scan_by_hand_can_close_them() {
+        let (s, _) = PickState::default().step(PickEvent::Cards {
+            ids: &[1, 2, 3],
+            due: 0,
+        });
+        let away = s.away();
+        assert!(away.showing());
+        // Two scans by hand without cards close the screen, as in a game.
+        let (s, _) = away.step(PickEvent::NoCards);
+        let (s, fx) = s.step(PickEvent::NoCards);
+        assert!(fx.closed);
+        assert_eq!(s.done(), 1);
+        assert!(!s.showing());
+    }
+
+    #[test]
+    fn the_thread_resets_once_per_game_and_clears_the_shared_part() {
+        let mut shared = Shared {
+            picks_done: 3,
+            picks_gen: 0,
+            offer: Some(Offer {
+                cards: Vec::new(),
+                screen: 3,
+                geometry: None,
+            }),
+            ..Default::default()
+        };
+        let mut seen = 0;
+        // Same game: nothing happens.
+        assert!(!shared.sync_picks(&mut seen));
+        assert_eq!(shared.picks_done_now(), 3);
+        shared.end_game();
+        assert!(shared.scan_is_stale(seen));
+        assert_eq!(shared.picks_done_now(), 0);
+        assert!(shared.sync_picks(&mut seen));
+        assert!(!shared.scan_is_stale(seen));
+        assert_eq!((shared.picks_done, shared.picks_gen), (0, 1));
+        assert!(shared.offer.is_none());
+        // Two games end before the thread looks: one reset, and the number catches up.
+        shared.end_game();
+        shared.end_game();
+        assert!(shared.sync_picks(&mut seen));
+        assert_eq!(seen, 3);
+        assert!(!shared.sync_picks(&mut seen));
     }
 
     #[test]
