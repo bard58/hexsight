@@ -532,10 +532,8 @@ pub struct App {
     h: Handles,
     settings: Settings,
     page: Page,
-    overlay: bool,
-    /// Overlay takes mouse input (to move it) when unlocked.
-    overlay_unlocked: bool,
-    overlay_auto: bool,
+    /// The window mode: main window or overlay, how the overlay opened, and whether it is locked.
+    mode: WindowMode,
     last_phase: Phase,
     seen_overlay: u32,
     seen_lock: u32,
@@ -553,8 +551,8 @@ pub struct App {
     dirty_at: Option<std::time::Instant>,
     /// Last stats request per champion.
     wanted: std::collections::HashMap<i64, std::time::Instant>,
-    /// The auto overlay check ran for this game.
-    auto_done: bool,
+    /// The game that the window mode follows: open or not, and whether the auto overlay check ran.
+    game: GameFlags,
     /// Last overlay size sent to the window.
     overlay_size: Option<Vec2>,
     /// Last size sent to the main window. The content decides it.
@@ -1468,6 +1466,140 @@ fn pairs_line(template: &str, name: &str, fits: impl Fn(&str) -> bool) -> [Strin
         shown = format!("{}…", chars.iter().collect::<String>().trim_end());
     }
     [head.to_string(), shown, tail.to_string()]
+}
+
+/// Who opened the overlay. The auto overlay closes when its game ends. One that the user opened stays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opened {
+    Auto,
+    Manual,
+}
+
+/// Whether the overlay takes the mouse so that the user can move it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lock {
+    Locked,
+    Unlocked,
+}
+
+/// What the one window shows: the main window, or the overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum WindowMode {
+    Main,
+    Overlay { opened_by: Opened, lock: Lock },
+}
+
+impl WindowMode {
+    fn is_overlay(self) -> bool {
+        matches!(self, WindowMode::Overlay { .. })
+    }
+
+    /// The overlay is open and takes the mouse so that it can be moved.
+    fn unlocked(self) -> bool {
+        matches!(
+            self,
+            WindowMode::Overlay {
+                lock: Lock::Unlocked,
+                ..
+            }
+        )
+    }
+
+    /// Does leaving this mode save the place of the overlay? Only an unlocked overlay may have moved.
+    fn saves_place_on_exit(self) -> bool {
+        self.unlocked()
+    }
+
+    /// The hotkey of the overlay: it opens the overlay as a manual one, or closes it.
+    fn toggled(self) -> WindowMode {
+        match self {
+            WindowMode::Main => WindowMode::Overlay {
+                opened_by: Opened::Manual,
+                lock: Lock::Locked,
+            },
+            WindowMode::Overlay { .. } => WindowMode::Main,
+        }
+    }
+
+    /// The unlock hotkey: it flips the lock of the overlay. The main window ignores it.
+    fn lock_toggled(self) -> WindowMode {
+        match self {
+            WindowMode::Overlay { opened_by, lock } => WindowMode::Overlay {
+                opened_by,
+                lock: match lock {
+                    Lock::Locked => Lock::Unlocked,
+                    Lock::Unlocked => Lock::Locked,
+                },
+            },
+            main => main,
+        }
+    }
+
+    /// A click on the pill. It closes a locked overlay. An unlocked one is for moving, so it stays.
+    fn pill_clicked(self) -> WindowMode {
+        match self {
+            WindowMode::Overlay {
+                lock: Lock::Locked, ..
+            } => WindowMode::Main,
+            other => other,
+        }
+    }
+}
+
+/// What the window mode knows about the game. It follows the same rule as the poll loop
+/// (`phase_step`): a game starts at `InGame` and ends at the first phase that is neither
+/// `InGame` nor `Offline`. A lost client (`Offline`) in the middle of a game changes nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct GameFlags {
+    /// A game started and did not end yet.
+    open: bool,
+    /// The auto overlay check ran for this game.
+    auto_checked: bool,
+}
+
+/// The phase of this frame meets the window mode. Returns the game flags and the mode that follow.
+/// `queue` is the queue of the game when known. The auto overlay opens once per game, in Mayhem,
+/// and closes at the end of its game, but not at an `Offline` gap in the middle of it.
+fn phase_mode(
+    mode: WindowMode,
+    mut game: GameFlags,
+    phase: Phase,
+    auto_overlay: bool,
+    queue: Option<i64>,
+) -> (WindowMode, GameFlags) {
+    let mut mode = mode;
+    match phase {
+        Phase::InGame if !game.open => {
+            game = GameFlags {
+                open: true,
+                auto_checked: false,
+            }
+        }
+        Phase::InGame | Phase::Offline => {}
+        _ if game.open => {
+            game.open = false;
+            if matches!(
+                mode,
+                WindowMode::Overlay {
+                    opened_by: Opened::Auto,
+                    ..
+                }
+            ) {
+                mode = WindowMode::Main;
+            }
+        }
+        _ => {}
+    }
+    if phase == Phase::InGame && !game.auto_checked && queue.is_some() {
+        game.auto_checked = true;
+        if auto_overlay && queue.is_some_and(is_mayhem) && mode == WindowMode::Main {
+            mode = WindowMode::Overlay {
+                opened_by: Opened::Auto,
+                lock: Lock::Locked,
+            };
+        }
+    }
+    (mode, game)
 }
 
 /// Does the overlay window let the mouse pass to the game? Only in a game, and
@@ -2948,9 +3080,7 @@ impl App {
             h,
             settings,
             page: Page::Main,
-            overlay: false,
-            overlay_unlocked: false,
-            overlay_auto: false,
+            mode: WindowMode::Main,
             last_phase: Phase::Offline,
             seen_overlay: 0,
             seen_lock: 0,
@@ -2963,7 +3093,7 @@ impl App {
             autostart: crate::win::autostart_enabled(),
             dirty_at: None,
             wanted: Default::default(),
-            auto_done: false,
+            game: GameFlags::default(),
             overlay_size: None,
             main_size: None,
             main_h: None,
@@ -3054,19 +3184,56 @@ impl App {
     /// The zoom factor of the current mode: the overlay size in the overlay,
     /// 1.0 in the main window.
     fn wanted_zoom(&self) -> f32 {
-        if self.overlay {
+        if self.mode.is_overlay() {
             overlay_zoom(self.settings.overlay_scale)
         } else {
             1.0
         }
     }
 
-    fn set_overlay(&mut self, ctx: &egui::Context, on: bool) {
-        if on == self.overlay {
+    /// Move to a new window mode. Every change of the mode goes through here. The exit from
+    /// the overlay (`leave`) and the lock change save the place of an unlocked overlay.
+    fn set_mode(&mut self, ctx: &egui::Context, new: WindowMode) {
+        let old = self.mode;
+        if new == old {
             return;
         }
-        self.overlay = on;
-        self.overlay_unlocked = false;
+        if old.is_overlay() && !new.is_overlay() {
+            self.leave(ctx);
+        }
+        self.mode = new;
+        if old.is_overlay() && new.is_overlay() {
+            // Only the lock changed. A locked overlay lets the mouse pass in a game.
+            if new.unlocked() != old.unlocked() {
+                self.sync_passthrough(ctx);
+                if !new.unlocked() {
+                    self.save_overlay_place(ctx);
+                }
+            }
+            return;
+        }
+        self.switch_window(ctx);
+    }
+
+    /// The one exit from the overlay. An unlocked overlay may have moved, so it saves its place
+    /// first. Call it before the mode changes, while the window is still where the user left it.
+    fn leave(&mut self, ctx: &egui::Context) {
+        if self.mode.saves_place_on_exit() {
+            self.save_overlay_place(ctx);
+        }
+    }
+
+    /// Remember where the overlay window sits now.
+    fn save_overlay_place(&mut self, ctx: &egui::Context) {
+        if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
+            self.settings.overlay_pos = Some(place_to_saved(r.min, ctx.zoom_factor()));
+            self.mark_dirty();
+        }
+    }
+
+    /// Set up the window for the mode in `self.mode`: style, level, mouse, zoom, size and place.
+    fn switch_window(&mut self, ctx: &egui::Context) {
+        let on = self.mode.is_overlay();
         self.overlay_size = None;
         self.held_offer = None;
         // No acrylic blur, in the overlay or in the main window (see `Settings::glass`).
@@ -3110,7 +3277,7 @@ impl App {
     /// Send the size and the place of the window for the current mode. Call it
     /// when the zoom factor of the mode is active: the commands use it.
     fn place(&mut self, ctx: &egui::Context) {
-        if self.overlay {
+        if self.mode.is_overlay() {
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(1.0, 1.0)));
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(vec2(
                 OVERLAY_WINDOW_W,
@@ -3139,10 +3306,10 @@ impl App {
     /// Send the mouse state of the overlay window when it changed: it lets the
     /// mouse pass in a game, and takes clicks outside a game or while unlocked.
     fn sync_passthrough(&mut self, ctx: &egui::Context) {
-        if !self.overlay {
+        if !self.mode.is_overlay() {
             return;
         }
-        let want = passes_mouse(self.overlay, self.cur_phase, self.overlay_unlocked);
+        let want = passes_mouse(self.mode.is_overlay(), self.cur_phase, self.mode.unlocked());
         if self.pass_sent != Some(want) {
             self.pass_sent = Some(want);
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(want));
@@ -3162,15 +3329,6 @@ impl App {
             ctx.request_repaint_after(left);
         }
         v.offer = offer;
-    }
-
-    fn set_overlay_unlocked(&mut self, ctx: &egui::Context, unlocked: bool) {
-        self.overlay_unlocked = unlocked;
-        self.sync_passthrough(ctx);
-        if !unlocked && let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
-            self.settings.overlay_pos = Some(place_to_saved(r.min, ctx.zoom_factor()));
-            self.mark_dirty();
-        }
     }
 
     /// Start or stop waiting for a new hotkey. The key thread ignores the
@@ -3300,24 +3458,26 @@ impl eframe::App for App {
         // Hotkeys.
         if overlay_presses != self.seen_overlay {
             self.seen_overlay = overlay_presses;
-            self.overlay_auto = false;
-            self.set_overlay(ctx, !self.overlay);
+            self.set_mode(ctx, self.mode.toggled());
         }
         if lock_presses != self.seen_lock {
             self.seen_lock = lock_presses;
-            if self.overlay {
-                self.set_overlay_unlocked(ctx, !self.overlay_unlocked);
-            }
+            self.set_mode(ctx, self.mode.lock_toggled());
         }
 
+        // The game decides the mode: the auto overlay opens once per game, when the queue is
+        // known to be Mayhem, and closes when the game ends (not at an Offline gap).
+        let (mode, game) = phase_mode(
+            self.mode,
+            self.game,
+            phase,
+            self.settings.auto_overlay,
+            queue,
+        );
+        self.game = game;
+        self.set_mode(ctx, mode);
         // Phase changes.
         if phase != self.last_phase {
-            if phase == Phase::InGame {
-                self.auto_done = false;
-            } else if self.last_phase == Phase::InGame && self.overlay_auto {
-                self.overlay_auto = false;
-                self.set_overlay(ctx, false);
-            }
             // A game that starts or ends has its own screen. Settings and My games go back to it.
             if phase_resets_page(self.last_phase, phase) {
                 self.page = Page::Main;
@@ -3332,8 +3492,11 @@ impl eframe::App for App {
                 drop(s);
                 // A hidden (minimized) window comes back: `show_no_activate` restores it without
                 // taking the focus. Not in a queue without a bench (Ranked, Normal).
-                if raises_on_champ_select(self.settings.show_on_champ_select, self.overlay, queue)
-                    && let Some(h) = self.hwnd
+                if raises_on_champ_select(
+                    self.settings.show_on_champ_select,
+                    self.mode.is_overlay(),
+                    queue,
+                ) && let Some(h) = self.hwnd
                 {
                     crate::win::show_no_activate(h);
                 }
@@ -3342,14 +3505,6 @@ impl eframe::App for App {
         }
         // The overlay lets the mouse pass in a game, and takes clicks outside one.
         self.sync_passthrough(ctx);
-        // Auto overlay once per game, when the queue is known to be Mayhem.
-        if phase == Phase::InGame && !self.auto_done && queue.is_some() {
-            self.auto_done = true;
-            if self.settings.auto_overlay && queue.is_some_and(is_mayhem) && !self.overlay {
-                self.overlay_auto = true;
-                self.set_overlay(ctx, true);
-            }
-        }
         // Item sets for the shop: once per champion in a Mayhem champ select, after the data loaded.
         let ready = mine_details.is_some() && static_loaded;
         {
@@ -3393,7 +3548,13 @@ impl eframe::App for App {
         }
 
         if std::mem::take(&mut self.debug_overlay) {
-            self.set_overlay(ctx, true);
+            self.set_mode(
+                ctx,
+                WindowMode::Overlay {
+                    opened_by: Opened::Manual,
+                    lock: Lock::Locked,
+                },
+            );
         }
         if std::mem::take(&mut self.start_minimized) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
@@ -3407,7 +3568,7 @@ impl eframe::App for App {
         // Waiting for a new hotkey ends when the Settings page goes away, or
         // after `REBIND_WAIT`. Else the hotkeys would stay off.
         if self.rebinding.is_some_and(|(_, since)| {
-            self.page != Page::Settings || self.overlay || since.elapsed() > REBIND_WAIT
+            self.page != Page::Settings || self.mode.is_overlay() || since.elapsed() > REBIND_WAIT
         }) {
             self.set_rebinding(None);
         }
@@ -3418,9 +3579,9 @@ impl eframe::App for App {
             // Before the lock below: the toast takes it too.
             self.tell_on_return(minimized);
             // The main window shows in a game: a scan that covers it would show Hexsight.
-            let in_window = phase == Phase::InGame && !self.overlay && !minimized;
+            let in_window = phase == Phase::InGame && !self.mode.is_overlay() && !minimized;
             // The overlay in recordings: the card reader skips the text inside it.
-            let in_overlay = self.overlay && self.settings.overlay_in_captures;
+            let in_overlay = self.mode.is_overlay() && self.settings.overlay_in_captures;
             let rect = if in_window || in_overlay {
                 self.hwnd.and_then(crate::win::window_rect)
             } else {
@@ -3568,7 +3729,7 @@ impl eframe::App for App {
             }
         };
         self.note_advice(&v);
-        if self.overlay {
+        if self.mode.is_overlay() {
             self.hold_offer(&ctx, &mut v);
         }
         // The game that ends is the one that gets saved after this point.
@@ -3611,7 +3772,7 @@ impl eframe::App for App {
             self.badge_preview(ui, &v);
             return;
         }
-        if self.overlay {
+        if self.mode.is_overlay() {
             self.overlay_ui(ui, &v);
             let full = ui.max_rect();
             self.toast(ui, &v, full);
@@ -6692,7 +6853,7 @@ impl App {
                     top_left,
                     pos2(top_left.x + card_w, child.min_rect().bottom() + 12.0),
                 );
-                let fill = overlay_fill(self.overlay_unlocked);
+                let fill = overlay_fill(self.mode.unlocked());
                 let p = ui.painter();
                 p.set(
                     shadow,
@@ -6711,7 +6872,7 @@ impl App {
                 (card, OVERLAY_WINDOW_W)
             }
         };
-        if self.overlay_unlocked {
+        if self.mode.unlocked() {
             let r = ui.interact(card, ui.scope_id().with("drag"), Sense::drag());
             if r.drag_started() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -6735,7 +6896,7 @@ impl App {
     /// Returns the rect that holds all of it.
     fn overlay_pill(&mut self, ui: &mut Ui, v: &View, full: Rect) -> Rect {
         let lang = self.lang;
-        let drag_hint = self.overlay_unlocked.then(|| {
+        let drag_hint = self.mode.unlocked().then(|| {
             lang.fmt(
                 Key::OverlayDrag,
                 &[&key_text(lang, self.settings.overlay_key)],
@@ -6771,7 +6932,7 @@ impl App {
         // The button "Fix" under the Fullscreen note. A locked overlay in a game lets the mouse pass, so it shows only when the overlay takes clicks.
         let fix_here = capture_hint(lang, v.capture).is_none()
             && v.window_mode == Some(0)
-            && !passes_mouse(true, v.phase, self.overlay_unlocked);
+            && !passes_mouse(true, v.phase, self.mode.unlocked());
         let fix_h = if fix_here { 30.0 } else { 0.0 };
         let width = if hint_g.is_some() {
             (OVERLAY_HINT_W - 8.0).max(pill_w)
@@ -6782,7 +6943,7 @@ impl App {
             full.min + vec2(OVERLAY_SIDE, OVERLAY_TOP),
             vec2(pill_w, PILL_H),
         );
-        let fill = overlay_fill(self.overlay_unlocked);
+        let fill = overlay_fill(self.mode.unlocked());
         let line = overlay_edge();
         let p = ui.painter();
         p.add(overlay_shadow().as_shape(pill, CornerRadius::same(255)));
@@ -6797,7 +6958,7 @@ impl App {
         p.circle_filled(
             pos2(pill.left() + 16.0 + 3.0, pill.center().y),
             3.5,
-            if self.overlay_unlocked { ORANGE } else { GREEN },
+            if self.mode.unlocked() { ORANGE } else { GREEN },
         );
         let x = pill.left() + 16.0 + 6.0 + 7.0;
         match hint_text {
@@ -6848,7 +7009,7 @@ impl App {
             }
         }
         // Outside a game the window takes the mouse, so a click on the pill is the way out.
-        if v.phase != Phase::InGame && !self.overlay_unlocked {
+        if v.phase != Phase::InGame && !self.mode.unlocked() {
             let click = ui.interact(pill, ui.scope_id().with("pill"), Sense::click());
             if click.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -6858,9 +7019,8 @@ impl App {
                 &[&key_text(lang, self.settings.overlay_key)],
             );
             if click.on_hover_text(tip).clicked() {
-                self.overlay_auto = false;
                 let ctx = ui.ctx().clone();
-                self.set_overlay(&ctx, false);
+                self.set_mode(&ctx, self.mode.pill_clicked());
             }
         }
         Rect::from_min_max(pill.min, pos2(pill.min.x + width, bottom))
@@ -6900,7 +7060,7 @@ impl App {
     fn overlay_strip(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let Some(offer) = &v.offer else { return };
-        if self.overlay_unlocked {
+        if self.mode.unlocked() {
             let lock = lang.fmt(
                 Key::OverlayDrag,
                 &[&key_text(lang, self.settings.overlay_key)],
@@ -7231,7 +7391,7 @@ impl App {
         advice_visible(
             overlay_has_content(self.lang, sd, &self.settings, a),
             a.me_dead,
-            self.overlay_unlocked,
+            self.mode.unlocked(),
             self.advice_age(),
         )
     }
@@ -7612,7 +7772,7 @@ impl App {
         let (Some(sd), Some(a)) = (&v.sd, v.advice.as_deref()) else {
             return;
         };
-        if self.overlay_unlocked {
+        if self.mode.unlocked() {
             let lock = lang.fmt(
                 Key::OverlayDrag,
                 &[&key_text(lang, self.settings.overlay_key)],
@@ -7894,6 +8054,181 @@ const ADVICE_REASON_BOTTOM: f32 = 6.0;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const MAYHEM: Option<i64> = Some(2400);
+    const AUTO: WindowMode = WindowMode::Overlay {
+        opened_by: Opened::Auto,
+        lock: Lock::Locked,
+    };
+    const MANUAL: WindowMode = WindowMode::Overlay {
+        opened_by: Opened::Manual,
+        lock: Lock::Locked,
+    };
+
+    /// Feed a list of phases to `phase_mode`, as one frame each. Returns the mode after every frame.
+    fn run_phases(
+        mut mode: WindowMode,
+        phases: &[Phase],
+        auto: bool,
+        queue: Option<i64>,
+    ) -> Vec<WindowMode> {
+        let mut game = GameFlags::default();
+        phases
+            .iter()
+            .map(|&p| {
+                (mode, game) = phase_mode(mode, game, p, auto, queue);
+                mode
+            })
+            .collect()
+    }
+
+    #[test]
+    fn hotkey_toggles_the_overlay_as_a_manual_one() {
+        assert_eq!(WindowMode::Main.toggled(), MANUAL);
+        assert_eq!(MANUAL.toggled(), WindowMode::Main);
+        // F8 closes an auto overlay too, and the next F8 opens a manual one.
+        assert_eq!(AUTO.toggled(), WindowMode::Main);
+        assert_eq!(AUTO.toggled().toggled(), MANUAL);
+    }
+
+    #[test]
+    fn lock_hotkey_flips_the_lock_and_keeps_who_opened() {
+        let unlocked = WindowMode::Overlay {
+            opened_by: Opened::Auto,
+            lock: Lock::Unlocked,
+        };
+        assert_eq!(AUTO.lock_toggled(), unlocked);
+        assert_eq!(unlocked.lock_toggled(), AUTO);
+        assert_eq!(WindowMode::Main.lock_toggled(), WindowMode::Main);
+    }
+
+    #[test]
+    fn a_moved_overlay_saves_its_place_on_every_exit() {
+        // Ctrl+F8, drag, then F8, or a click on the pill, or the end of the game.
+        let unlocked = MANUAL.lock_toggled();
+        assert!(unlocked.saves_place_on_exit());
+        assert_eq!(unlocked.toggled(), WindowMode::Main);
+        let auto_unlocked = AUTO.lock_toggled();
+        assert!(auto_unlocked.saves_place_on_exit());
+        let (after, _) = phase_mode(
+            auto_unlocked,
+            GameFlags {
+                open: true,
+                auto_checked: true,
+            },
+            Phase::PostGame,
+            true,
+            MAYHEM,
+        );
+        assert_eq!(after, WindowMode::Main);
+        // A locked overlay did not move: nothing to save.
+        assert!(!MANUAL.saves_place_on_exit());
+        assert!(!WindowMode::Main.saves_place_on_exit());
+    }
+
+    #[test]
+    fn the_pill_closes_only_a_locked_overlay() {
+        assert_eq!(MANUAL.pill_clicked(), WindowMode::Main);
+        assert_eq!(AUTO.pill_clicked(), WindowMode::Main);
+        let unlocked = MANUAL.lock_toggled();
+        assert_eq!(unlocked.pill_clicked(), unlocked);
+        assert_eq!(WindowMode::Main.pill_clicked(), WindowMode::Main);
+    }
+
+    #[test]
+    fn the_auto_overlay_opens_once_in_a_mayhem_game_and_closes_after_it() {
+        use Phase::*;
+        let modes = run_phases(
+            WindowMode::Main,
+            &[ChampSelect, InGame, InGame, PostGame, Idle],
+            true,
+            MAYHEM,
+        );
+        assert_eq!(
+            modes,
+            [
+                WindowMode::Main,
+                AUTO,
+                AUTO,
+                WindowMode::Main,
+                WindowMode::Main
+            ]
+        );
+    }
+
+    #[test]
+    fn an_offline_gap_in_a_game_keeps_the_auto_overlay() {
+        use Phase::*;
+        let modes = run_phases(
+            WindowMode::Main,
+            &[InGame, Offline, Offline, InGame, PostGame],
+            true,
+            MAYHEM,
+        );
+        assert_eq!(modes, [AUTO, AUTO, AUTO, AUTO, WindowMode::Main]);
+    }
+
+    #[test]
+    fn the_game_still_ends_after_an_offline_gap() {
+        use Phase::*;
+        let modes = run_phases(WindowMode::Main, &[InGame, Offline, Idle], true, MAYHEM);
+        assert_eq!(modes, [AUTO, AUTO, WindowMode::Main]);
+    }
+
+    #[test]
+    fn an_offline_gap_does_not_open_the_overlay_again() {
+        use Phase::*;
+        // The user closes the auto overlay in the game. The gap must not bring it back.
+        let mut game = GameFlags::default();
+        let mut mode = WindowMode::Main;
+        (mode, game) = phase_mode(mode, game, InGame, true, MAYHEM);
+        assert_eq!(mode, AUTO);
+        mode = mode.toggled();
+        for p in [InGame, Offline, InGame] {
+            (mode, game) = phase_mode(mode, game, p, true, MAYHEM);
+            assert_eq!(mode, WindowMode::Main);
+        }
+        // The next game gets its check.
+        for p in [PostGame, InGame] {
+            (mode, game) = phase_mode(mode, game, p, true, MAYHEM);
+        }
+        assert_eq!(mode, AUTO);
+    }
+
+    #[test]
+    fn the_auto_overlay_waits_for_the_queue() {
+        use Phase::*;
+        let mut game = GameFlags::default();
+        let (mode, g) = phase_mode(WindowMode::Main, game, InGame, true, None);
+        game = g;
+        assert_eq!(mode, WindowMode::Main);
+        assert!(!game.auto_checked);
+        let (mode, game) = phase_mode(mode, game, InGame, true, MAYHEM);
+        assert_eq!(mode, AUTO);
+        assert!(game.auto_checked);
+    }
+
+    #[test]
+    fn no_auto_overlay_in_other_queues_or_with_the_setting_off() {
+        use Phase::*;
+        let ranked = run_phases(WindowMode::Main, &[InGame], true, Some(420));
+        assert_eq!(ranked, [WindowMode::Main]);
+        let off = run_phases(WindowMode::Main, &[InGame], false, MAYHEM);
+        assert_eq!(off, [WindowMode::Main]);
+    }
+
+    #[test]
+    fn a_manual_overlay_stays_when_the_game_ends() {
+        use Phase::*;
+        let modes = run_phases(MANUAL, &[InGame, PostGame, Idle], true, MAYHEM);
+        assert_eq!(modes, [MANUAL, MANUAL, MANUAL]);
+    }
+
+    #[test]
+    fn an_open_overlay_is_not_replaced_by_the_auto_one() {
+        let (mode, _) = phase_mode(MANUAL, GameFlags::default(), Phase::InGame, true, MAYHEM);
+        assert_eq!(mode, MANUAL);
+    }
 
     fn st(id: i64, tier: u8, wr: f32, games: u32) -> AugStat {
         AugStat {
