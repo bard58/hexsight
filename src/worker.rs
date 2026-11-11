@@ -1175,18 +1175,15 @@ fn poll_loop(
     let mut queue: Option<i64> = None;
     let mut queue_read = false;
     let mut locale_sent = false;
-    let mut champ_known = false;
     // The own champion of the last champ select. In the game after it, it wins
     // over the answer of the live game, which only has names.
     let mut picked: Option<i64> = None;
     let mut window_mode: Option<i32> = None;
     // The League folder whose game.cfg gave `window_mode`.
     let mut mode_read_in: Option<std::path::PathBuf> = None;
-    // The id of the game, from the gameflow session. The game that runs: its id
-    // and queue. The history thread reads that game after it ends.
-    let mut game_id: Option<i64> = None;
-    let mut id_tries = 0;
-    let mut live_game: Option<(i64, i64)> = None;
+    // The game lifecycle: the id and queue of the game that runs, and whether its champion is
+    // known. The history thread reads that game after it ends.
+    let mut game = GameState::None;
     // The history sync of this client connection was asked for.
     let mut sync_sent = false;
     // Memory trim: once 20 seconds after start-up, and once after a game ends.
@@ -1200,9 +1197,6 @@ fn poll_loop(
     let mut last_buy: Option<Instant> = None;
     // The last state of the client connection that went to the log.
     let mut last_link = String::new();
-    // A game is open: it started (`PhaseAction::Start`) and did not end yet. A lost client
-    // connection in the middle of a game does not close it.
-    let mut game_open = false;
 
     loop {
         let tick = Instant::now();
@@ -1253,11 +1247,6 @@ fn poll_loop(
         }
         if now_phase != phase {
             queue_read = false;
-            if now_phase == Phase::InGame {
-                // A new game: forget the id of the last one.
-                game_id = None;
-                id_tries = 0;
-            }
         }
         // The player can change the window mode between games: read it again at each
         // phase change. Read it also as soon as the League folder is known, so the
@@ -1268,6 +1257,9 @@ fn poll_loop(
             window_mode = read_window_mode(dir);
             mode_read_in = Some(dir.to_path_buf());
         }
+        let mut session_id = None;
+        let mut session_answered = false;
+        let mut queue_asked = None;
         if !queue_read {
             let wants_queue =
                 matches!(now_phase, Phase::Lobby | Phase::ChampSelect | Phase::InGame);
@@ -1279,22 +1271,23 @@ fn poll_loop(
             let read = session.and_then(|s| s.queue);
             queue = next_queue(now_phase, read, queue);
             queue = queue_from_mode(now_phase, queue, game_mode.as_deref());
-            if let Some(id) = session.and_then(|s| s.game_id) {
-                game_id = Some(id);
-            }
-            // In game, read again until the game id is known (a few tries at most).
-            let in_game = now_phase == Phase::InGame;
-            if in_game && session.is_some() {
-                id_tries += 1;
-            }
-            // Only a real answer ends the reading: a queue kept from before does not.
-            queue_read = !wants_queue
-                || (read.is_some() && (!in_game || game_id.is_some() || id_tries >= GAME_ID_TRIES));
+            session_id = session.and_then(|s| s.game_id);
+            session_answered = session.is_some();
+            queue_asked = Some((wants_queue, read.is_some()));
         }
-        if now_phase == Phase::InGame
-            && let (Some(id), Some(q)) = (game_id, queue)
-        {
-            live_game = Some((id, q));
+        // The game lifecycle takes this pass. Its effects run at the publish below.
+        let (next_game, game_fx) = game.step(&PollInput {
+            phase: now_phase,
+            session_id,
+            session_answered,
+            queue,
+        });
+        game = next_game;
+        if let Some((wants_queue, read_some)) = queue_asked {
+            // In game, read again until the game id is known (a few tries at most).
+            // Only a real answer ends the reading: a queue kept from before does not.
+            queue_read =
+                !wants_queue || (read_some && (now_phase != Phase::InGame || game.id_settled()));
         }
         if lcu.connected()
             && !locale_sent
@@ -1336,7 +1329,12 @@ fn poll_loop(
                 gold_before: last_gold,
                 fast: roster_fast(last_dead, last_buy.map(|t| t.elapsed())),
             };
-            let read = read_live(&live, sd.as_deref(), !champ_known && picked.is_none(), &ask);
+            let read = read_live(
+                &live,
+                sd.as_deref(),
+                !game.champ_known() && picked.is_none(),
+                &ask,
+            );
             (live_champ, live_state, new_roster) = (read.champion, read.state, read.roster);
             if read.asked {
                 last_roster = Some(Instant::now());
@@ -1350,7 +1348,7 @@ fn poll_loop(
             }
             last_gold = gold;
             if live_champ.is_some() {
-                champ_known = true;
+                game = game.with_champ_known();
             }
             game_window = Some(ocr::game_window_found());
         } else {
@@ -1369,23 +1367,16 @@ fn poll_loop(
             s.window_mode = window_mode;
             s.game_window = game_window;
             s.league_found = league_found;
-            match advance(&mut game_open, now_phase) {
-                PhaseAction::Start => {
-                    s.end_game();
-                    champ_known = false;
-                    live_game = None;
-                }
-                PhaseAction::End => {
-                    // A real end of the game (not a lost connection). The OCR
-                    // thread frees its engine within a second, so trim a bit later.
-                    s.end_game();
-                    trim_at = Some(Instant::now() + Duration::from_secs(5));
+            for fx in game_fx {
+                match fx {
+                    Effect::EndGame => s.end_game(),
+                    // The OCR thread frees its engine within a second, so trim a bit later.
+                    Effect::TrimIn(d) => trim_at = Some(Instant::now() + d),
                     // A Mayhem game: the history thread saves it.
-                    if let Some((id, _)) = live_game.take().filter(|g| is_mayhem(g.1)) {
+                    Effect::SaveGame(id) => {
                         let _ = hist.send(HistoryJob::Game(id));
                     }
                 }
-                PhaseAction::Keep => {}
             }
             // The champ select of this game decides. The live game names the champion
             // only when Hexsight saw no champ select (it started during the game).
@@ -1450,7 +1441,7 @@ fn poll_loop(
                 // No answer from the game: stop the pick logic until it answers.
                 // Outside a game the old level must not stay: it keeps "Update now" grey.
                 // An Offline blip in the middle of a game keeps it, so the button stays grey.
-                None if !(game_open && now_phase == Phase::Offline) => {
+                None if !(game.open() && now_phase == Phase::Offline) => {
                     if s.live.level != 0 {
                         changed = true;
                     }
@@ -1513,27 +1504,155 @@ fn poll_loop(
     }
 }
 
-/// What a new phase means for the game that the poll loop tracks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PhaseAction {
-    /// A game starts: forget the state of the last one.
-    Start,
-    /// The game ends: save it, trim the memory, clear its state. It happens once per game.
-    End,
-    /// Nothing changes.
-    Keep,
+/// The game lifecycle that the poll loop tracks. A game starts at the first `InGame` pass and
+/// ends at the first phase that is neither `InGame` nor `Offline`, also when `Offline` came in
+/// between (the client did not answer for a few seconds at the end). An `Offline` blip in the
+/// middle of a game, followed by `InGame` again, is the same game: nothing ends and nothing
+/// starts. The state holds what the loop must know about the running game, so no flag of it
+/// lives apart.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum GameState {
+    /// No game runs.
+    #[default]
+    None,
+    /// A game runs. The client link may be lost for some passes.
+    Playing {
+        /// The id of the game, from the gameflow session, once it is known.
+        id: Option<i64>,
+        /// The queue of the game, once it is known.
+        queue: Option<i64>,
+        /// The live game named the own champion.
+        champ_known: bool,
+        /// How many session answers came in this game. The id read gives up after a few.
+        id_tries: u32,
+    },
 }
 
-/// Decides what the phase of this pass does to the open game. A game ends at the first phase that
-/// is neither `InGame` nor `Offline`, also when `Offline` came in between (the client did not
-/// answer for a few seconds at the end). An `Offline` blip in the middle of a game, followed by
-/// `InGame` again, neither ends the game nor starts a new one.
-fn phase_step(game_open: bool, new: Phase) -> PhaseAction {
-    match new {
-        Phase::InGame if !game_open => PhaseAction::Start,
-        Phase::InGame | Phase::Offline => PhaseAction::Keep,
-        _ if game_open => PhaseAction::End,
-        _ => PhaseAction::Keep,
+/// What one pass of the poll loop tells the lifecycle.
+#[derive(Clone, Copy, Debug)]
+struct PollInput {
+    /// The phase of this pass, after the fall back to the game API.
+    phase: Phase,
+    /// The game id that the session named in this pass (`None` when it was not read or has none).
+    session_id: Option<i64>,
+    /// The session answered in this pass.
+    session_answered: bool,
+    /// The queue after the read of this pass.
+    queue: Option<i64>,
+}
+
+/// What the poll loop does for a step of the lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Effect {
+    /// Clear the state of the game in the shared data.
+    EndGame,
+    /// The history thread saves this Mayhem game.
+    SaveGame(i64),
+    /// Trim the memory after this time.
+    TrimIn(Duration),
+}
+
+impl GameState {
+    /// A new game. It starts with a clean state of its own.
+    fn start(i: &PollInput) -> GameState {
+        GameState::Playing {
+            id: i.session_id,
+            queue: i.queue,
+            champ_known: false,
+            id_tries: u32::from(i.session_answered),
+        }
+    }
+
+    /// The effects of the end of this game: save a Mayhem game, clear it, trim a bit later.
+    fn end_effects(self) -> Vec<Effect> {
+        let mut fx = Vec::new();
+        if let GameState::Playing {
+            id: Some(id),
+            queue: Some(q),
+            ..
+        } = self
+            && is_mayhem(q)
+        {
+            fx.push(Effect::SaveGame(id));
+        }
+        fx.push(Effect::EndGame);
+        fx.push(Effect::TrimIn(Duration::from_secs(5)));
+        fx
+    }
+
+    /// The next state and its effects. A real end of the game (not a lost connection) happens
+    /// once per game. A new game id in a game that runs counts as the end of that game and the
+    /// start of a new one.
+    fn step(self, i: &PollInput) -> (GameState, Vec<Effect>) {
+        match (self, i.phase) {
+            (GameState::None, Phase::InGame) => (GameState::start(i), vec![Effect::EndGame]),
+            (GameState::None, _) => (GameState::None, vec![]),
+            (GameState::Playing { .. }, Phase::Offline) => (self, vec![]),
+            (
+                GameState::Playing {
+                    id,
+                    queue,
+                    champ_known,
+                    id_tries,
+                },
+                Phase::InGame,
+            ) => match (id, i.session_id) {
+                // The end effects already clear the shared state, so the start adds none.
+                (Some(old), Some(new)) if old != new => (GameState::start(i), self.end_effects()),
+                _ => (
+                    GameState::Playing {
+                        id: i.session_id.or(id),
+                        queue: i.queue.or(queue),
+                        champ_known,
+                        id_tries: id_tries + u32::from(i.session_answered),
+                    },
+                    vec![],
+                ),
+            },
+            (GameState::Playing { .. }, _) => (GameState::None, self.end_effects()),
+        }
+    }
+
+    /// A game runs, also while the client link is lost.
+    fn open(self) -> bool {
+        matches!(self, GameState::Playing { .. })
+    }
+
+    /// The game id is known, or the tries to read it are used up.
+    fn id_settled(self) -> bool {
+        matches!(
+            self,
+            GameState::Playing { id, id_tries, .. } if id.is_some() || id_tries >= GAME_ID_TRIES
+        )
+    }
+
+    /// The live game named the own champion of this game.
+    fn champ_known(self) -> bool {
+        matches!(
+            self,
+            GameState::Playing {
+                champ_known: true,
+                ..
+            }
+        )
+    }
+
+    /// The same game after the live game named the own champion.
+    fn with_champ_known(self) -> GameState {
+        match self {
+            GameState::Playing {
+                id,
+                queue,
+                id_tries,
+                ..
+            } => GameState::Playing {
+                id,
+                queue,
+                champ_known: true,
+                id_tries,
+            },
+            GameState::None => GameState::None,
+        }
     }
 }
 
@@ -1544,17 +1663,6 @@ enum Waited {
     Deadline,
     /// All senders are gone. The wait still lasted until the deadline.
     Closed,
-}
-
-/// Applies `phase_step` and keeps the open-game flag in step with its answer.
-fn advance(game_open: &mut bool, new: Phase) -> PhaseAction {
-    let action = phase_step(*game_open, new);
-    match action {
-        PhaseAction::Start => *game_open = true,
-        PhaseAction::End => *game_open = false,
-        PhaseAction::Keep => {}
-    }
-    action
 }
 
 /// Hands each message of `rx` to `handle` as soon as it arrives, until `deadline`. Messages that wait
@@ -4497,16 +4605,46 @@ WindowMode=2
         }
     }
 
-    /// Plays a list of phases through `phase_step`, as the poll loop does. Gives the pass numbers
+    /// One pass of the lifecycle with only a phase: no session answer, no queue.
+    fn pass(game: GameState, phase: Phase) -> (GameState, Vec<Effect>) {
+        game.step(&PollInput {
+            phase,
+            session_id: None,
+            session_answered: false,
+            queue: None,
+        })
+    }
+
+    /// A pass of the lifecycle with a session answer that names a game id and a queue.
+    fn pass_with(game: GameState, phase: Phase, id: i64, queue: i64) -> (GameState, Vec<Effect>) {
+        game.step(&PollInput {
+            phase,
+            session_id: Some(id),
+            session_answered: true,
+            queue: Some(queue),
+        })
+    }
+
+    /// The effects of the end of a game that saves nothing.
+    fn end_fx() -> Vec<Effect> {
+        vec![Effect::EndGame, Effect::TrimIn(Duration::from_secs(5))]
+    }
+
+    /// Plays a list of phases through `GameState::step`, as the poll loop does. Gives the pass numbers
     /// where a game started and where it ended.
     fn play(phases: &[Phase]) -> (Vec<usize>, Vec<usize>) {
-        let (mut open, mut starts, mut ends) = (false, vec![], vec![]);
+        let (mut game, mut starts, mut ends) = (GameState::None, vec![], vec![]);
         for (i, &p) in phases.iter().enumerate() {
-            match advance(&mut open, p) {
-                PhaseAction::Start => starts.push(i),
-                PhaseAction::End => ends.push(i),
-                PhaseAction::Keep => {}
+            let was_open = game.open();
+            let (next, fx) = pass(game, p);
+            if !was_open && next.open() {
+                starts.push(i);
             }
+            if was_open && !next.open() {
+                ends.push(i);
+                assert!(fx.contains(&Effect::EndGame), "pass {i}");
+            }
+            game = next;
         }
         (starts, ends)
     }
@@ -4549,14 +4687,138 @@ WindowMode=2
     }
 
     #[test]
-    fn phase_step_single_cases() {
+    fn game_step_single_cases() {
         use Phase::*;
-        assert_eq!(phase_step(false, InGame), PhaseAction::Start);
-        assert_eq!(phase_step(true, InGame), PhaseAction::Keep);
-        assert_eq!(phase_step(true, Offline), PhaseAction::Keep);
-        assert_eq!(phase_step(false, Offline), PhaseAction::Keep);
-        assert_eq!(phase_step(true, PostGame), PhaseAction::End);
-        assert_eq!(phase_step(false, PostGame), PhaseAction::Keep);
+        let playing = pass(GameState::None, InGame).0;
+        assert!(playing.open());
+        assert_eq!(pass(GameState::None, InGame).1, vec![Effect::EndGame]);
+        assert_eq!(pass(playing, InGame), (playing, vec![]));
+        assert_eq!(pass(playing, Offline), (playing, vec![]));
+        assert_eq!(pass(GameState::None, Offline), (GameState::None, vec![]));
+        assert_eq!(pass(GameState::None, PostGame), (GameState::None, vec![]));
+        assert_eq!(pass(playing, PostGame), (GameState::None, end_fx()));
+    }
+
+    #[test]
+    fn a_mayhem_game_is_saved_once_when_it_ends() {
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 77, MAYHEM_QUEUE);
+        let (g, fx) = pass(g, InGame);
+        assert!(fx.is_empty());
+        let (g, fx) = pass(g, Offline);
+        assert!(fx.is_empty());
+        let (g, fx) = pass(g, PostGame);
+        let mut want = vec![Effect::SaveGame(77)];
+        want.extend(end_fx());
+        assert_eq!(fx, want);
+        // The next passes of the same end save nothing again.
+        assert!(pass(g, PostGame).1.is_empty());
+        assert!(pass(g, Lobby).1.is_empty());
+    }
+
+    #[test]
+    fn a_game_of_another_queue_or_without_an_id_is_not_saved() {
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 5, 450);
+        assert_eq!(pass(g, PostGame).1, end_fx());
+        // The id never came in: nothing to save, but the game still ends.
+        let (g, _) = pass(GameState::None, InGame);
+        assert_eq!(pass(g, PostGame).1, end_fx());
+    }
+
+    #[test]
+    fn a_lost_client_after_a_mayhem_game_still_saves_it() {
+        // Bad sequence 3 of M1: InGame, Offline, then the client is back in the lobby.
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
+        let (g, _) = pass(g, Offline);
+        let (_, fx) = pass(g, Lobby);
+        assert_eq!(fx[0], Effect::SaveGame(9));
+    }
+
+    #[test]
+    fn an_offline_blip_keeps_the_id_the_queue_and_the_champion() {
+        // Bad sequence 2 of M1: no end_game in the middle of a game, no lost id.
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
+        let g = g.with_champ_known();
+        let (g, fx) = pass(g, Offline);
+        assert!(fx.is_empty());
+        let (g, fx) = pass(g, InGame);
+        assert!(fx.is_empty());
+        assert!(g.champ_known());
+        assert!(g.id_settled());
+        let (_, fx) = pass(g, PostGame);
+        assert_eq!(fx[0], Effect::SaveGame(9));
+    }
+
+    #[test]
+    fn the_same_id_again_in_a_game_is_not_a_new_game() {
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
+        let (same, fx) = pass_with(g, InGame, 9, MAYHEM_QUEUE);
+        assert!(fx.is_empty());
+        assert!(same.open() && same.id_settled());
+    }
+
+    #[test]
+    fn a_new_game_id_in_a_game_ends_it_and_starts_a_new_one() {
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
+        let g = g.with_champ_known();
+        let (g, fx) = pass_with(g, InGame, 10, MAYHEM_QUEUE);
+        let mut want = vec![Effect::SaveGame(9)];
+        want.extend(end_fx());
+        assert_eq!(fx, want);
+        // The new game is clean: it has the new id and does not know the champion yet.
+        assert!(g.open() && !g.champ_known());
+        let (_, fx) = pass(g, PostGame);
+        assert_eq!(fx[0], Effect::SaveGame(10));
+    }
+
+    #[test]
+    fn the_first_id_of_a_game_is_not_a_new_game() {
+        use Phase::*;
+        let (g, _) = pass(GameState::None, InGame);
+        assert!(!g.id_settled());
+        let (g, fx) = pass_with(g, InGame, 9, MAYHEM_QUEUE);
+        assert!(fx.is_empty() && g.id_settled());
+    }
+
+    #[test]
+    fn the_id_read_gives_up_after_a_few_answers_without_an_id() {
+        let answer = |g: GameState| {
+            g.step(&PollInput {
+                phase: Phase::InGame,
+                session_id: None,
+                session_answered: true,
+                queue: Some(450),
+            })
+            .0
+        };
+        let mut g = GameState::None;
+        for _ in 0..GAME_ID_TRIES - 1 {
+            g = answer(g);
+            assert!(!g.id_settled());
+        }
+        assert!(answer(g).id_settled());
+    }
+
+    #[test]
+    fn a_new_game_starts_with_a_clean_state() {
+        use Phase::*;
+        let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
+        let g = g.with_champ_known();
+        let (g, _) = pass(g, PostGame);
+        let (g, fx) = pass(g, InGame);
+        assert_eq!(fx, vec![Effect::EndGame]);
+        assert!(g.open() && !g.champ_known() && !g.id_settled());
+    }
+
+    #[test]
+    fn a_champion_that_the_live_game_named_is_known_only_in_a_game() {
+        assert_eq!(GameState::None.with_champ_known(), GameState::None);
+        assert!(!GameState::None.champ_known());
     }
 
     const TEST_WAIT: Duration = Duration::from_millis(400);
