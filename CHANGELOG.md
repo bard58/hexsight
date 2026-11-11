@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- Clicks on the bench, the trade buttons, "Update now" and the item set now work at once, not at the next poll. A game that ends while the client does not answer now ends correctly, so "Update now" turns on again.
+
 ## [0.1.5] - 2026-11-09
 
 ### Added

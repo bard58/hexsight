@@ -1087,6 +1087,9 @@ fn poll_loop(
     let mut last_buy: Option<Instant> = None;
     // The last state of the client connection that went to the log.
     let mut last_link = String::new();
+    // A game is open: it started (`PhaseAction::Start`) and did not end yet. A lost client
+    // connection in the middle of a game does not close it.
+    let mut game_open = false;
 
     loop {
         let tick = Instant::now();
@@ -1253,12 +1256,13 @@ fn poll_loop(
             s.window_mode = window_mode;
             s.game_window = game_window;
             s.league_found = league_found;
-            if now_phase != s.phase {
-                if now_phase == Phase::InGame {
+            match advance(&mut game_open, now_phase) {
+                PhaseAction::Start => {
                     s.end_game();
                     champ_known = false;
                     live_game = None;
-                } else if s.phase == Phase::InGame && now_phase != Phase::Offline {
+                }
+                PhaseAction::End => {
                     // A real end of the game (not a lost connection). The OCR
                     // thread frees its engine within a second, so trim a bit later.
                     s.end_game();
@@ -1268,6 +1272,7 @@ fn poll_loop(
                         let _ = hist.send(HistoryJob::Game(id));
                     }
                 }
+                PhaseAction::Keep => {}
             }
             // The champ select of this game decides. The live game names the champion
             // only when Hexsight saw no champ select (it started during the game).
@@ -1330,7 +1335,14 @@ fn poll_loop(
                     s.live = l;
                 }
                 // No answer from the game: stop the pick logic until it answers.
-                None if now_phase == Phase::InGame => s.live = Live::default(),
+                // Outside a game the old level must not stay: it keeps "Update now" grey.
+                // An Offline blip in the middle of a game keeps it, so the button stays grey.
+                None if !(game_open && now_phase == Phase::Offline) => {
+                    if s.live.level != 0 {
+                        changed = true;
+                    }
+                    s.live = Live::default();
+                }
                 None => {}
             }
             // Ask for the own champion on each pass, in champ select and in the game.
@@ -1367,125 +1379,6 @@ fn poll_loop(
             start_update(&shared, &data, &ctx);
         }
 
-        // 4. Commands from the UI.
-        while let Ok(cmd) = cmds.try_recv() {
-            match cmd {
-                Cmd::BenchSwap(id) => {
-                    let r = lcu::bench_swap(&mut lcu, id);
-                    let mut s = shared.lock().unwrap();
-                    let lang = s.lang;
-                    match r {
-                        Ok(()) => s.say(lang.t(Key::SwapSent).into()),
-                        // The raw error is English ("http status: 404"). The toast names the reason, and shows the raw text on hover.
-                        Err(e) => s.say_with_detail(
-                            lang.fmt(Key::SwapFailed, &[&lang.client_error(&e)]),
-                            Some(e),
-                        ),
-                    }
-                    drop(s);
-                    ctx.request_repaint();
-                }
-                Cmd::Trade(id, call) => {
-                    let r = lcu::trade(&mut lcu, id, call);
-                    let mut s = shared.lock().unwrap();
-                    let lang = s.lang;
-                    match r {
-                        Ok(()) => s.say(
-                            lang.t(match call {
-                                TradeCall::Request => Key::TradeRequested,
-                                TradeCall::Accept => Key::TradeAccepted,
-                                TradeCall::Decline => Key::TradeDeclined,
-                                TradeCall::Cancel => Key::TradeCancelled,
-                            })
-                            .into(),
-                        ),
-                        Err(e) => s.say_with_detail(
-                            lang.fmt(Key::TradeFailed, &[&lang.client_error(&e)]),
-                            Some(e),
-                        ),
-                    }
-                    drop(s);
-                    ctx.request_repaint();
-                }
-                Cmd::UpdateNow => start_update(&shared, &data, &ctx),
-                Cmd::Reload => {
-                    let _ = data.send(DataCmd::Reload);
-                    let mut s = shared.lock().unwrap();
-                    let lang = s.lang;
-                    s.say(lang.t(Key::Reloading).into());
-                    drop(s);
-                    ctx.request_repaint();
-                }
-                Cmd::WriteItemSet(id, cs, hide_rates) => {
-                    let (sd, lang) = {
-                        let s = shared.lock().unwrap();
-                        (s.static_data.clone(), s.lang)
-                    };
-                    // The window asks only after the data loaded (`item_set_due`). A request that comes
-                    // earlier says so, not that League is missing.
-                    let r = match (lcu.install_dir(), sd) {
-                        (Some(dir), Some(sd)) => {
-                            crate::itemset::write(lang, dir, id, &cs, &sd, hide_rates)
-                        }
-                        (None, _) => Err(lang.t(Key::ErrLeagueFolder).into()),
-                        (Some(_), None) => Err(lang.t(Key::ErrDataLoading).into()),
-                    };
-                    // The build card shows a success (a check mark and a line), so it needs no toast.
-                    let mut s = shared.lock().unwrap();
-                    match r {
-                        Ok(_) => s.item_sets_for = Some(id),
-                        Err(e) => {
-                            s.item_sets_for = None;
-                            s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
-                        }
-                    }
-                    drop(s);
-                    ctx.request_repaint();
-                }
-                Cmd::FixBorderless => {
-                    let r = lcu::set_borderless(&mut lcu);
-                    // The client writes `game.cfg` a moment after the save. Read it again to show the result.
-                    let after = match (&r, lcu.install_dir()) {
-                        (Ok(()), Some(dir)) => mode_after_save(dir),
-                        _ => None,
-                    };
-                    if after.is_some() {
-                        window_mode = after;
-                    }
-                    let mut s = shared.lock().unwrap();
-                    let lang = s.lang;
-                    match fix_outcome(&r, after) {
-                        FixOutcome::Done => s.say(lang.t(Key::FixDone).into()),
-                        FixOutcome::Still => s.say(lang.t(Key::FixStill).into()),
-                        FixOutcome::Sent => s.say(lang.t(Key::FixSent).into()),
-                        FixOutcome::Failed => {
-                            let e = r.err().unwrap_or_default();
-                            s.say_with_detail(
-                                lang.fmt(Key::FixFailed, &[&lang.client_error(&e)]),
-                                Some(e),
-                            );
-                        }
-                    }
-                    drop(s);
-                    ctx.request_repaint();
-                }
-                Cmd::ClearItemSets => {
-                    shared.lock().unwrap().item_sets_for = None;
-                    ctx.request_repaint();
-                    // The folder may not be known yet. That is no error to show, but the window must try again later.
-                    let result = lcu.install_dir().map(crate::itemset::clear);
-                    let mut s = shared.lock().unwrap();
-                    s.item_sets_clear_failed = !matches!(result, Some(Ok(())));
-                    if let Some(Err(e)) = result {
-                        let lang = s.lang;
-                        s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
-                    }
-                    drop(s);
-                    ctx.request_repaint();
-                }
-            }
-        }
-
         if trim_at.is_some_and(|t| Instant::now() >= t) {
             win::trim_memory();
             trim_at = None;
@@ -1498,8 +1391,200 @@ fn poll_loop(
             Phase::Offline => Duration::from_secs(3),
             _ => Duration::from_millis(1500),
         };
-        if let Some(rest) = period.checked_sub(tick.elapsed()) {
-            std::thread::sleep(rest);
+        // Wait for the rest of the period on the command channel: a command runs at once, and
+        // the next pass still starts at the end of the period. No command needs a fresh pass
+        // first: the toast shows the result of the call, and the next pass reads the new state.
+        wait_cmds(&cmds, tick + period, |cmd| {
+            handle_cmd(cmd, &mut lcu, &shared, &data, &ctx, &mut window_mode);
+        });
+    }
+}
+
+/// What a new phase means for the game that the poll loop tracks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhaseAction {
+    /// A game starts: forget the state of the last one.
+    Start,
+    /// The game ends: save it, trim the memory, clear its state. It happens once per game.
+    End,
+    /// Nothing changes.
+    Keep,
+}
+
+/// Decides what the phase of this pass does to the open game. A game ends at the first phase that
+/// is neither `InGame` nor `Offline`, also when `Offline` came in between (the client did not
+/// answer for a few seconds at the end). An `Offline` blip in the middle of a game, followed by
+/// `InGame` again, neither ends the game nor starts a new one.
+fn phase_step(game_open: bool, new: Phase) -> PhaseAction {
+    match new {
+        Phase::InGame if !game_open => PhaseAction::Start,
+        Phase::InGame | Phase::Offline => PhaseAction::Keep,
+        _ if game_open => PhaseAction::End,
+        _ => PhaseAction::Keep,
+    }
+}
+
+/// How `wait_cmds` ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Waited {
+    /// The deadline came.
+    Deadline,
+    /// All senders are gone. The wait still lasted until the deadline.
+    Closed,
+}
+
+/// Applies `phase_step` and keeps the open-game flag in step with its answer.
+fn advance(game_open: &mut bool, new: Phase) -> PhaseAction {
+    let action = phase_step(*game_open, new);
+    match action {
+        PhaseAction::Start => *game_open = true,
+        PhaseAction::End => *game_open = false,
+        PhaseAction::Keep => {}
+    }
+    action
+}
+
+/// Hands each message of `rx` to `handle` as soon as it arrives, until `deadline`. Messages that wait
+/// already are handled first, also when the deadline has passed. It blocks on the channel, so an idle
+/// thread does not wake up. A closed channel does not make a hot loop: it sleeps until the deadline.
+fn wait_cmds<T>(rx: &Receiver<T>, deadline: Instant, mut handle: impl FnMut(T)) -> Waited {
+    loop {
+        // A zero timeout still returns a message that waits, so the deadline never hides one.
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(msg) => handle(msg),
+            Err(RecvTimeoutError::Timeout) => return Waited::Deadline,
+            Err(RecvTimeoutError::Disconnected) => {
+                sleep_until(deadline);
+                return Waited::Closed;
+            }
+        }
+    }
+}
+
+fn sleep_until(deadline: Instant) {
+    let rest = deadline.saturating_duration_since(Instant::now());
+    if !rest.is_zero() {
+        std::thread::sleep(rest);
+    }
+}
+
+/// Runs one command from the UI. The poll thread calls it as soon as the command arrives.
+fn handle_cmd(
+    cmd: Cmd,
+    lcu: &mut Lcu,
+    shared: &Mutex<Shared>,
+    data: &Sender<DataCmd>,
+    ctx: &egui::Context,
+    window_mode: &mut Option<i32>,
+) {
+    match cmd {
+        Cmd::BenchSwap(id) => {
+            let r = lcu::bench_swap(lcu, id);
+            let mut s = shared.lock().unwrap();
+            let lang = s.lang;
+            match r {
+                Ok(()) => s.say(lang.t(Key::SwapSent).into()),
+                // The raw error is English ("http status: 404"). The toast names the reason, and shows the raw text on hover.
+                Err(e) => s.say_with_detail(
+                    lang.fmt(Key::SwapFailed, &[&lang.client_error(&e)]),
+                    Some(e),
+                ),
+            }
+            drop(s);
+            ctx.request_repaint();
+        }
+        Cmd::Trade(id, call) => {
+            let r = lcu::trade(lcu, id, call);
+            let mut s = shared.lock().unwrap();
+            let lang = s.lang;
+            match r {
+                Ok(()) => s.say(
+                    lang.t(match call {
+                        TradeCall::Request => Key::TradeRequested,
+                        TradeCall::Accept => Key::TradeAccepted,
+                        TradeCall::Decline => Key::TradeDeclined,
+                        TradeCall::Cancel => Key::TradeCancelled,
+                    })
+                    .into(),
+                ),
+                Err(e) => s.say_with_detail(
+                    lang.fmt(Key::TradeFailed, &[&lang.client_error(&e)]),
+                    Some(e),
+                ),
+            }
+            drop(s);
+            ctx.request_repaint();
+        }
+        Cmd::UpdateNow => start_update(shared, data, ctx),
+        Cmd::Reload => {
+            let _ = data.send(DataCmd::Reload);
+            let mut s = shared.lock().unwrap();
+            let lang = s.lang;
+            s.say(lang.t(Key::Reloading).into());
+            drop(s);
+            ctx.request_repaint();
+        }
+        Cmd::WriteItemSet(id, cs, hide_rates) => {
+            let (sd, lang) = {
+                let s = shared.lock().unwrap();
+                (s.static_data.clone(), s.lang)
+            };
+            // The window asks only after the data loaded (`item_set_due`). A request that comes
+            // earlier says so, not that League is missing.
+            let r = match (lcu.install_dir(), sd) {
+                (Some(dir), Some(sd)) => crate::itemset::write(lang, dir, id, &cs, &sd, hide_rates),
+                (None, _) => Err(lang.t(Key::ErrLeagueFolder).into()),
+                (Some(_), None) => Err(lang.t(Key::ErrDataLoading).into()),
+            };
+            // The build card shows a success (a check mark and a line), so it needs no toast.
+            let mut s = shared.lock().unwrap();
+            match r {
+                Ok(_) => s.item_sets_for = Some(id),
+                Err(e) => {
+                    s.item_sets_for = None;
+                    s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
+                }
+            }
+            drop(s);
+            ctx.request_repaint();
+        }
+        Cmd::FixBorderless => {
+            let r = lcu::set_borderless(lcu);
+            // The client writes `game.cfg` a moment after the save. Read it again to show the result.
+            let after = match (&r, lcu.install_dir()) {
+                (Ok(()), Some(dir)) => mode_after_save(dir),
+                _ => None,
+            };
+            if after.is_some() {
+                *window_mode = after;
+            }
+            let mut s = shared.lock().unwrap();
+            let lang = s.lang;
+            match fix_outcome(&r, after) {
+                FixOutcome::Done => s.say(lang.t(Key::FixDone).into()),
+                FixOutcome::Still => s.say(lang.t(Key::FixStill).into()),
+                FixOutcome::Sent => s.say(lang.t(Key::FixSent).into()),
+                FixOutcome::Failed => {
+                    let e = r.err().unwrap_or_default();
+                    s.say_with_detail(lang.fmt(Key::FixFailed, &[&lang.client_error(&e)]), Some(e));
+                }
+            }
+            drop(s);
+            ctx.request_repaint();
+        }
+        Cmd::ClearItemSets => {
+            shared.lock().unwrap().item_sets_for = None;
+            ctx.request_repaint();
+            // The folder may not be known yet. That is no error to show, but the window must try again later.
+            let result = lcu.install_dir().map(crate::itemset::clear);
+            let mut s = shared.lock().unwrap();
+            s.item_sets_clear_failed = !matches!(result, Some(Ok(())));
+            if let Some(Err(e)) = result {
+                let lang = s.lang;
+                s.say(lang.fmt(Key::ItemSetFailed, &[&e]));
+            }
+            drop(s);
+            ctx.request_repaint();
         }
     }
 }
@@ -4268,5 +4353,140 @@ WindowMode=2
                 "{url}"
             );
         }
+    }
+
+    /// Plays a list of phases through `phase_step`, as the poll loop does. Gives the pass numbers
+    /// where a game started and where it ended.
+    fn play(phases: &[Phase]) -> (Vec<usize>, Vec<usize>) {
+        let (mut open, mut starts, mut ends) = (false, vec![], vec![]);
+        for (i, &p) in phases.iter().enumerate() {
+            match advance(&mut open, p) {
+                PhaseAction::Start => starts.push(i),
+                PhaseAction::End => ends.push(i),
+                PhaseAction::Keep => {}
+            }
+        }
+        (starts, ends)
+    }
+
+    #[test]
+    fn a_game_ends_once_at_the_first_phase_after_it() {
+        use Phase::*;
+        let (starts, ends) = play(&[Lobby, InGame, InGame, PostGame, PostGame, Lobby]);
+        assert_eq!((starts, ends), (vec![1], vec![3]));
+    }
+
+    #[test]
+    fn a_game_ends_at_the_phase_after_an_offline_gap() {
+        use Phase::*;
+        for after in [PostGame, Lobby, Idle, ChampSelect] {
+            let (starts, ends) = play(&[InGame, InGame, Offline, Offline, after, after]);
+            assert_eq!((starts, ends), (vec![0], vec![4]), "{after:?}");
+        }
+    }
+
+    #[test]
+    fn an_offline_blip_in_a_game_does_not_end_it() {
+        use Phase::*;
+        let (starts, ends) = play(&[InGame, Offline, Offline, InGame, InGame]);
+        assert_eq!((starts, ends), (vec![0], vec![]));
+    }
+
+    #[test]
+    fn offline_to_lobby_without_a_game_ends_nothing() {
+        use Phase::*;
+        let (starts, ends) = play(&[Offline, Offline, Lobby, ChampSelect, PostGame, Idle]);
+        assert_eq!((starts, ends), (vec![], vec![]));
+    }
+
+    #[test]
+    fn two_games_in_a_row_end_twice() {
+        use Phase::*;
+        let (starts, ends) = play(&[InGame, PostGame, Lobby, InGame, Offline, PostGame]);
+        assert_eq!((starts, ends), (vec![0, 3], vec![1, 5]));
+    }
+
+    #[test]
+    fn phase_step_single_cases() {
+        use Phase::*;
+        assert_eq!(phase_step(false, InGame), PhaseAction::Start);
+        assert_eq!(phase_step(true, InGame), PhaseAction::Keep);
+        assert_eq!(phase_step(true, Offline), PhaseAction::Keep);
+        assert_eq!(phase_step(false, Offline), PhaseAction::Keep);
+        assert_eq!(phase_step(true, PostGame), PhaseAction::End);
+        assert_eq!(phase_step(false, PostGame), PhaseAction::Keep);
+    }
+
+    const TEST_WAIT: Duration = Duration::from_millis(400);
+
+    #[test]
+    fn wait_cmds_waits_for_the_deadline_when_nothing_comes() {
+        let (tx, rx) = channel::<u32>();
+        let start = Instant::now();
+        let mut got = vec![];
+        let r = wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
+        assert_eq!(r, Waited::Deadline);
+        assert!(got.is_empty());
+        assert!(start.elapsed() >= TEST_WAIT);
+        drop(tx);
+    }
+
+    #[test]
+    fn wait_cmds_handles_waiting_messages_in_order_even_after_the_deadline() {
+        let (tx, rx) = channel();
+        for i in 0..3 {
+            tx.send(i).unwrap();
+        }
+        let start = Instant::now();
+        let mut got = vec![];
+        let r = wait_cmds(&rx, start, |m| got.push(m));
+        assert_eq!((r, got), (Waited::Deadline, vec![0, 1, 2]));
+        assert!(start.elapsed() < TEST_WAIT);
+    }
+
+    #[test]
+    fn wait_cmds_handles_a_message_at_once_and_keeps_the_deadline() {
+        let (tx, rx) = channel();
+        let start = Instant::now();
+        let mut at = vec![];
+        std::thread::scope(|sc| {
+            sc.spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                tx.send(7).unwrap();
+                // Keep the sender alive: a closed channel is another case.
+                std::thread::sleep(Duration::from_millis(600));
+            });
+            let r = wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
+                at.push((m, start.elapsed()))
+            });
+            assert_eq!(r, Waited::Deadline);
+        });
+        assert_eq!(at.len(), 1);
+        assert!(at[0].1 < Duration::from_millis(300), "{:?}", at[0].1);
+        assert!(start.elapsed() >= TEST_WAIT);
+    }
+
+    #[test]
+    fn wait_cmds_with_a_closed_channel_sleeps_until_the_deadline() {
+        let (tx, rx) = channel();
+        tx.send(1).unwrap();
+        drop(tx);
+        let start = Instant::now();
+        let mut got = vec![];
+        let r = wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
+        // The message in the channel is still handled, then the wait lasts to the deadline.
+        assert_eq!((r, got), (Waited::Closed, vec![1]));
+        assert!(start.elapsed() >= TEST_WAIT);
+        assert!(start.elapsed() < TEST_WAIT * 3);
+    }
+
+    #[test]
+    fn wait_cmds_with_a_closed_channel_and_a_past_deadline_returns_at_once() {
+        let (tx, rx) = channel::<u8>();
+        drop(tx);
+        let start = Instant::now();
+        let r = wait_cmds(&rx, start, |_| {});
+        assert_eq!(r, Waited::Closed);
+        assert!(start.elapsed() < TEST_WAIT);
     }
 }
