@@ -1546,6 +1546,26 @@ impl WindowMode {
     }
 }
 
+/// What a change of the window mode asks for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ModeChange {
+    /// Save the place of the overlay first. The overlay was unlocked and is locked or gone now.
+    save_place: bool,
+    /// Set up the window again: the overlay opens or closes.
+    switch_window: bool,
+    /// Only the lock changed: send the mouse state of the overlay.
+    sync_mouse: bool,
+}
+
+/// Pure plan for a change from `old` to `new`. No change gives the default (all false).
+fn mode_change(old: WindowMode, new: WindowMode) -> ModeChange {
+    ModeChange {
+        save_place: old.saves_place_on_exit() && !new.unlocked(),
+        switch_window: old.is_overlay() != new.is_overlay(),
+        sync_mouse: old.is_overlay() && new.is_overlay() && old.unlocked() != new.unlocked(),
+    }
+}
+
 /// What the window mode knows about the game. It follows the same rule as the poll loop
 /// (`phase_step`): a game starts at `InGame` and ends at the first phase that is neither
 /// `InGame` nor `Offline`. A lost client (`Offline`) in the middle of a game changes nothing.
@@ -3198,25 +3218,22 @@ impl App {
         if new == old {
             return;
         }
-        if old.is_overlay() && !new.is_overlay() {
+        let change = mode_change(old, new);
+        if change.save_place {
             self.leave(ctx);
         }
         self.mode = new;
-        if old.is_overlay() && new.is_overlay() {
+        if change.sync_mouse {
             // Only the lock changed. A locked overlay lets the mouse pass in a game.
-            if new.unlocked() != old.unlocked() {
-                self.sync_passthrough(ctx);
-                if !new.unlocked() {
-                    self.save_overlay_place(ctx);
-                }
-            }
-            return;
+            self.sync_passthrough(ctx);
         }
-        self.switch_window(ctx);
+        if change.switch_window {
+            self.switch_window(ctx);
+        }
     }
 
-    /// The one exit from the overlay. An unlocked overlay may have moved, so it saves its place
-    /// first. Call it before the mode changes, while the window is still where the user left it.
+    /// The one place that saves the overlay place: leaving an unlocked overlay, or locking it again.
+    /// Call it before the mode changes, while the window is still where the user left it.
     fn leave(&mut self, ctx: &egui::Context) {
         if self.mode.saves_place_on_exit() {
             self.save_overlay_place(ctx);
@@ -8080,6 +8097,31 @@ mod tests {
                 mode
             })
             .collect()
+    }
+
+    #[test]
+    fn every_way_out_of_an_unlocked_overlay_saves_the_place() {
+        let unlocked = MANUAL.lock_toggled();
+        // F8, a game that ends, the debug path: all end in Main.
+        let out = mode_change(unlocked, WindowMode::Main);
+        assert!(out.save_place && out.switch_window && !out.sync_mouse);
+        // Ctrl+F8 back to locked.
+        let lock = mode_change(unlocked, MANUAL);
+        assert!(lock.save_place && !lock.switch_window && lock.sync_mouse);
+        // Ctrl+F8 to unlocked saves nothing yet.
+        let unlock = mode_change(MANUAL, unlocked);
+        assert!(!unlock.save_place && !unlock.switch_window && unlock.sync_mouse);
+    }
+
+    #[test]
+    fn other_mode_changes_save_nothing() {
+        let open = mode_change(WindowMode::Main, AUTO);
+        assert!(!open.save_place && open.switch_window && !open.sync_mouse);
+        let close = mode_change(AUTO, WindowMode::Main);
+        assert!(!close.save_place && close.switch_window && !close.sync_mouse);
+        // Who opened it does not matter to the window.
+        assert_eq!(mode_change(AUTO, MANUAL), ModeChange::default());
+        assert_eq!(mode_change(AUTO, AUTO), ModeChange::default());
     }
 
     #[test]
