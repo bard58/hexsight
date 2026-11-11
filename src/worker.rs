@@ -839,6 +839,10 @@ fn store_found_update(shared: &Mutex<Shared>, answer: update::CheckAnswer, writa
 
 /// Let an old failure go, so the button comes back. True when the state changed.
 fn expire_failed_update(s: &mut Shared, now: Instant) -> bool {
+    // The data thread asks at each wake-up: only a failure can expire, so copy nothing else.
+    if !matches!(s.update, update::Update::Failed { .. }) {
+        return false;
+    }
     let before = s.update.view();
     s.update = std::mem::take(&mut s.update).expired(now);
     s.update.view() != before
