@@ -3737,8 +3737,12 @@ impl eframe::App for App {
                 level: s.live.level,
                 picks_done: s.picks_done,
                 sets_written: s.shop_sets.written(),
-                update: s.update.clone().filter(|_| self.settings.check_updates),
-                update_state: s.update_state.clone(),
+                update: s
+                    .update
+                    .tag()
+                    .map(str::to_string)
+                    .filter(|_| self.settings.check_updates),
+                update_state: s.update.view(),
                 update_blocked: update::update_allowed(s.phase, s.game_window, s.live.level, false)
                     .is_err(),
                 advice: s.advice.clone(),

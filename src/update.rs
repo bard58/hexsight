@@ -413,6 +413,158 @@ impl UpdateState {
     }
 }
 
+/// What the daily check learned. A failed request is not an answer: it says nothing about
+/// the version, so it must never clear what the window knows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CheckAnswer {
+    /// A release newer than this build exists.
+    Newer(String),
+    /// A real answer: this build is current or newer.
+    NoNewer,
+    /// The request failed, or the answer is no release.
+    Failed,
+}
+
+/// The daily check from the answer of the releases API (`None` when the request failed).
+pub fn check_answer(release: Option<&Value>, current: &str) -> CheckAnswer {
+    let Some(release) = release else {
+        return CheckAnswer::Failed;
+    };
+    if release["tag_name"].as_str().is_none() {
+        return CheckAnswer::Failed;
+    }
+    match newer_tag(release, current) {
+        Some(tag) => CheckAnswer::Newer(tag),
+        None => CheckAnswer::NoNewer,
+    }
+}
+
+/// The whole update state in memory: what is known about the newest version, and what the
+/// one-click update does. Each method takes the old state and one event, and gives the new
+/// state. The tag of a known update survives a failed check and a failed update.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Update {
+    /// No check has answered yet.
+    #[default]
+    Unknown,
+    /// The last check said that this build is current.
+    Current,
+    /// A newer release exists, and nothing runs.
+    Available(String),
+    /// The last check failed. The tag of an update that was known before stays.
+    CheckFailed(Option<String>),
+    /// The download, the check or the swap runs. `step` is one of the busy `UpdateState`s.
+    Running {
+        tag: Option<String>,
+        step: UpdateState,
+    },
+    /// The update failed at `at`. The failure goes after `UpdateError::show_for`.
+    Failed {
+        error: UpdateError,
+        at: std::time::Instant,
+        tag: Option<String>,
+    },
+}
+
+impl Update {
+    /// The tag of the newer release, when one is known.
+    pub fn tag(&self) -> Option<&str> {
+        match self {
+            Update::Unknown | Update::Current => None,
+            Update::Available(tag) => Some(tag),
+            Update::CheckFailed(last) => last.as_deref(),
+            Update::Running { tag, .. } | Update::Failed { tag, .. } => tag.as_deref(),
+        }
+    }
+
+    /// What the window shows for the one-click update.
+    pub fn view(&self) -> UpdateState {
+        match self {
+            Update::Running { step, .. } => step.clone(),
+            Update::Failed { error, .. } => UpdateState::Failed(error.clone()),
+            _ => UpdateState::Idle,
+        }
+    }
+
+    /// The download, the check or the swap runs, so a second click does nothing.
+    pub fn busy(&self) -> bool {
+        matches!(self, Update::Running { step, .. } if step.busy())
+    }
+
+    /// The state with no run and no failure, for this tag.
+    fn settled(tag: Option<String>) -> Update {
+        tag.map_or(Update::Unknown, Update::Available)
+    }
+
+    /// The daily check answered. A run is never touched, except that it learns a newer tag.
+    /// A failed check keeps every known fact. Only a real "no newer version" clears the tag
+    /// and a failure. A failure that the player has to read (the old exe could not be put
+    /// back) also stays when a newer version is found again.
+    pub fn checked(self, answer: CheckAnswer, writable: bool, now: std::time::Instant) -> Update {
+        match (self, answer) {
+            (Update::Running { step, .. }, CheckAnswer::Newer(tag)) => Update::Running {
+                tag: Some(tag),
+                step,
+            },
+            (running @ Update::Running { .. }, _) => running,
+            (Update::Unknown | Update::Current, CheckAnswer::Failed) => Update::CheckFailed(None),
+            (Update::Available(tag), CheckAnswer::Failed) => Update::CheckFailed(Some(tag)),
+            (other, CheckAnswer::Failed) => other,
+            (_, CheckAnswer::NoNewer) => Update::Current,
+            (_, CheckAnswer::Newer(tag)) if !writable => Update::Failed {
+                error: UpdateError::NotWritable,
+                at: now,
+                tag: Some(tag),
+            },
+            (Update::Failed { error, at, .. }, CheckAnswer::Newer(tag))
+                if matches!(error, UpdateError::RollbackFailed(_)) =>
+            {
+                Update::Failed {
+                    error,
+                    at,
+                    tag: Some(tag),
+                }
+            }
+            // A new day, a new try: the button comes back.
+            (_, CheckAnswer::Newer(tag)) => Update::Available(tag),
+        }
+    }
+
+    /// The window state changed. A busy state starts or moves a run, a failure ends it
+    /// (with the time), and `Idle` ends it without a failure.
+    pub fn with_state(self, state: UpdateState, now: std::time::Instant) -> Update {
+        let tag = self.tag().map(str::to_string);
+        match state {
+            UpdateState::Idle => Update::settled(tag),
+            UpdateState::Failed(error) => Update::Failed {
+                error,
+                at: now,
+                tag,
+            },
+            step => Update::Running { tag, step },
+        }
+    }
+
+    /// The release is not newer any more (the fresh answer at the click): nothing to install.
+    pub fn up_to_date(self) -> Update {
+        Update::Current
+    }
+
+    /// Let an old failure go, so the button comes back.
+    pub fn expired(self, now: std::time::Instant) -> Update {
+        match self {
+            Update::Failed { error, at, tag }
+                if error
+                    .show_for()
+                    .is_some_and(|span| now.saturating_duration_since(at) >= span) =>
+            {
+                Update::settled(tag)
+            }
+            other => other,
+        }
+    }
+}
+
 /// The percent of a download, from 0 to 100. 0 while the total is unknown.
 pub fn percent(done: u64, total: u64) -> u32 {
     (done.min(total) * 100).checked_div(total).unwrap_or(0) as u32
@@ -509,22 +661,43 @@ pub fn old_path(exe: &std::path::Path) -> std::path::PathBuf {
     with_suffix(exe, ".old")
 }
 
+/// The marker of a swap that the new copy has not yet proved. It exists from the swap until
+/// the new copy has run well for `HEALTHY_RUN`. Its text is the number of starts of the new
+/// copy that did not reach that time.
+pub fn pending_path(exe: &std::path::Path) -> std::path::PathBuf {
+    with_suffix(exe, ".pending")
+}
+
+/// Where a bad copy waits after `settle_pending` put the old exe back.
+pub fn bad_path(exe: &std::path::Path) -> std::path::PathBuf {
+    with_suffix(exe, ".bad")
+}
+
+/// How many starts of a new copy may end before `HEALTHY_RUN` before the old exe comes back.
+/// One is too few: a player can close the window within a minute of an update. A copy that
+/// dies at once dies at each start, so the third start finds the way back.
+pub const MAX_UNHEALTHY_RUNS: u32 = 2;
+
 /// How long a copy must run before it deletes the old exe of an update. Until then, the
 /// old exe is the only copy that is known to work.
 pub const HEALTHY_RUN: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Delete a half download of an earlier update. It is of no use. Errors are ignored.
+/// Delete a half download of an earlier update, and a bad copy that a roll back left. Neither
+/// is of any use. Errors are ignored.
 pub fn cleanup_download(exe: &std::path::Path) {
     #[cfg(feature = "e2e")]
     crate::e2e::log(&format!("cleanup .new existed={}", new_path(exe).exists()));
     let _ = std::fs::remove_file(new_path(exe));
+    let _ = std::fs::remove_file(bad_path(exe));
 }
 
 /// Delete the old exe of an earlier update. Call it only after the new copy has run well
 /// for `HEALTHY_RUN`. Errors are ignored: a file that is still in use goes at a later start.
+/// The marker goes first. A marker that stayed next to a good copy could roll it back later.
 pub fn cleanup_old(exe: &std::path::Path) {
     #[cfg(feature = "e2e")]
     crate::e2e::log(&format!("cleanup .old existed={}", old_path(exe).exists()));
+    let _ = std::fs::remove_file(pending_path(exe));
     let _ = std::fs::remove_file(old_path(exe));
 }
 
@@ -582,8 +755,17 @@ fn swap_with(
         let _ = std::fs::remove_file(new);
         return Err(UpdateError::OldLocked);
     }
+    // The marker comes before the first rename: a swap without proof must leave a trace.
+    // Without the marker the update stops, and nothing changed.
+    let marker = pending_path(exe);
+    if std::fs::write(&marker, "0").is_err() {
+        let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(new);
+        return Err(UpdateError::Disk);
+    }
     // Windows lets a running exe change its name.
     if retry_rename(rename, exe, &old, RENAME_TRIES, pause).is_err() {
+        let _ = std::fs::remove_file(&marker);
         let _ = std::fs::remove_file(new);
         return Err(UpdateError::Swap);
     }
@@ -591,12 +773,93 @@ fn swap_with(
         // Without the exe name the next start finds nothing, so this one tries harder.
         let back = retry_rename(rename, &old, exe, RENAME_TRIES * 2, pause);
         let _ = std::fs::remove_file(new);
+        let _ = std::fs::remove_file(&marker);
         return match back {
             Ok(()) => Err(UpdateError::Swap),
             Err(_) => Err(UpdateError::RollbackFailed(old.display().to_string())),
         };
     }
     Ok(())
+}
+
+/// What a start does about the marker of an unproved swap.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PendingStep {
+    /// No marker: no update waits for proof.
+    Nothing,
+    /// A marker, and the old exe is gone: nothing to go back to.
+    DropMarker,
+    /// A run of the new copy starts. The marker gets this count.
+    Count(u32),
+    /// Earlier runs of the new copy ended too soon. The old exe comes back.
+    RollBack,
+}
+
+/// The decision of a start, from the text of the marker (`None` when there is no marker)
+/// and whether the old exe exists. A text that is no number counts as 0.
+pub fn pending_step(marker: Option<&str>, old_exists: bool) -> PendingStep {
+    match (marker, old_exists) {
+        (None, _) => PendingStep::Nothing,
+        (Some(_), false) => PendingStep::DropMarker,
+        (Some(text), true) => {
+            let runs = text.trim().parse::<u32>().unwrap_or(0);
+            if runs >= MAX_UNHEALTHY_RUNS {
+                PendingStep::RollBack
+            } else {
+                PendingStep::Count(runs + 1)
+            }
+        }
+    }
+}
+
+/// The start of a copy that an update swapped in: count this run, or put the old exe back
+/// when the runs before it never reached `HEALTHY_RUN`. `Ok(true)` means that the old exe
+/// has its name again and the caller must start it and end this process. A copy that
+/// cannot be moved stays: the next start tries again.
+pub fn settle_pending(exe: &std::path::Path) -> Result<bool, UpdateError> {
+    settle_with(
+        exe,
+        &|from, to| std::fs::rename(from, to),
+        std::time::Duration::from_millis(200),
+    )
+}
+
+/// `settle_pending` with a rename function, so a test can make one step fail.
+fn settle_with(
+    exe: &std::path::Path,
+    rename: &dyn Fn(&std::path::Path, &std::path::Path) -> std::io::Result<()>,
+    pause: std::time::Duration,
+) -> Result<bool, UpdateError> {
+    let marker = pending_path(exe);
+    let old = old_path(exe);
+    let text = std::fs::read_to_string(&marker).ok();
+    match pending_step(text.as_deref(), old.exists()) {
+        PendingStep::Nothing => Ok(false),
+        PendingStep::DropMarker => {
+            let _ = std::fs::remove_file(&marker);
+            Ok(false)
+        }
+        PendingStep::Count(runs) => {
+            // A marker that cannot be written only delays the way back.
+            let _ = std::fs::write(&marker, runs.to_string());
+            Ok(false)
+        }
+        PendingStep::RollBack => {
+            let bad = bad_path(exe);
+            let _ = std::fs::remove_file(&bad);
+            // The running exe changes its name, like in the swap.
+            retry_rename(rename, exe, &bad, RENAME_TRIES, pause).map_err(|_| UpdateError::Swap)?;
+            if retry_rename(rename, &old, exe, RENAME_TRIES * 2, pause).is_err() {
+                let back = retry_rename(rename, &bad, exe, RENAME_TRIES * 2, pause);
+                return Err(match back {
+                    Ok(()) => UpdateError::Swap,
+                    Err(_) => UpdateError::RollbackFailed(old.display().to_string()),
+                });
+            }
+            let _ = std::fs::remove_file(&marker);
+            Ok(true)
+        }
+    }
 }
 
 /// Put the new file in the place of the exe. The old exe waits as `<exe>.old`. When
@@ -687,6 +950,8 @@ pub fn install_and_restart<T>(
     let started = spawn(exe).ok().is_some_and(confirm);
     if !started {
         undo_swap(exe)?;
+        // The old exe runs again, so nothing waits for proof.
+        let _ = std::fs::remove_file(pending_path(exe));
         return Err(UpdateError::Restart);
     }
     Ok(())
@@ -1588,5 +1853,475 @@ mod tests {
         assert!(UpdateState::Downloading { done: 0, total: 0 }.busy());
         assert!(UpdateState::Verifying.busy());
         assert!(UpdateState::Installing.busy());
+    }
+
+    // ---- The update state in memory
+
+    fn now() -> std::time::Instant {
+        std::time::Instant::now()
+    }
+
+    fn fail(error: UpdateError) -> Update {
+        Update::Failed {
+            error,
+            at: now(),
+            tag: Some("v0.2.0".into()),
+        }
+    }
+
+    fn rollback_failure() -> UpdateError {
+        UpdateError::RollbackFailed(r"C:\x\Hexsight.exe.old".into())
+    }
+
+    fn running(step: UpdateState) -> Update {
+        Update::Running {
+            tag: Some("v0.2.0".into()),
+            step,
+        }
+    }
+
+    #[test]
+    fn the_check_answer_tells_a_failed_request_from_no_newer_version() {
+        let latest = |tag: &str| serde_json::json!({ "tag_name": tag });
+        assert_eq!(check_answer(None, "0.1.0"), CheckAnswer::Failed);
+        // An answer that is no release says nothing about the version.
+        assert_eq!(
+            check_answer(
+                Some(&serde_json::json!({ "message": "rate limit" })),
+                "0.1.0"
+            ),
+            CheckAnswer::Failed
+        );
+        assert_eq!(
+            check_answer(Some(&Value::Null), "0.1.0"),
+            CheckAnswer::Failed
+        );
+        assert_eq!(
+            check_answer(Some(&latest("v0.2.0")), "0.1.0"),
+            CheckAnswer::Newer("v0.2.0".into())
+        );
+        assert_eq!(
+            check_answer(Some(&latest("v0.1.0")), "0.1.0"),
+            CheckAnswer::NoNewer
+        );
+        assert_eq!(
+            check_answer(Some(&latest("v0.0.9")), "0.1.0"),
+            CheckAnswer::NoNewer
+        );
+        // A pre-release is a real answer, and it is no newer version.
+        let pre = serde_json::json!({ "tag_name": "v0.3.0", "prerelease": true });
+        assert_eq!(check_answer(Some(&pre), "0.1.0"), CheckAnswer::NoNewer);
+    }
+
+    #[test]
+    fn a_failed_check_keeps_the_tag_of_a_known_update() {
+        // Bug C11: the failed request used to clear the tag.
+        let known = Update::Available("v0.2.0".into());
+        let after = known.checked(CheckAnswer::Failed, true, now());
+        assert_eq!(after, Update::CheckFailed(Some("v0.2.0".into())));
+        assert_eq!(after.tag(), Some("v0.2.0"));
+        assert_eq!(after.view(), UpdateState::Idle);
+        // A second failure changes nothing.
+        let again = after.clone().checked(CheckAnswer::Failed, true, now());
+        assert_eq!(again, after);
+        // Nothing was known: the failure is only noted.
+        assert_eq!(
+            Update::Unknown.checked(CheckAnswer::Failed, true, now()),
+            Update::CheckFailed(None)
+        );
+        assert_eq!(
+            Update::Current.checked(CheckAnswer::Failed, true, now()),
+            Update::CheckFailed(None)
+        );
+        // The next good answer sets the state again.
+        assert_eq!(
+            after.checked(CheckAnswer::Newer("v0.3.0".into()), true, now()),
+            Update::Available("v0.3.0".into())
+        );
+    }
+
+    #[test]
+    fn a_failed_check_keeps_a_failure_and_a_run() {
+        // Bug C11: the failed request used to clear a RollbackFailed state.
+        for state in [
+            fail(rollback_failure()),
+            fail(UpdateError::NotWritable),
+            fail(UpdateError::Net),
+            running(UpdateState::Verifying),
+            running(UpdateState::Downloading { done: 1, total: 2 }),
+        ] {
+            assert_eq!(
+                state.clone().checked(CheckAnswer::Failed, true, now()),
+                state
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_real_no_newer_answer_clears_the_update() {
+        for state in [
+            Update::Available("v0.2.0".into()),
+            Update::CheckFailed(Some("v0.2.0".into())),
+            fail(UpdateError::Net),
+            fail(rollback_failure()),
+            fail(UpdateError::NotWritable),
+        ] {
+            let after = state.checked(CheckAnswer::NoNewer, true, now());
+            assert_eq!(after, Update::Current);
+            assert_eq!((after.tag(), after.view()), (None, UpdateState::Idle));
+        }
+        // A run goes on. The fresh answer at the end of the run decides.
+        let run = running(UpdateState::Installing);
+        assert_eq!(run.clone().checked(CheckAnswer::NoNewer, true, now()), run);
+    }
+
+    #[test]
+    fn a_newer_version_sets_the_state_from_the_folder_and_the_old_state() {
+        let newer = || CheckAnswer::Newer("v0.3.0".into());
+        // A folder that is read-only: only the download page helps.
+        let blocked = Update::Unknown.checked(newer(), false, now());
+        assert_eq!(
+            blocked.view(),
+            UpdateState::Failed(UpdateError::NotWritable)
+        );
+        assert_eq!(blocked.tag(), Some("v0.3.0"));
+        // It is writable again: the button comes back.
+        assert_eq!(
+            blocked.checked(newer(), true, now()),
+            Update::Available("v0.3.0".into())
+        );
+        // A failure of an update goes at the next daily check, with the new tag.
+        assert_eq!(
+            fail(UpdateError::Hash).checked(newer(), true, now()),
+            Update::Available("v0.3.0".into())
+        );
+        // The failure that the player has to read stays, and it learns the new tag.
+        let kept = fail(rollback_failure()).checked(newer(), true, now());
+        assert_eq!(kept.view(), UpdateState::Failed(rollback_failure()));
+        assert_eq!(kept.tag(), Some("v0.3.0"));
+        // A run only learns the tag.
+        let run = running(UpdateState::Verifying).checked(newer(), true, now());
+        assert_eq!(run.view(), UpdateState::Verifying);
+        assert_eq!(run.tag(), Some("v0.3.0"));
+    }
+
+    #[test]
+    fn the_steps_of_the_click_keep_the_tag() {
+        let t = now();
+        let known = Update::Available("v0.2.0".into());
+        let down = known.with_state(UpdateState::Downloading { done: 0, total: 0 }, t);
+        assert!(down.busy());
+        assert_eq!(down.tag(), Some("v0.2.0"));
+        let verifying = down.with_state(UpdateState::Verifying, t);
+        assert_eq!(verifying.view(), UpdateState::Verifying);
+        // A failure ends the run, with the time and the tag.
+        let failed = verifying.with_state(UpdateState::Failed(UpdateError::Hash), t);
+        assert_eq!(
+            failed,
+            Update::Failed {
+                error: UpdateError::Hash,
+                at: t,
+                tag: Some("v0.2.0".into())
+            }
+        );
+        assert!(!failed.busy());
+        // A new click from a failure starts the run again.
+        let again = failed.with_state(UpdateState::Downloading { done: 0, total: 0 }, t);
+        assert!(again.busy() && again.tag() == Some("v0.2.0"));
+        // The setting off ends the run without a failure and keeps the tag.
+        assert_eq!(
+            again.with_state(UpdateState::Idle, t),
+            Update::Available("v0.2.0".into())
+        );
+        // No newer release any more: the note goes.
+        assert_eq!(
+            running(UpdateState::Installing).up_to_date(),
+            Update::Current
+        );
+        assert_eq!(
+            Update::Unknown.with_state(UpdateState::Idle, t),
+            Update::Unknown
+        );
+    }
+
+    #[test]
+    fn a_failure_expires_by_its_own_time() {
+        let t0 = now();
+        let secs = std::time::Duration::from_secs;
+        let at = |e: UpdateError| Update::Failed {
+            error: e,
+            at: t0,
+            tag: Some("v0.2.0".into()),
+        };
+        let net = at(UpdateError::Net);
+        assert_eq!(net.clone().expired(t0 + secs(299)), net);
+        assert_eq!(
+            net.expired(t0 + secs(300)),
+            Update::Available("v0.2.0".into())
+        );
+        assert_eq!(
+            at(UpdateError::Busy).expired(t0 + secs(20)),
+            Update::Available("v0.2.0".into())
+        );
+        for stays in [at(UpdateError::NotWritable), at(rollback_failure())] {
+            assert_eq!(stays.clone().expired(t0 + secs(100_000)), stays);
+        }
+        let run = running(UpdateState::Verifying);
+        assert_eq!(run.clone().expired(t0 + secs(100_000)), run);
+        // A failure with no tag goes back to unknown.
+        let tagless = Update::Failed {
+            error: UpdateError::Net,
+            at: t0,
+            tag: None,
+        };
+        assert_eq!(tagless.expired(t0 + secs(300)), Update::Unknown);
+    }
+
+    // ---- The marker of a swap that the new copy has not proved
+
+    fn pending_text(exe: &std::path::Path) -> Option<String> {
+        std::fs::read_to_string(pending_path(exe)).ok()
+    }
+
+    #[test]
+    fn the_pending_marker_has_the_name_of_the_exe_with_a_suffix() {
+        let exe = std::path::Path::new(r"C:\x\Hexsight.exe");
+        assert_eq!(
+            pending_path(exe),
+            std::path::Path::new(r"C:\x\Hexsight.exe.pending")
+        );
+        assert_eq!(
+            bad_path(exe),
+            std::path::Path::new(r"C:\x\Hexsight.exe.bad")
+        );
+    }
+
+    #[test]
+    fn a_start_decides_from_the_marker_and_the_old_exe() {
+        use PendingStep::*;
+        assert_eq!(pending_step(None, true), Nothing);
+        assert_eq!(pending_step(None, false), Nothing);
+        assert_eq!(pending_step(Some("0"), false), DropMarker);
+        assert_eq!(pending_step(Some("0"), true), Count(1));
+        assert_eq!(pending_step(Some("1\n"), true), Count(2));
+        assert_eq!(pending_step(Some("2"), true), RollBack);
+        assert_eq!(pending_step(Some("9"), true), RollBack);
+        // A text that is no number counts as 0, so a damaged marker never rolls back at once.
+        assert_eq!(pending_step(Some(""), true), Count(1));
+        assert_eq!(pending_step(Some("x"), true), Count(1));
+        assert_eq!(pending_step(Some("-1"), true), Count(1));
+    }
+
+    #[test]
+    fn the_swap_writes_the_marker_before_it_moves_a_file() {
+        let (dir, exe, new) = swap_dir("marker");
+        let seen = std::cell::RefCell::new(Vec::new());
+        let rename = |from: &std::path::Path, to: &std::path::Path| {
+            seen.borrow_mut().push(pending_text(&exe));
+            std::fs::rename(from, to)
+        };
+        swap_with(&exe, &new, &rename, ZERO).unwrap();
+        // Both renames saw the marker, and it stays after the swap.
+        assert_eq!(*seen.borrow(), vec![Some("0".to_string()); 2]);
+        assert_eq!(pending_text(&exe).as_deref(), Some("0"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_swap_that_fails_leaves_no_marker() {
+        // The first rename fails.
+        let (dir, exe, new) = swap_dir("marker-first");
+        let deny = |_: &std::path::Path, _: &std::path::Path| Err(std::io::Error::other("no"));
+        assert_eq!(swap_with(&exe, &new, &deny, ZERO), Err(UpdateError::Swap));
+        assert!(pending_text(&exe).is_none());
+        // The second rename fails, and the old exe comes back.
+        let (dir2, exe2, new2) = swap_dir("marker-second");
+        let rename = |from: &std::path::Path, to: &std::path::Path| {
+            if from.to_string_lossy().ends_with(".new") {
+                Err(std::io::Error::other("no"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        assert_eq!(
+            swap_with(&exe2, &new2, &rename, ZERO),
+            Err(UpdateError::Swap)
+        );
+        assert!(pending_text(&exe2).is_none());
+        // The download is not a file: the swap stops before any marker.
+        let (dir3, exe3, new3) = swap_dir("marker-empty");
+        std::fs::write(&new3, b"").unwrap();
+        assert_eq!(swap_in(&exe3, &new3), Err(UpdateError::Disk));
+        assert!(pending_text(&exe3).is_none());
+        // A marker that cannot be written (a folder has its name) stops the swap, unchanged.
+        let (dir4, exe4, new4) = swap_dir("marker-blocked");
+        std::fs::create_dir(pending_path(&exe4)).unwrap();
+        assert_eq!(swap_in(&exe4, &new4), Err(UpdateError::Disk));
+        assert_eq!(std::fs::read(&exe4).unwrap(), b"old");
+        assert!(!old_path(&exe4).exists() && !new4.exists());
+        for d in [dir, dir2, dir3, dir4] {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    #[test]
+    fn a_new_copy_that_does_not_start_takes_the_marker_with_it() {
+        let (dir, exe, new) = swap_dir("marker-restart");
+        let got = install_and_restart(&exe, &new, |_| Ok(()), |()| false);
+        assert_eq!(got, Err(UpdateError::Restart));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists());
+        // A start that works keeps the marker: the proof is still due.
+        let (dir2, exe2, new2) = swap_dir("marker-up");
+        install_and_restart(&exe2, &new2, |_| Ok(()), |()| true).unwrap();
+        assert_eq!(pending_text(&exe2).as_deref(), Some("0"));
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir2);
+    }
+
+    #[test]
+    fn a_healthy_run_deletes_the_marker_and_the_old_exe() {
+        let (dir, exe, new) = swap_dir("healthy");
+        swap_in(&exe, &new).unwrap();
+        // The first start of the new copy counts itself.
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert_eq!(pending_text(&exe).as_deref(), Some("1"));
+        cleanup_old(&exe);
+        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists());
+        // Later starts find nothing to do, however many.
+        for _ in 0..4 {
+            assert_eq!(settle_pending(&exe), Ok(false));
+        }
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_copy_that_dies_twice_gives_way_to_the_old_exe_at_the_third_start() {
+        // Bug C10: the swap had no way back after the first second.
+        let (dir, exe, new) = swap_dir("dead");
+        swap_in(&exe, &new).unwrap();
+        // Start 1 (by the update) and start 2 (by the player) both end before HEALTHY_RUN.
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert_eq!(pending_text(&exe).as_deref(), Some("2"));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        // Start 3 puts the old exe back.
+        assert_eq!(settle_pending(&exe), Ok(true));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read(bad_path(&exe)).unwrap(), b"new");
+        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists());
+        // The old exe starts, finds no marker, and deletes the bad copy.
+        assert_eq!(settle_pending(&exe), Ok(false));
+        cleanup_download(&exe);
+        assert!(!bad_path(&exe).exists());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_player_who_closes_the_new_copy_early_once_keeps_the_update() {
+        let (dir, exe, new) = swap_dir("early");
+        swap_in(&exe, &new).unwrap();
+        assert_eq!(settle_pending(&exe), Ok(false));
+        // The window closed at 30 seconds. The next start counts 2 and goes on.
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        // This run is healthy: all is clean.
+        cleanup_old(&exe);
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert!(!old_path(&exe).exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_old_exe_without_a_marker_is_left_alone() {
+        // The old exe of an update by an earlier version has no marker.
+        let (dir, exe, _new) = swap_dir("legacy");
+        std::fs::write(old_path(&exe), b"older").unwrap();
+        for _ in 0..4 {
+            assert_eq!(settle_pending(&exe), Ok(false));
+        }
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"older");
+        // A marker without the old exe has nothing to go back to, and it goes.
+        std::fs::remove_file(old_path(&exe)).unwrap();
+        std::fs::write(pending_path(&exe), "5").unwrap();
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert!(pending_text(&exe).is_none());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_damaged_marker_counts_from_zero() {
+        let (dir, exe, new) = swap_dir("damaged");
+        swap_in(&exe, &new).unwrap();
+        std::fs::write(pending_path(&exe), "garbage").unwrap();
+        assert_eq!(settle_pending(&exe), Ok(false));
+        assert_eq!(pending_text(&exe).as_deref(), Some("1"));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_roll_back_that_cannot_move_the_bad_copy_changes_nothing() {
+        let (dir, exe, new) = swap_dir("rb-first");
+        swap_in(&exe, &new).unwrap();
+        std::fs::write(pending_path(&exe), "2").unwrap();
+        let deny = |_: &std::path::Path, _: &std::path::Path| Err(std::io::Error::other("no"));
+        assert_eq!(settle_with(&exe, &deny, ZERO), Err(UpdateError::Swap));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
+        // The marker stays, so the next start tries again.
+        assert_eq!(pending_text(&exe).as_deref(), Some("2"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_roll_back_that_cannot_restore_the_old_exe_puts_the_bad_copy_back() {
+        let (dir, exe, new) = swap_dir("rb-second");
+        swap_in(&exe, &new).unwrap();
+        std::fs::write(pending_path(&exe), "2").unwrap();
+        let rename = |from: &std::path::Path, to: &std::path::Path| {
+            if from.to_string_lossy().ends_with(".old") {
+                Err(std::io::Error::other("no"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        assert_eq!(settle_with(&exe, &rename, ZERO), Err(UpdateError::Swap));
+        // The exe name is in use again, and nothing else moved.
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
+        assert_eq!(std::fs::read(old_path(&exe)).unwrap(), b"old");
+        assert!(!bad_path(&exe).exists());
+        assert_eq!(pending_text(&exe).as_deref(), Some("2"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_roll_back_that_loses_the_exe_name_tells_where_the_copies_are() {
+        let (dir, exe, new) = swap_dir("rb-lost");
+        swap_in(&exe, &new).unwrap();
+        std::fs::write(pending_path(&exe), "2").unwrap();
+        let calls = std::cell::Cell::new(0);
+        let rename = |from: &std::path::Path, to: &std::path::Path| {
+            calls.set(calls.get() + 1);
+            // Only the first move works.
+            if calls.get() > 1 {
+                Err(std::io::Error::other("no"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        };
+        let old = old_path(&exe);
+        assert_eq!(
+            settle_with(&exe, &rename, ZERO),
+            Err(UpdateError::RollbackFailed(old.display().to_string()))
+        );
+        assert_eq!(std::fs::read(&old).unwrap(), b"old");
+        assert_eq!(std::fs::read(bad_path(&exe)).unwrap(), b"new");
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

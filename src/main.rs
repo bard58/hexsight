@@ -128,6 +128,17 @@ fn main() -> eframe::Result {
         e2e::log("exit (another copy runs)");
         return Ok(());
     }
+    // An update that never proved itself: this copy counts its start, or it gives the way to
+    // the old exe when the runs before it ended too soon (see `update::settle_pending`).
+    if let Ok(exe) = std::env::current_exe()
+        && update::settle_pending(&exe) == Ok(true)
+    {
+        #[cfg(feature = "e2e")]
+        e2e::log("exit (rolled back to the old exe)");
+        // The old exe waits for this process to end, then takes the mutex.
+        let _ = update::spawn_new(&exe, std::process::id());
+        return Ok(());
+    }
     // A half download of an earlier update goes now. The old exe stays until this copy has
     // run well for a while (see `update::HEALTHY_RUN`).
     if let Ok(exe) = std::env::current_exe() {

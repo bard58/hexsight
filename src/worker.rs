@@ -328,14 +328,10 @@ pub struct Shared {
     /// The setting "Check for new versions". The window sets it. The data thread
     /// sends the update request only while it is on.
     pub update_check: bool,
-    /// The tag of a newer release (for example "v0.2.0"). `None` while this build
-    /// is current, or no check has run.
-    pub update: Option<String>,
-    /// What the one-click update does now. The data thread writes it, the window shows it.
-    pub update_state: update::UpdateState,
-    /// When `update_state` became a failure. The failure goes away after a while
-    /// (`UpdateError::show_for`), so the button comes back.
-    pub update_failed_at: Option<Instant>,
+    /// The update: the tag of a newer release (for example "v0.2.0"), and what the one-click
+    /// update does now. The data thread writes it, the window shows `view()`. A failure goes
+    /// away after a while (`UpdateError::show_for`), so the button comes back.
+    pub update: update::Update,
     /// The new exe runs. The window saves its settings and ends this process.
     pub update_quit: bool,
     /// Champions whose stats did not load: the time of the last try, and why.
@@ -802,14 +798,16 @@ fn data_loop(
         {
             next_update = now + update::CHECK_EVERY;
             // A plain GET of the public release data. Nothing else leaves the PC. The cache file also keeps a restart from asking again within the day.
-            let found = cache::get_json(
+            let release = cache::get_json(
                 &web,
                 &update::api_url(update::REPO),
                 update::check_cache_age(),
-            )
-            .and_then(|r| update::newer_tag(&r, &update::current_version()));
-            let writable = found.is_none() || exe_folder_writable();
-            store_found_update(&shared, found, writable);
+            );
+            // A failed request is no answer: it must not clear a known update.
+            let answer = update::check_answer(release.as_ref(), &update::current_version());
+            let writable =
+                !matches!(answer, update::CheckAnswer::Newer(_)) || exe_folder_writable();
+            store_found_update(&shared, answer, writable);
             ctx.request_repaint();
         }
         if forced && loaded_loc.is_some() && next_stats > now {
@@ -830,50 +828,20 @@ fn update_block(s: &Shared) -> Result<(), update::Blocked> {
 
 /// Keep the result of the daily check. A newer version in a folder that Hexsight cannot
 /// write to gets the "use the download page" state, because no click could work.
-fn store_found_update(shared: &Mutex<Shared>, found: Option<String>, writable: bool) {
+fn store_found_update(shared: &Mutex<Shared>, answer: update::CheckAnswer, writable: bool) {
     let mut s = shared.lock().unwrap();
-    let found_one = found.is_some();
     #[cfg(feature = "e2e")]
-    if let Some(tag) = &found {
+    if let update::CheckAnswer::Newer(tag) = &answer {
         crate::e2e::log(&format!("update found tag={tag} writable={writable}"));
     }
-    s.update = found;
-    if s.update_state.busy() {
-        return;
-    }
-    if !found_one {
-        s.update_state = update::UpdateState::Idle;
-        s.update_failed_at = None;
-    } else if !writable {
-        s.update_state = update::UpdateState::Failed(update::UpdateError::NotWritable);
-        s.update_failed_at = None;
-    } else if matches!(s.update_state, update::UpdateState::Failed(_)) {
-        // A new day, a new try: the button comes back. A failure that the player has to
-        // read (the old exe could not be put back) stays.
-        let stays = matches!(
-            &s.update_state,
-            update::UpdateState::Failed(e) if e.show_for().is_none() && *e != update::UpdateError::NotWritable
-        );
-        if !stays {
-            s.update_state = update::UpdateState::Idle;
-            s.update_failed_at = None;
-        }
-    }
+    s.update = std::mem::take(&mut s.update).checked(answer, writable, Instant::now());
 }
 
 /// Let an old failure go, so the button comes back. True when the state changed.
 fn expire_failed_update(s: &mut Shared, now: Instant) -> bool {
-    let (update::UpdateState::Failed(e), Some(at)) = (&s.update_state, s.update_failed_at) else {
-        return false;
-    };
-    match e.show_for() {
-        Some(span) if now.saturating_duration_since(at) >= span => {
-            s.update_state = update::UpdateState::Idle;
-            s.update_failed_at = None;
-            true
-        }
-        _ => false,
-    }
+    let before = s.update.view();
+    s.update = std::mem::take(&mut s.update).expired(now);
+    s.update.view() != before
 }
 
 /// True when Hexsight can write next to its own exe.
@@ -899,9 +867,9 @@ fn start_update_with(
 ) {
     {
         let s = shared.lock().unwrap();
-        if s.update_state.busy()
+        if s.update.busy()
             || !s.update_check
-            || s.update.is_none()
+            || s.update.tag().is_none()
             || update_block(&s).is_err()
         {
             return;
@@ -919,13 +887,13 @@ fn start_update_with(
     }
     {
         let mut s = shared.lock().unwrap();
-        if s.update_state.busy() {
+        if s.update.busy() {
             return;
         }
-        s.update_state = update::UpdateState::Downloading { done: 0, total: 0 };
-        s.update_failed_at = None;
+        let state = update::UpdateState::Downloading { done: 0, total: 0 };
         #[cfg(feature = "e2e")]
-        crate::e2e::state(&s.update_state);
+        crate::e2e::state(&state);
+        s.update = std::mem::take(&mut s.update).with_state(state, Instant::now());
     }
     let _ = data.send(DataCmd::Update);
     ctx.request_repaint();
@@ -952,8 +920,7 @@ fn set_update_state(shared: &Mutex<Shared>, ctx: &egui::Context, state: update::
     crate::e2e::state(&state);
     {
         let mut s = shared.lock().unwrap();
-        s.update_failed_at = matches!(state, update::UpdateState::Failed(_)).then(Instant::now);
-        s.update_state = state;
+        s.update = std::mem::take(&mut s.update).with_state(state, Instant::now());
     }
     ctx.request_repaint();
 }
@@ -1142,8 +1109,14 @@ fn run_update(shared: &Mutex<Shared>, ctx: &egui::Context) {
         Err(update::UpdateError::Disabled) => update::UpdateState::Idle,
         Err(update::UpdateError::UpToDate) => {
             // No newer release exists any more: the note goes away.
-            shared.lock().unwrap().update = None;
-            update::UpdateState::Idle
+            {
+                let mut s = shared.lock().unwrap();
+                s.update = std::mem::take(&mut s.update).up_to_date();
+            }
+            #[cfg(feature = "e2e")]
+            crate::e2e::state(&update::UpdateState::Idle);
+            ctx.request_repaint();
+            return;
         }
         Err(e) => update::UpdateState::Failed(e),
     };
@@ -1511,7 +1484,7 @@ fn poll_loop(
 
         // Test build only: the click of "Update now", once, as soon as an update is stored.
         #[cfg(feature = "e2e")]
-        if crate::e2e::click_due(shared.lock().unwrap().update.is_some()) {
+        if crate::e2e::click_due(shared.lock().unwrap().update.tag().is_some()) {
             start_update(&shared, &data, &ctx);
         }
 
@@ -4284,9 +4257,18 @@ WindowMode=2
         Mutex::new(Shared {
             phase,
             update_check: true,
-            update: Some("v0.2.0".into()),
+            update: update::Update::Available("v0.2.0".into()),
             ..Default::default()
         })
+    }
+
+    /// The failure of an update at `at`, with the tag of the shared data above.
+    fn failed(error: update::UpdateError, at: Instant) -> update::Update {
+        update::Update::Failed {
+            error,
+            at,
+            tag: Some("v0.2.0".into()),
+        }
     }
 
     /// What `start_update` does for this shared data: the state after the click, and the
@@ -4294,7 +4276,7 @@ WindowMode=2
     fn click_update(shared: &Mutex<Shared>) -> (update::UpdateState, usize) {
         let (tx, rx) = channel();
         start_update_with(shared, &tx, &egui::Context::default(), || false);
-        let state = shared.lock().unwrap().update_state.clone();
+        let state = shared.lock().unwrap().update.view();
         (
             state,
             rx.try_iter()
@@ -4345,14 +4327,14 @@ WindowMode=2
         shared.lock().unwrap().update_check = false;
         assert_eq!(click_update(&shared), (update::UpdateState::Idle, 0));
         let shared = update_shared(Phase::Idle);
-        shared.lock().unwrap().update = None;
+        shared.lock().unwrap().update = update::Update::Current;
         assert_eq!(click_update(&shared), (update::UpdateState::Idle, 0));
     }
 
     #[test]
     fn a_failed_update_can_be_tried_again() {
         let shared = update_shared(Phase::Idle);
-        shared.lock().unwrap().update_state = update::UpdateState::Failed(update::UpdateError::Net);
+        shared.lock().unwrap().update = failed(update::UpdateError::Net, Instant::now());
         let (state, sent) = click_update(&shared);
         assert_eq!(
             state,
@@ -4369,10 +4351,10 @@ WindowMode=2
         let s = shared.lock().unwrap();
         // No download state, no command: only the reason shows, and it goes away soon.
         assert_eq!(
-            s.update_state,
+            s.update.view(),
             update::UpdateState::Failed(update::UpdateError::Busy)
         );
-        assert!(s.update_failed_at.is_some());
+        assert_eq!(s.update.tag(), Some("v0.2.0"));
         assert_eq!(rx.try_iter().count(), 0);
     }
 
@@ -4381,15 +4363,11 @@ WindowMode=2
         use update::{UpdateError as E, UpdateState as S};
         let t0 = Instant::now();
         let shared = update_shared(Phase::Idle);
-        let fail = |e: E| {
-            let mut s = shared.lock().unwrap();
-            s.update_state = S::Failed(e);
-            s.update_failed_at = Some(t0);
-        };
+        let fail = |e: E| shared.lock().unwrap().update = failed(e, t0);
         let tick = |secs: u64| {
             expire_failed_update(&mut shared.lock().unwrap(), t0 + Duration::from_secs(secs))
         };
-        let state = || shared.lock().unwrap().update_state.clone();
+        let state = || shared.lock().unwrap().update.view();
         // A network error: the footer shows the page link for a few minutes, then the button.
         fail(E::Net);
         assert!(!tick(299) && state() == S::Failed(E::Net));
@@ -4404,8 +4382,18 @@ WindowMode=2
         fail(E::RollbackFailed("C:\\x.old".into()));
         assert!(!tick(100_000));
         // Other states are never touched.
-        shared.lock().unwrap().update_state = S::Downloading { done: 1, total: 2 };
+        shared.lock().unwrap().update = update::Update::Running {
+            tag: Some("v0.2.0".into()),
+            step: S::Downloading { done: 1, total: 2 },
+        };
         assert!(!tick(100_000));
+        // The tag survives the failure and its end.
+        fail(E::Net);
+        assert!(tick(300));
+        assert_eq!(
+            shared.lock().unwrap().update,
+            update::Update::Available("v0.2.0".into())
+        );
     }
 
     #[test]
@@ -4422,40 +4410,58 @@ WindowMode=2
 
     #[test]
     fn the_daily_check_keeps_the_state_of_the_update() {
-        use update::{UpdateError as E, UpdateState as S};
+        use update::{CheckAnswer as A, UpdateError as E, UpdateState as S};
         let shared = Mutex::new(Shared::default());
+        let newer = || A::Newer("v0.2.0".into());
+        let view = || shared.lock().unwrap().update.view();
+        let tag = || shared.lock().unwrap().update.tag().map(str::to_string);
         // A newer version in a folder that is read-only: only the download page helps.
-        store_found_update(&shared, Some("v0.2.0".into()), false);
-        assert_eq!(
-            shared.lock().unwrap().update_state,
-            S::Failed(E::NotWritable)
-        );
-        assert_eq!(shared.lock().unwrap().update.as_deref(), Some("v0.2.0"));
+        store_found_update(&shared, newer(), false);
+        assert_eq!(view(), S::Failed(E::NotWritable));
+        assert_eq!(tag().as_deref(), Some("v0.2.0"));
         // The folder is writable again: the button comes back.
-        store_found_update(&shared, Some("v0.2.0".into()), true);
-        assert_eq!(shared.lock().unwrap().update_state, S::Idle);
+        store_found_update(&shared, newer(), true);
+        assert_eq!(view(), S::Idle);
         // A failure of an update goes at the next daily check, so the button comes back.
-        shared.lock().unwrap().update_state = S::Failed(E::Hash);
-        store_found_update(&shared, Some("v0.2.0".into()), true);
-        assert_eq!(shared.lock().unwrap().update_state, S::Idle);
+        shared.lock().unwrap().update = failed(E::Hash, Instant::now());
+        store_found_update(&shared, newer(), true);
+        assert_eq!(view(), S::Idle);
         // One that the player has to read stays.
-        let rollback = S::Failed(E::RollbackFailed("C:\\x.old".into()));
-        shared.lock().unwrap().update_state = rollback.clone();
-        store_found_update(&shared, Some("v0.2.0".into()), true);
-        assert_eq!(shared.lock().unwrap().update_state, rollback);
-        shared.lock().unwrap().update_state = S::Idle;
+        shared.lock().unwrap().update =
+            failed(E::RollbackFailed("C:\\x.old".into()), Instant::now());
+        store_found_update(&shared, newer(), true);
+        assert_eq!(view(), S::Failed(E::RollbackFailed("C:\\x.old".into())));
         // A running download is never reset by the check.
-        shared.lock().unwrap().update_state = S::Downloading { done: 5, total: 10 };
-        store_found_update(&shared, None, true);
-        assert_eq!(
-            shared.lock().unwrap().update_state,
-            S::Downloading { done: 5, total: 10 }
-        );
-        assert_eq!(shared.lock().unwrap().update, None);
+        shared.lock().unwrap().update = update::Update::Running {
+            tag: Some("v0.2.0".into()),
+            step: S::Downloading { done: 5, total: 10 },
+        };
+        store_found_update(&shared, A::NoNewer, true);
+        assert_eq!(view(), S::Downloading { done: 5, total: 10 });
+        assert_eq!(tag().as_deref(), Some("v0.2.0"));
         // No newer version: the state is clean.
-        shared.lock().unwrap().update_state = S::Failed(E::Net);
-        store_found_update(&shared, None, true);
-        assert_eq!(shared.lock().unwrap().update_state, S::Idle);
+        shared.lock().unwrap().update = failed(E::Net, Instant::now());
+        store_found_update(&shared, A::NoNewer, true);
+        assert_eq!(view(), S::Idle);
+        assert_eq!(tag(), None);
+    }
+
+    #[test]
+    fn a_failed_daily_check_keeps_a_known_update_and_a_rollback_failure() {
+        // Bug C11: a failed request used to clear both.
+        use update::{CheckAnswer as A, UpdateError as E, UpdateState as S};
+        let shared = update_shared(Phase::Idle);
+        store_found_update(&shared, A::Failed, true);
+        assert_eq!(shared.lock().unwrap().update.tag(), Some("v0.2.0"));
+        assert_eq!(shared.lock().unwrap().update.view(), S::Idle);
+        // The click still works on the kept tag.
+        assert_eq!(click_update(&shared).1, 1);
+        let shared = update_shared(Phase::Idle);
+        let rollback = E::RollbackFailed("C:\\x.old".into());
+        shared.lock().unwrap().update = failed(rollback.clone(), Instant::now());
+        store_found_update(&shared, A::Failed, true);
+        assert_eq!(shared.lock().unwrap().update.view(), S::Failed(rollback));
+        assert_eq!(shared.lock().unwrap().update.tag(), Some("v0.2.0"));
     }
 
     #[test]
