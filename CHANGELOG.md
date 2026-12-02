@@ -4,9 +4,20 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-02
+
 ### Fixed
 
 - Clicks on the bench, the trade buttons, "Update now" and the item set now work at once, not at the next poll. A game that ends while the client does not answer now ends correctly, so "Update now" turns on again.
+- A short loss of the client or of the game data in a game no longer resets the game. The pick count, the recap and the overlay stay.
+- A game that ends while the client does not answer is still saved in My games.
+- An augment offer that Hexsight read just before the game ended no longer shows after the game.
+- After the fourth pick screen, Hexsight looks for pick cards less often.
+- A moved overlay keeps its place when you close it with the hotkey or switch to the main window. Before, only the lock button saved the place.
+- The overlay that opens by itself in a game stays open through a short loss of the game data.
+- A shop item set that Hexsight could not write gets a new try in the same champ select. A failed cleanup gets a new try in the next champ select.
+- A failed update check keeps the known new version, so "Update now" stays.
+- If a new version closes within its first minute at two starts in a row, the next start goes back to the old version. This works from the update after 0.1.6 on.
 - The refresh button no longer makes the icon and image downloads ignore their cache while one data host is down.
 
 ## [0.1.5] - 2026-11-09
