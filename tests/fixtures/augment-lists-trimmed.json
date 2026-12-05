@@ -1,0 +1,22 @@
+[
+ {
+  "modeName": "KIWI",
+  "augmentList": [
+   "Maps/ModeSpecificData/Augments/ARAM_AllForYou",
+   "Maps/ModeSpecificData/Augments/ARAM_Deft",
+   "Maps/ModeSpecificData/Augments/ARAM_DiveBomber",
+   "Maps/ModeSpecificData/Augments/ARAM_Erosion",
+   "Maps/ModeSpecificData/Augments/ARAM_ADAPt",
+   "Maps/ModeSpecificData/Augments/ARAM_Multishot",
+   "Maps/ModeSpecificData/Augments/ARAM_Archmage",
+   "Maps/ModeSpecificData/Augments/ARAM_BangBang"
+  ]
+ },
+ {
+  "augmentList": [
+   "Maps/ModeSpecificData/Augments/ARAM_GetExcited",
+   "Maps/ModeSpecificData/Augments/ARAM_ProteinShake"
+  ],
+  "modeName": "CHERRY"
+ }
+]

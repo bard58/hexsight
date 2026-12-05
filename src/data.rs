@@ -208,11 +208,7 @@ pub fn load_static(
         force,
     )
     .ok_or(LoadError::Download(Key::FileAugmentSet))?;
-    let kiwi_names: std::collections::HashSet<String> = arr(&lists)
-        .filter(|l| l["modeName"] == "KIWI")
-        .flat_map(|l| arr(&l["augmentList"]))
-        .filter_map(|p| p.as_str()?.rsplit('/').next().map(str::to_string))
-        .collect();
+    let kiwi_names = parse_kiwi_names(&lists);
 
     let english = cache::get_json(
         agent,
@@ -234,30 +230,8 @@ pub fn load_static(
         )
         .ok_or_else(|| LoadError::Names(loc.clone()))?
     };
-    let local_names: HashMap<i64, String> = arr(&local)
-        .filter_map(|a| Some((a["id"].as_i64()?, a["nameTRA"].as_str()?.to_string())))
-        .collect();
-    for a in arr(&english) {
-        let id = a["id"].as_i64().unwrap_or(-1);
-        let api = a["augmentNameId"].as_str().unwrap_or("");
-        if id < 0 || !kiwi_names.contains(api) {
-            continue;
-        }
-        let name_en = a["nameTRA"].as_str().unwrap_or("").to_string();
-        out.kiwi.insert(id);
-        out.augments.insert(
-            id,
-            Augment {
-                name: local_names
-                    .get(&id)
-                    .filter(|n| !n.is_empty())
-                    .cloned()
-                    .unwrap_or(name_en.clone()),
-                name_en,
-                icon: asset_url(a["augmentSmallIconPath"].as_str().unwrap_or("")),
-            },
-        );
-    }
+    out.augments = parse_augments(&english, &local, &kiwi_names);
+    out.kiwi = out.augments.keys().copied().collect();
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
     let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
@@ -271,6 +245,80 @@ pub fn load_static(
     )
     .unwrap_or_default();
     Ok(out)
+}
+
+/// The `augmentNameId` words of the KIWI (Mayhem) list. Each entry of the list ends with one.
+fn parse_kiwi_names(lists: &Value) -> std::collections::HashSet<String> {
+    arr(lists)
+        .filter(|l| l["modeName"] == "KIWI")
+        .flat_map(|l| arr(&l["augmentList"]))
+        .filter_map(|p| p.as_str()?.rsplit('/').next().map(str::to_string))
+        .collect()
+}
+
+/// The rarity of a card from the `rarity` word of `cherry-augments.json`.
+pub fn parse_rarity(word: &str) -> Rarity {
+    match word {
+        "kSilver" => Rarity::Silver,
+        "kGold" => Rarity::Gold,
+        "kPrismatic" => Rarity::Prismatic,
+        _ => Rarity::Unknown,
+    }
+}
+
+/// The kinds of a card from its `augmentDisplayTags`. Unknown words are ignored.
+/// `kQuestline` counts as `QUEST`.
+pub fn parse_kinds(tags: &Value) -> Kinds {
+    let mut kinds = Kinds::default();
+    for tag in arr(tags).filter_map(|t| t.as_str()) {
+        kinds.0 |= match tag {
+            "kDamage" => Kinds::DAMAGE,
+            "kResilience" => Kinds::RESILIENCE,
+            "kUtility" => Kinds::UTILITY,
+            "kSpeed" => Kinds::SPEED,
+            "kAlly" => Kinds::ALLY,
+            "kQuest" | "kQuestline" => Kinds::QUEST,
+            "kGeneral" => Kinds::GENERAL,
+            _ => 0,
+        };
+    }
+    kinds
+}
+
+/// The Mayhem cards: the English list joined with the names of the client language by id.
+fn parse_augments(
+    english: &Value,
+    local: &Value,
+    kiwi_names: &std::collections::HashSet<String>,
+) -> HashMap<i64, Augment> {
+    let local_names: HashMap<i64, String> = arr(local)
+        .filter_map(|a| Some((a["id"].as_i64()?, a["nameTRA"].as_str()?.to_string())))
+        .collect();
+    let mut out = HashMap::new();
+    for a in arr(english) {
+        let id = a["id"].as_i64().unwrap_or(-1);
+        let api = a["augmentNameId"].as_str().unwrap_or("");
+        if id < 0 || !kiwi_names.contains(api) {
+            continue;
+        }
+        let name_en = a["nameTRA"].as_str().unwrap_or("").to_string();
+        out.insert(
+            id,
+            Augment {
+                name: local_names
+                    .get(&id)
+                    .filter(|n| !n.is_empty())
+                    .cloned()
+                    .unwrap_or(name_en.clone()),
+                name_en,
+                icon: asset_url(a["augmentSmallIconPath"].as_str().unwrap_or("")),
+                api: api.to_string(),
+                rarity: parse_rarity(a["rarity"].as_str().unwrap_or("")),
+                kinds: parse_kinds(&a["augmentDisplayTags"]),
+            },
+        );
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -849,6 +897,58 @@ pub fn shrunk(wins: f32, games: u32, prior: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rarity_words_map_and_others_are_unknown() {
+        assert_eq!(parse_rarity("kSilver"), Rarity::Silver);
+        assert_eq!(parse_rarity("kGold"), Rarity::Gold);
+        assert_eq!(parse_rarity("kPrismatic"), Rarity::Prismatic);
+        assert_eq!(parse_rarity("kBronze"), Rarity::Unknown);
+        assert_eq!(parse_rarity(""), Rarity::Unknown);
+    }
+
+    #[test]
+    fn kinds_ignore_unknown_tags_and_questline_is_quest() {
+        let k = parse_kinds(&serde_json::json!(["kDamage", "kNew", "kQuestline", 5]));
+        assert!(k.has(Kinds::DAMAGE) && k.has(Kinds::QUEST));
+        assert!(!k.has(Kinds::UTILITY) && !k.has(Kinds::GENERAL));
+        assert_eq!(parse_kinds(&serde_json::json!(["kNew"])), Kinds::default());
+        assert_eq!(parse_kinds(&Value::Null), Kinds::default());
+        let all = parse_kinds(&serde_json::json!([
+            "kDamage",
+            "kResilience",
+            "kUtility",
+            "kSpeed",
+            "kAlly",
+            "kQuest",
+            "kGeneral"
+        ]));
+        assert_eq!(all.0.count_ones(), 7);
+    }
+
+    #[test]
+    fn trimmed_kiwi_fixtures_give_a_prismatic_quest_card() {
+        let lists: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/augment-lists-trimmed.json"))
+                .unwrap();
+        let english: Value =
+            serde_json::from_str(include_str!("../tests/fixtures/kiwi-augments-trimmed.json"))
+                .unwrap();
+        let names = parse_kiwi_names(&lists);
+        assert_eq!(names.len(), 8);
+        let augs = parse_augments(&english, &english, &names);
+        assert_eq!(augs.len(), 8);
+        let multishot = &augs[&2055];
+        assert_eq!(multishot.api, "ARAM_Multishot");
+        assert_eq!(multishot.rarity, Rarity::Prismatic);
+        assert!(multishot.kinds.has(Kinds::QUEST) && multishot.kinds.has(Kinds::DAMAGE));
+        let rarities: Vec<Rarity> = augs.values().map(|a| a.rarity).collect();
+        for r in [Rarity::Silver, Rarity::Gold, Rarity::Prismatic] {
+            assert!(rarities.contains(&r));
+        }
+        assert!(!rarities.contains(&Rarity::Unknown));
+        assert_eq!(augs[&1205].kinds, Kinds(Kinds::GENERAL));
+    }
 
     #[test]
     fn locale_and_asset_paths() {

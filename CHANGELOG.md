@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+### Added
+
+- A pick card now shows a rarity dot (silver, gold or prismatic) before the name, and a "Quest" chip after the name of a quest augment. The data is static: no rates.
+
 ## [0.1.6] - 2026-12-02
 
 ### Fixed

@@ -5360,6 +5360,24 @@ impl App {
                 .circle_filled(pos2(x + 3.5, r.top() + 19.0), 3.5, GREEN);
             x += 12.0;
         }
+        // The rarity dot, left of the name. A card of unknown rarity has none.
+        let rarity = match aug.rarity {
+            Rarity::Silver => Some((RARITY_SILVER, Key::RaritySilver)),
+            Rarity::Gold => Some((RARITY_GOLD, Key::RarityGold)),
+            Rarity::Prismatic => Some((RARITY_PRISM, Key::RarityPrismatic)),
+            Rarity::Unknown => None,
+        };
+        if let Some((color, key)) = rarity {
+            let dot = Rect::from_center_size(pos2(x + 3.0, r.top() + 19.0), Vec2::splat(6.0));
+            ui.painter().circle_filled(dot.center(), 3.0, color);
+            ui.interact(
+                dot.expand(4.0),
+                ui.scope_id().with(("rarity", c.id)),
+                Sense::hover(),
+            )
+            .on_hover_text(lang.t(key));
+            x += 12.0;
+        }
         let room = conf_right - kit::BARS_W - 6.0 - x;
         let name = text_at(
             ui,
@@ -5369,6 +5387,31 @@ impl App {
             LABEL,
             room,
         );
+        // A quest card gets a small chip after the name, when it fits in the row.
+        let mut after = name.right();
+        if aug.kinds.has(Kinds::QUEST) {
+            let g = ui.painter().layout_no_wrap(
+                lang.t(Key::ChipQuest).to_string(),
+                FontId::new(10.5, semibold()),
+                PRISM,
+            );
+            let chip = Rect::from_min_size(
+                pos2(after + 6.0, r.top() + 10.0),
+                vec2(g.size().x + 12.0, g.size().y + 2.0),
+            );
+            if chip.right() <= x + room {
+                ui.painter()
+                    .rect_filled(chip, CornerRadius::same(255), PRISM.gamma_multiply(0.16));
+                ui.painter().galley(
+                    pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
+                    g,
+                    PRISM,
+                );
+                ui.interact(chip, ui.scope_id().with(("quest", c.id)), Sense::hover())
+                    .on_hover_text(lang.t(Key::TipQuest));
+                after = chip.right();
+            }
+        }
         // The mark "fits your build": a small chip after the name, when it fits in the row. The line under the
         // row names the item. The mark has no number, and it does not rank the cards.
         if c.fit.is_some() {
@@ -5378,7 +5421,7 @@ impl App {
                 TEAL,
             );
             let chip = Rect::from_min_size(
-                pos2(name.right() + 6.0, r.top() + 10.0),
+                pos2(after + 6.0, r.top() + 10.0),
                 vec2(g.size().x + 12.0, g.size().y + 2.0),
             );
             if chip.right() <= x + room {
@@ -11319,6 +11362,7 @@ mod tests {
             name: name.into(),
             name_en: name.into(),
             icon: String::new(),
+            ..Default::default()
         };
         let mut sd = StaticData::default();
         for (id, name) in [(1, "Alpha"), (2, "Bravo"), (3, "Charlie"), (7, "Echo")] {
@@ -11585,6 +11629,7 @@ mod tests {
                     name: format!("Sonsuz Güç ve Zamanlama {id}"),
                     name_en: String::new(),
                     icon: String::new(),
+                    ..Default::default()
                 },
             );
         }
@@ -13940,6 +13985,7 @@ mod tests {
                     name: name.into(),
                     name_en: name.into(),
                     icon: String::new(),
+                    ..Default::default()
                 },
             );
         }
@@ -19028,6 +19074,7 @@ mod tests {
             name: name.into(),
             name_en: name.into(),
             icon: String::new(),
+            ..Default::default()
         };
         let mut sd = StaticData::default();
         for (id, name) in [(1, "Alpha"), (2, "Bravo"), (3, "Charlie")] {

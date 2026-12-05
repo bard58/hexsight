@@ -20,6 +20,12 @@ pub const RED: Color32 = Color32::from_rgb(255, 69, 58);
 pub const ORANGE: Color32 = Color32::from_rgb(255, 159, 10);
 pub const TEAL: Color32 = Color32::from_rgb(100, 210, 255);
 pub const PRISM: Color32 = Color32::from_rgb(214, 150, 255);
+/// The dot of a silver card. A cool grey, lighter than LABEL_3.
+pub const RARITY_SILVER: Color32 = Color32::from_rgb(174, 180, 190);
+/// The dot of a gold card.
+pub const RARITY_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
+/// The dot of a prismatic card: the violet of PRISM.
+pub const RARITY_PRISM: Color32 = PRISM;
 
 pub const RADIUS: u8 = 12;
 

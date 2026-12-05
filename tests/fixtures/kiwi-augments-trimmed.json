@@ -1,0 +1,111 @@
+[
+ {
+  "id": 2055,
+  "augmentNameId": "ARAM_Multishot",
+  "nameTRA": "Multishot",
+  "simpleNameTRA": "Multishot",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Kiwi/Augments/Icons/GenericAbilityAugmentIcon_Prismatic.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Kiwi/Augments/Icons/GenericAbilityAugmentIcon_Prismatic.png",
+  "rarity": "kPrismatic",
+  "augmentDisplayTags": [
+   "kDamage",
+   "kQuestline"
+  ]
+ },
+ {
+  "id": 2087,
+  "augmentNameId": "ARAM_Archmage",
+  "nameTRA": "Archmage",
+  "simpleNameTRA": "",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/Eureka_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/Eureka_large.png",
+  "rarity": "kPrismatic",
+  "augmentDisplayTags": [
+   "kUtility"
+  ]
+ },
+ {
+  "id": 2103,
+  "augmentNameId": "ARAM_BangBang",
+  "nameTRA": "From Downtown",
+  "simpleNameTRA": "From Downtown",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Kiwi/Augments/Icons/QuestBangBang_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Kiwi/Augments/Icons/QuestBangBang_large.png",
+  "rarity": "kGold",
+  "augmentDisplayTags": [
+   "kDamage",
+   "kQuest"
+  ]
+ },
+ {
+  "id": 1141,
+  "augmentNameId": "ARAM_AllForYou",
+  "nameTRA": "All For You",
+  "simpleNameTRA": "",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/AllForYou_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/AllForYou_large.png",
+  "rarity": "kGold",
+  "augmentDisplayTags": [
+   "kResilience",
+   "kAlly"
+  ]
+ },
+ {
+  "id": 1028,
+  "augmentNameId": "ARAM_Erosion",
+  "nameTRA": "Erosion",
+  "simpleNameTRA": "",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/Erosion_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/Erosion_large.png",
+  "rarity": "kSilver",
+  "augmentDisplayTags": [
+   "kUtility",
+   "kDamage"
+  ]
+ },
+ {
+  "id": 1205,
+  "augmentNameId": "ARAM_ADAPt",
+  "nameTRA": "ADAPt",
+  "simpleNameTRA": "",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/ADAPt_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/ADAPt_large.png",
+  "rarity": "kSilver",
+  "augmentDisplayTags": [
+   "kGeneral"
+  ]
+ },
+ {
+  "id": 1022,
+  "augmentNameId": "ARAM_Deft",
+  "nameTRA": "Deft",
+  "simpleNameTRA": "",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/Deft_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/Deft_large.png",
+  "rarity": "kSilver",
+  "augmentDisplayTags": [
+   "kSpeed"
+  ]
+ },
+ {
+  "id": 1025,
+  "augmentNameId": "ARAM_DiveBomber",
+  "nameTRA": "Dive Bomber",
+  "simpleNameTRA": "",
+  "summaryDescription": "",
+  "augmentSmallIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/DiveBomber_small.png",
+  "augmentLargeIconPath": "/lol-game-data/assets/ASSETS/UX/Cherry/Augments/Icons/DiveBomber_large.png",
+  "rarity": "kSilver",
+  "augmentDisplayTags": [
+   "kAlly",
+   "kDamage"
+  ]
+ }
+]
