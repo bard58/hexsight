@@ -27,10 +27,11 @@ pub const RARITY_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
 /// The dot of a prismatic card: the violet of PRISM.
 pub const RARITY_PRISM: Color32 = PRISM;
 
-/// The letter colors of the Hexsight card grade: S gold, A green, B grey, C a dim red.
-pub const GRADE_S: Color32 = Color32::from_rgb(255, 204, 64);
+/// The letter colors of the Hexsight card grade: S sky blue, A green, B indigo, C a dim red.
+/// None of them is the gold, silver or violet of a rarity dot, so a letter is never read as a rarity.
+pub const GRADE_S: Color32 = TEAL;
 pub const GRADE_A: Color32 = GREEN;
-pub const GRADE_B: Color32 = Color32::from_rgb(174, 180, 190);
+pub const GRADE_B: Color32 = Color32::from_rgb(140, 150, 255);
 pub const GRADE_C: Color32 = Color32::from_rgb(196, 92, 86);
 
 /// The color of a card grade letter.
