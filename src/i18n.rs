@@ -592,6 +592,13 @@ table! {
     FitLine = "Fits your build: {0}", "Dizilimine uyar: {0}";
     FitTip = "This augment is tied to an item in your build. Hexsight's own rule, not statistics.", "Bu eklenti dizilimindeki bir eşyaya bağlı. Hexsight’ın kendi kuralı, istatistik değil.";
 
+    // ---- Augment rarity and kind (M1).
+    RaritySilver = "Silver", "Gümüş";
+    RarityGold = "Gold", "Altın";
+    RarityPrismatic = "Prismatic", "Prizmatik";
+    ChipQuest = "Quest", "Görev";
+    TipQuest = "A quest augment: it gets stronger as you finish its task.", "Görev eklentisi: görevini bitirdikçe güçlenir.";
+
     // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
     // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
     // nominative case, and no suffix follows a place.
