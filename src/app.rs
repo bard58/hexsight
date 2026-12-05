@@ -292,6 +292,7 @@ enum StatsTab {
     Games,
     Champions,
     Augments,
+    Records,
 }
 
 /// What the numbers of My games depend on. When the key changes, the numbers are counted again.
@@ -316,6 +317,7 @@ enum StatsExtra {
         highlights: hstats::Highlights,
     },
     Augments(Vec<hstats::AugmentCount>),
+    Records(hstats::Records),
 }
 
 /// The numbers of My games for one `StatsKey`.
@@ -354,6 +356,7 @@ fn build_stats(games: &[Game], key: StatsKey, now: i64, zone: &dyn Fn(i64) -> i6
             champion: key.filter.champion,
             augment: None,
         }))),
+        StatsTab::Records => StatsExtra::Records(hstats::records_in(&picked, zone)),
     };
     StatsView {
         key,
@@ -1524,6 +1527,48 @@ fn report_rows(ui: &mut Ui, lang: Lang, r: &Report) {
         ui.add_space(2.0);
         ui.add(egui::Label::new(caption(tip)).wrap());
     }
+}
+
+/// The string key of the name of a record.
+fn record_key(kind: hstats::RecordKind) -> Key {
+    use hstats::RecordKind as K;
+    match kind {
+        K::Kills => Key::RecKills,
+        K::Kda => Key::RecKda,
+        K::Longest => Key::RecLongest,
+        K::Streak => Key::RecStreak,
+        K::Day => Key::RecDay,
+        K::Damage => Key::RecDamage,
+    }
+}
+
+/// The rows of the Records tab: the kind, the value as text, and the champion and the date
+/// (the UTC text of the file) of the game that set it. A record that no game set has no row.
+fn record_rows(lang: Lang, r: &hstats::Records) -> Vec<(hstats::RecordKind, String, i64, String)> {
+    use hstats::RecordKind as K;
+    let mut rows = Vec::new();
+    let mut add = |kind, value: String, date: &str, champion: i64| {
+        rows.push((kind, value, champion, date.to_string()));
+    };
+    if let Some(x) = &r.kills {
+        add(K::Kills, x.value.to_string(), &x.date, x.champion);
+    }
+    if let Some(x) = &r.kda {
+        add(K::Kda, lang.num(x.value.value(), 1), &x.date, x.champion);
+    }
+    if let Some(x) = &r.longest {
+        add(K::Longest, length_text(x.value), &x.date, x.champion);
+    }
+    if let Some(x) = &r.streak {
+        add(K::Streak, x.value.to_string(), &x.date, x.champion);
+    }
+    if let Some(x) = &r.day {
+        add(K::Day, x.value.to_string(), &x.date, x.champion);
+    }
+    if let Some(x) = &r.damage {
+        add(K::Damage, thousands(lang, x.value), &x.date, x.champion);
+    }
+    rows
 }
 
 /// A game length as "21:40". `None` for a length that is not known (0).
@@ -5922,6 +5967,17 @@ impl App {
                             .map_or("?", |c| c.name.as_str());
                     ui.label(caption(result_line(lang, name, g)));
                     self.took_row(ui, v.sd.as_deref(), g);
+                    let (_, zone) = self.date_clock();
+                    let records = hstats::new_records(&v.history, g.id, &*zone);
+                    if !records.is_empty() {
+                        ui.add_space(6.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for kind in records {
+                                let name = lang.t(record_key(kind));
+                                kit::pill(ui, &lang.fmt(Key::NewRecord, &[&name]), ORANGE, true);
+                            }
+                        });
+                    }
                 }
                 None => {
                     ui.label(title(lang.t(Key::AfterOver), 22.0));
@@ -6295,6 +6351,7 @@ impl App {
                 (StatsTab::Games, lang.t(Key::TabGames)),
                 (StatsTab::Champions, lang.t(Key::TabChampions)),
                 (StatsTab::Augments, lang.t(Key::TabAugments)),
+                (StatsTab::Records, lang.t(Key::TabRecords)),
             ];
             kit::segmented(ui, "stats_tab", &mut self.stats_tab, &tabs);
             self.filter_chips(ui, &sd);
@@ -6305,6 +6362,9 @@ impl App {
                 }
                 (StatsTab::Augments, StatsExtra::Augments(counts)) => {
                     self.augments_tab(ui, &sd, counts)
+                }
+                (StatsTab::Records, StatsExtra::Records(records)) => {
+                    self.records_tab(ui, &sd, records, now, &*zone)
                 }
                 // The tab changed in this frame. The numbers of the new tab come in the next one.
                 _ => {}
@@ -6653,6 +6713,63 @@ impl App {
     /// The Augments tab: your own augments with "N picks, M wins". Counts only: no rate, no
     /// color for a good or a bad result, and the most picked first. A row with few picks is
     /// dimmed. A tap on a row filters the games by that augment.
+    /// The Records tab: your best numbers in the games that pass the period and the filter.
+    /// Each row names the champion and the day of the game that set the record.
+    fn records_tab(
+        &self,
+        ui: &mut Ui,
+        sd: &StaticData,
+        r: &hstats::Records,
+        now: i64,
+        zone: &dyn Fn(i64) -> i64,
+    ) {
+        let lang = self.lang;
+        kit::section(ui, &lang.upper(lang.t(Key::TabRecords)));
+        let rows = record_rows(lang, r);
+        if rows.is_empty() {
+            ui.add(egui::Label::new(caption(lang.t(Key::RecEmpty))).wrap());
+            return;
+        }
+        kit::group(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for (i, (kind, value, champion, date)) in rows.iter().enumerate() {
+                if i > 0 {
+                    kit::hairline(ui, 0.0);
+                }
+                let (r, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), AUG_ROW_H), Sense::hover());
+                let p = ui.painter();
+                p.text(
+                    pos2(r.left(), r.top() + 14.0),
+                    Align2::LEFT_CENTER,
+                    lang.t(record_key(*kind)),
+                    FontId::new(13.5, semibold()),
+                    LABEL,
+                );
+                p.text(
+                    pos2(r.right(), r.top() + 14.0),
+                    Align2::RIGHT_CENTER,
+                    value,
+                    FontId::new(15.0, semibold()),
+                    LABEL,
+                );
+                let line = format!(
+                    "{}  ·  {}",
+                    champion_name(sd, *champion),
+                    game_date(lang, date, now, zone)
+                );
+                text_at(
+                    ui,
+                    pos2(r.left(), r.top() + 26.0),
+                    &line,
+                    FontId::proportional(11.5),
+                    LABEL_3,
+                    r.width(),
+                );
+            }
+        });
+    }
+
     fn augments_tab(&mut self, ui: &mut Ui, sd: &StaticData, counts: &[hstats::AugmentCount]) {
         let lang = self.lang;
         kit::section(ui, &lang.upper(lang.t(Key::AugmentsTitle)));
@@ -19395,6 +19512,31 @@ mod tests {
             );
             // The unknown augment keeps a row with its number.
             assert!(under.iter().any(|(t, ..)| t == "#99"), "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn the_records_tab_lists_the_records_and_never_a_percent() {
+        for lang in [Lang::En, Lang::Tr] {
+            let (mut app, v) = stats_app(lang, dated_games(30));
+            app.stats_tab = StatsTab::Records;
+            let boxes = painted_boxes(&window_frame(&mut app, &v, Some(350.0)));
+            for key in [
+                Key::RecKills,
+                Key::RecKda,
+                Key::RecLongest,
+                Key::RecStreak,
+                Key::RecDay,
+            ] {
+                assert!(
+                    boxes.iter().any(|(t, ..)| t == lang.t(key)),
+                    "{lang:?} {key:?}: {boxes:?}"
+                );
+            }
+            assert!(
+                boxes.iter().all(|(t, ..)| !t.contains('%')),
+                "{lang:?}: {boxes:?}"
+            );
         }
     }
 
