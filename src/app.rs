@@ -52,6 +52,8 @@ pub struct Settings {
     /// chip "fits" and a line to a card of the pick card when the data ties the augment to an
     /// item of your build.
     pub fit_marks: bool,
+    /// "Show my past picks on the cards". On by default: it is your own history, with counts only.
+    pub own_counts: bool,
     /// "Suggest the next items": the card "Next items" in the main window and the item cells of
     /// the overlay card. The tips come from build data and Hexsight's own rules.
     pub suggest_items: bool,
@@ -104,6 +106,7 @@ impl Default for Settings {
             top_highlight: false,
             pair_hints: false,
             fit_marks: false,
+            own_counts: true,
             suggest_items: true,
             suggest_context: true,
             min_games: 300,
@@ -772,7 +775,7 @@ impl Confidence {
 /// for third-party apps bar apps that draw conclusions during play. The player
 /// turns each one on in Settings. Tier badges, game counts and the confidence
 /// bars do not depend on them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marks {
     /// The green frame, the "top" label and the top-tier line in the header.
     pub top: bool,
@@ -780,6 +783,20 @@ pub struct Marks {
     pub pairs: bool,
     /// The chip "fits" and the line "Fits your build" on the pick card.
     pub fit: bool,
+    /// The line with your own past picks of the card. Unlike the others it is on by default: it is
+    /// your own history, not a conclusion.
+    pub own: bool,
+}
+
+impl Default for Marks {
+    fn default() -> Self {
+        Self {
+            top: false,
+            pairs: false,
+            fit: false,
+            own: true,
+        }
+    }
 }
 
 impl Settings {
@@ -789,6 +806,7 @@ impl Settings {
             top: self.top_highlight,
             pairs: self.pair_hints,
             fit: self.fit_marks,
+            own: self.own_counts,
         }
     }
 }
@@ -807,6 +825,8 @@ struct PickCell {
     pair: Option<PairHint>,
     /// The data ties the card to this item of your build (the mark "fits your build").
     fit: Option<i64>,
+    /// Your own past picks of the card (counts only). Only the pick card of the main window draws it.
+    own: Option<hstats::Memory>,
 }
 
 impl PickCell {
@@ -844,6 +864,7 @@ fn pick_cells(
                 None
             },
             fit: None,
+            own: None,
         })
         .collect();
     (cells, marks.top.then(|| top_line(&top)))
@@ -865,6 +886,49 @@ fn fit_cells(
     for c in cells {
         c.fit = suggest::fit_item(cs, &advice.wanted, c.id);
     }
+}
+
+/// Add your own past picks to the cells. With the mark off, or without a champion, no cell has one.
+/// The counts come from your saved games (Mayhem queues only), and they are never a rate.
+fn own_cells(cells: &mut [PickCell], history: &[Game], champion: Option<i64>, marks: Marks) {
+    let (Some(champion), true) = (champion, marks.own) else {
+        return;
+    };
+    let games: Vec<&Game> = history.iter().collect();
+    let ids: Vec<i64> = cells.iter().map(|c| c.id).collect();
+    let memory = hstats::augment_memory(&games, champion, &ids);
+    for c in cells {
+        c.own = memory.iter().find(|m| m.id == c.id).copied();
+    }
+}
+
+/// The text of the own-picks line: the champion line when you took the card with this champion, else
+/// the overall line. `None` when you never took it.
+fn own_line(lang: Lang, m: &hstats::Memory) -> Option<String> {
+    if m.champ_picks > 0 {
+        Some(if m.champ_picks == 1 {
+            lang.t(Key::OwnChampOnce).to_string()
+        } else {
+            lang.fmt(Key::OwnChamp, &[&m.champ_picks, &m.champ_wins])
+        })
+    } else if m.all_picks > 0 {
+        Some(if m.all_picks == 1 {
+            lang.t(Key::OwnAllOnce).to_string()
+        } else {
+            lang.fmt(Key::OwnAll, &[&m.all_picks, &m.all_wins])
+        })
+    } else {
+        None
+    }
+}
+
+/// Height of a row of the pick card: the base row, and 16 points for each extra line.
+fn pick_row_height(c: &PickCell) -> f32 {
+    52.0 + 16.0
+        * [c.pair.is_some(), c.fit.is_some(), c.own.is_some()]
+            .iter()
+            .filter(|b| **b)
+            .count() as f32
 }
 
 /// What the header of a pick view says about the top tier.
@@ -5270,6 +5334,7 @@ impl App {
             v.advice.as_deref(),
             self.settings.marks(),
         );
+        own_cells(&mut cells, &v.history, v.mine, self.settings.marks());
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -5313,9 +5378,7 @@ impl App {
             return;
         };
         let min_games = self.settings.min_games;
-        let height = 52.0
-            + if c.pair.is_some() { 16.0 } else { 0.0 }
-            + if c.fit.is_some() { 16.0 } else { 0.0 };
+        let height = pick_row_height(c);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         if c.top {
             kit::paint_top(ui.painter(), r, 9);
@@ -5484,6 +5547,21 @@ impl App {
             );
             ui.interact(line, ui.scope_id().with(("fit", c.id)), Sense::hover())
                 .on_hover_text(lang.t(Key::FitTip));
+        }
+        // Your own past picks: the last line, in counts only.
+        if let Some(text) = c.own.as_ref().and_then(|m| own_line(lang, m)) {
+            let y = r.top()
+                + 50.0
+                + if c.pair.is_some() { 16.0 } else { 0.0 }
+                + if c.fit.is_some() { 16.0 } else { 0.0 };
+            text_at(
+                ui,
+                pos2(x, y),
+                &text,
+                FontId::proportional(11.0),
+                LABEL_2,
+                r.right() - x - 8.0,
+            );
         }
     }
 
@@ -6591,6 +6669,9 @@ impl App {
                     kit::hairline(ui, 0.0);
                     changed |=
                         kit::toggle(ui, &mut self.settings.fit_marks, lang.t(Key::SetFitMarks));
+                    kit::hairline(ui, 0.0);
+                    changed |=
+                        kit::toggle(ui, &mut self.settings.own_counts, lang.t(Key::SetOwnCounts));
                     kit::hairline(ui, 0.0);
                     changed |= kit::toggle_tip(
                         ui,
@@ -9682,6 +9763,7 @@ mod tests {
         top: true,
         pairs: true,
         fit: false,
+        own: true,
     };
 
     #[test]
@@ -9803,7 +9885,8 @@ mod tests {
             Marks {
                 top: false,
                 pairs: false,
-                fit: false
+                fit: false,
+                own: true,
             }
         );
         assert_eq!(Marks::default(), s.marks());
@@ -9818,7 +9901,8 @@ mod tests {
             Marks {
                 top: true,
                 pairs: false,
-                fit: false
+                fit: false,
+                own: true,
             }
         );
         let s: Settings = serde_json::from_str(r#"{"pair_hints": true}"#).unwrap();
@@ -9827,7 +9911,8 @@ mod tests {
             Marks {
                 top: false,
                 pairs: true,
-                fit: false
+                fit: false,
+                own: true,
             }
         );
     }
@@ -9874,6 +9959,7 @@ mod tests {
                 top: true,
                 pairs: false,
                 fit: false,
+                own: true,
             },
         );
         assert_eq!(
@@ -9891,6 +9977,7 @@ mod tests {
                 top: false,
                 pairs: true,
                 fit: false,
+                own: true,
             },
         );
         assert!(cells.iter().all(|c| !c.top));
@@ -10772,6 +10859,7 @@ mod tests {
                         top,
                         pair: None,
                         fit: None,
+                        own: None,
                     };
                     let (cell, boxes) = cell_boxes(lang, &c);
                     let badge = cell_badge_rect(cell);
@@ -10856,6 +10944,7 @@ mod tests {
                     top: false,
                     pair: None,
                     fit: None,
+                    own: None,
                 };
                 let (cell, boxes) = cell_boxes(lang, &c);
                 let texts: Vec<&str> = boxes.iter().map(|b| b.0.as_str()).collect();
@@ -10900,6 +10989,7 @@ mod tests {
                 top: false,
                 pair,
                 fit: None,
+                own: None,
             };
             let (cell, boxes) = cell_boxes(lang, &c);
             let mark = boxes
@@ -11679,7 +11769,7 @@ mod tests {
 
     /// The most points that the Settings page may need with its folds closed (before the compact
     /// layout: about 1450). The test below measures the page in both languages.
-    const SETTINGS_CLOSED_MAX_H: f32 = 1000.0;
+    const SETTINGS_CLOSED_MAX_H: f32 = 1040.0;
 
     #[test]
     fn the_settings_and_games_pages_never_make_the_window_cut_the_footer() {
@@ -14162,6 +14252,79 @@ mod tests {
     }
 
     #[test]
+    fn a_settings_file_without_own_counts_loads_with_it_on() {
+        let s: Settings = serde_json::from_str(r#"{"fit_marks":true}"#).unwrap();
+        assert!(s.own_counts && s.marks().own);
+        let off: Settings = serde_json::from_str(r#"{"own_counts":false}"#).unwrap();
+        assert!(!off.marks().own);
+        assert!(Settings::default().own_counts);
+    }
+
+    fn own_cell(own: Option<hstats::Memory>) -> PickCell {
+        PickCell {
+            id: 1,
+            x: 0.5,
+            tier: None,
+            games: None,
+            top: false,
+            pair: None,
+            fit: None,
+            own,
+        }
+    }
+
+    fn memory(champ: u32, all: u32) -> hstats::Memory {
+        hstats::Memory {
+            id: 1,
+            champ_picks: champ,
+            champ_wins: champ.min(1),
+            all_picks: all,
+            all_wins: all.min(2),
+        }
+    }
+
+    #[test]
+    fn the_pick_row_grows_only_when_the_own_line_shows() {
+        let plain = pick_row_height(&own_cell(None));
+        let with = pick_row_height(&own_cell(Some(memory(0, 2))));
+        assert_eq!(with, plain + 16.0);
+        // With the mark off, no cell gets a line.
+        let mut cells = vec![own_cell(None)];
+        let off = Marks {
+            own: false,
+            ..Marks::default()
+        };
+        own_cells(&mut cells, &[], Some(10), off);
+        assert!(cells[0].own.is_none());
+    }
+
+    #[test]
+    fn the_own_line_prefers_the_champion_and_has_no_percent() {
+        for lang in [Lang::En, Lang::Tr] {
+            assert!(own_line(lang, &memory(0, 0)).is_none());
+            let once = own_line(lang, &memory(1, 4)).unwrap();
+            assert_eq!(once, lang.t(Key::OwnChampOnce));
+            let many = own_line(lang, &memory(3, 4)).unwrap();
+            assert!(many.contains('3') && !many.contains('4'), "{many}");
+            let all = own_line(lang, &memory(0, 5)).unwrap();
+            assert!(all.contains('5'), "{all}");
+            assert_eq!(
+                own_line(lang, &memory(0, 1)).unwrap(),
+                lang.t(Key::OwnAllOnce)
+            );
+            for key in [
+                Key::OwnChampOnce,
+                Key::OwnChamp,
+                Key::OwnAllOnce,
+                Key::OwnAll,
+                Key::SetOwnCounts,
+            ] {
+                assert!(!Lang::Tr.t(key).contains('%'), "{key:?}");
+            }
+        }
+    }
+
+    #[test]
     fn the_waiting_screen_shows_the_item_card_and_the_summary_in_both_languages() {
         let v = waiting_view(Some(game_advice()));
         for lang in [Lang::En, Lang::Tr] {
@@ -16392,6 +16555,7 @@ mod tests {
         };
         let on = Marks {
             fit: true,
+            own: true,
             ..Marks::default()
         };
         // Augment 1 is tied to Stormsurge, which the build still wants. Augment 2 has a weak link, augment 3 none.
