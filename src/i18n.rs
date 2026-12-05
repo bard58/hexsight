@@ -163,7 +163,7 @@ table! {
 
     // ---- Waiting in a game: the next pick
     // The one line of the next-pick card. {0} is the level of the next pick screen.
-    PickPending = "Unpicked augment (level {0})", "Seçilmemiş eklentin var ({0}. seviye)";
+    PickPending = "Pick screen may be waiting (level {0})", "Eklenti seçimi bekliyor olabilir ({0}. seviye)";
     NextPickAt = "Next pick: level {0}", "Sonraki seçim: {0}. seviye";
     PicksDone = "No more pick screens", "Seçim ekranı kalmadı";
     Level = "Level {0}", "Seviye {0}";
@@ -233,13 +233,13 @@ table! {
     TeamNoTrade = "No trade possible now", "Şu an takas yapılamaz";
     // The team mix hint of champ select: Hexsight's own rule on roles, no rate.
     TeamMix = "Your team: {0}", "Takımın: {0}";
-    MixMostlyAd = "mostly attack damage", "çoğunlukla saldırı gücü";
-    MixMostlyAp = "mostly ability power", "çoğunlukla yetenek gücü";
-    MixNoFront = "no frontline", "ön saf yok";
+    MixMostlyAd = "mostly attack damage", "AD ağırlıklı";
+    MixMostlyAp = "mostly ability power", "AP ağırlıklı";
+    MixNoFront = "no frontline", "tank yok";
     FillAp = "adds AP", "AP katar";
     FillAd = "adds AD", "AD katar";
-    FillFront = "frontline", "ön saf";
-    TipFill = "Fills a gap in your team's damage or frontline. Hexsight's own rule, not a win rate.", "Takımındaki bir eksiği kapatır: hasar türü ya da ön saf. Hexsight’ın kendi kuralıdır, kazanma oranı değildir.";
+    FillFront = "frontline", "tank";
+    TipFill = "Fills a gap in your team's damage or frontline. Hexsight's own rule, not a win rate.", "Takımındaki bir eksiği kapatır: hasar türü ya da tank. Hexsight’ın kendi kuralıdır, kazanma oranı değildir.";
 
     // ---- My games page
     MyGames = "My games", "Maçlarım";
@@ -496,7 +496,7 @@ table! {
     OverlayWatching = "watching", "takipte";
     // The word after "Hexsight" in the pill, in a game with a known level. {0} is the level of the next pick.
     OverlayNextPick = "pick at level {0}", "{0}. seviyede seçim";
-    OverlayPickPending = "pick waiting", "seçim bekliyor";
+    OverlayPickPending = "pick may wait", "seçim bekleyebilir";
     OverlayPicksDone = "all picks done", "seçimler bitti";
     OverlayClose = "Click or press {0} to close", "Kapatmak için tıkla veya {0} tuşuna bas";
 
@@ -562,11 +562,11 @@ table! {
     // ---- The match report after a game (the numbers are your own)
     SecReport = "Match report", "Maç karnesi";
     RepDamage = "Damage to champions", "Şampiyonlara hasar";
-    RepTaken = "Damage taken", "Alınan hasar";
+    RepTaken = "Damage taken (1st = most)", "Alınan hasar (1. = en çok)";
     RepHelp = "Heals and shields on allies", "Takıma iyileştirme ve kalkan";
     RepGold = "Gold earned", "Kazanılan altın";
-    RepPlace = "{0} of 10", "10 kişide {0}.";
-    RepTopDamage = "Most damage in the game", "Maçta en çok hasarı sen verdin";
+    RepPlace = "{0} of 10", "10 kişi içinde {0}.";
+    RepTopDamage = "You dealt the most damage in the game", "Maçta en çok hasarı sen verdin";
     RepTopTank = "You took the most damage on your team", "Takımında en çok hasarı sen göğüsledin";
     RepMostDeaths = "You died the most on your team", "Takımında en çok sen öldün";
     SuggestStyle = "{0} build", "{0} dizilimi";
@@ -640,9 +640,8 @@ table! {
     RarityPrismatic = "Prismatic", "Prizmatik";
     ChipQuest = "Quest", "Görev";
     TipQuest = "A quest augment: it gets stronger as you finish its task.", "Görev eklentisi: görevini bitirdikçe güçlenir.";
-    SetCardGrade = "Card letter", "Kart harfi";
+    SetCardGrade = "Card letter", "Kart notu";
     GradeRules = "Hexsight rules", "Hexsight kuralı";
-    GradeStats = "Data tier", "Veri kademesi";
     TipCardGrade = "S, A, B and C come from Hexsight's own rules: your champion, the kind of card and the enemy team. No win rates.", "S, A, B ve C harfleri Hexsight’ın kendi kurallarından gelir: şampiyonun, kartın türü ve rakip takım. Kazanma oranı kullanılmaz.";
     GradeFitAp = "Fits your ability power", "Yetenek gücüne uyuyor";
     GradeFitAd = "Fits your attack damage", "Saldırı gücüne uyuyor";
@@ -652,10 +651,11 @@ table! {
     GradeRangedOnly = "Ranged champions only", "Yalnızca menzillilere";
     GradeFront = "Good for a frontline champion", "Ön safta oynayana yarar";
     GradeAllies = "Helps your allies", "Takım arkadaşlarına yarar";
-    GradeVsFed = "Keeps you alive against their fed carry", "Rakibin beslenmiş oyuncusuna karşı ayakta tutar";
+    GradeVsFed = "Keeps you alive against their fed carry", "Öne geçmiş rakibe karşı hayatta tutar";
+    GradeVsLean = "Holds up against their damage type", "Rakibin hasar türüne karşı dayanıklılık verir";
     GradeAny = "Works on any champion", "Her şampiyona uyar";
     GradeQuest = "A quest: pays off later", "Görev eklentisi, karşılığını geç verir";
-    GradeReroll = "No card fits well. You can reroll once on this screen.", "Hiçbir kart tam uymuyor. Bu ekranda bir kez yenileyebilirsin.";
+    GradeReroll = "No card fits well. Consider a reroll.", "Hiçbir kart tam uymuyor, yenilemeyi düşünebilirsin.";
 
     // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
     // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
@@ -962,7 +962,6 @@ mod tests {
         let keys = [
             Key::SetCardGrade,
             Key::GradeRules,
-            Key::GradeStats,
             Key::TipCardGrade,
             Key::GradeFitAp,
             Key::GradeFitAd,
@@ -973,6 +972,7 @@ mod tests {
             Key::GradeFront,
             Key::GradeAllies,
             Key::GradeVsFed,
+            Key::GradeVsLean,
             Key::GradeAny,
             Key::GradeQuest,
             Key::GradeReroll,
@@ -1389,13 +1389,13 @@ mod tests {
         );
         assert_eq!(
             Lang::Tr.fmt(Key::PickPending, &[&7]),
-            "Seçilmemiş eklentin var (7. seviye)"
+            "Eklenti seçimi bekliyor olabilir (7. seviye)"
         );
         assert_eq!(
             Lang::En.fmt(Key::PickPending, &[&7]),
-            "Unpicked augment (level 7)"
+            "Pick screen may be waiting (level 7)"
         );
-        assert_eq!(Lang::Tr.t(Key::OverlayPickPending), "seçim bekliyor");
+        assert_eq!(Lang::Tr.t(Key::OverlayPickPending), "seçim bekleyebilir");
         assert_eq!(Lang::En.fmt(Key::GamesLast10Score, &[&7, &3]), "7W 3L");
         assert_eq!(Lang::Tr.fmt(Key::GamesLast10Score, &[&7, &3]), "7G 3M");
         assert_eq!(Lang::Tr.fmt(Key::FooterPatch, &[&"16.21"]), "16.21 yaması");

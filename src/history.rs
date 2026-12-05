@@ -63,8 +63,8 @@ pub const TIP_MOST_DEATHS: u8 = 4;
 /// The match report of one game: your own numbers, and your place among the 10
 /// players. It keeps no name and no number of another player.
 ///
-/// The field names come from Riot's match schema. They are not checked on a
-/// real Mayhem game yet.
+/// The client sends the older match shape (`participants[].stats`). It has
+/// no heal or shield fields for allies, so the help place may be 0 (unknown).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     /// Damage to champions.
@@ -77,7 +77,8 @@ pub struct Report {
     /// The largest multi kill (1 single, 2 double, ...). 0 for no kill.
     pub multi: u8,
     /// Your place among the 10 for damage, damage taken, help and gold.
-    /// 1 is the best place. A tie gives the better place.
+    /// 1 is the highest value (for damage taken it is the most damage taken).
+    /// A tie gives the better place. 0 means unknown (no help fields).
     pub places: [u8; 4],
     /// Rule tips as bits (`TIP_*`), found from the 10 players at read time.
     #[serde(default)]
@@ -276,14 +277,15 @@ struct Line {
     team: i64,
     damage: u32,
     taken: u32,
-    help: u32,
+    /// Heals and shields on allies. `None` when the client gives neither field.
+    help: Option<u32>,
     gold: u32,
     deaths: u32,
     multi: u8,
 }
 
-/// One player, or `None` when a field is missing. Heals or shields on allies
-/// may be absent, but not both.
+/// One player, or `None` when a field is missing. The fields for heals and shields
+/// on allies may be absent: the client may send only `totalHeal` (older schema).
 fn line_of(p: &Value) -> Option<Line> {
     let s = stats_of(p);
     let num = |k: &str| s[k].as_u64().map(|n| n.min(u64::from(u32::MAX)) as u32);
@@ -291,14 +293,12 @@ fn line_of(p: &Value) -> Option<Line> {
         num("totalHealsOnTeammates"),
         num("totalDamageShieldedOnTeammates"),
     );
-    if heal.is_none() && shield.is_none() {
-        return None;
-    }
     Some(Line {
         team: p["teamId"].as_i64()?,
         damage: num("totalDamageDealtToChampions")?,
         taken: num("totalDamageTaken")?,
-        help: heal.unwrap_or(0).saturating_add(shield.unwrap_or(0)),
+        help: (heal.is_some() || shield.is_some())
+            .then(|| heal.unwrap_or(0).saturating_add(shield.unwrap_or(0))),
         gold: num("goldEarned")?,
         deaths: num("deaths")?,
         multi: s["largestMultiKill"].as_u64().unwrap_or(0).min(255) as u8,
@@ -319,6 +319,9 @@ fn parse_report(people: &[Value], me_at: usize) -> Option<Report> {
         return None;
     }
     let all = people.iter().map(line_of).collect::<Option<Vec<_>>>()?;
+    // No player has the help fields: the report keeps no help row (place 0).
+    let has_help = all.iter().any(|l| l.help.is_some());
+    let help_of = |l: &Line| l.help.unwrap_or(0);
     let me = &all[me_at];
     let mates = || all.iter().filter(|l| l.team == me.team);
     let mut tips = 0;
@@ -328,19 +331,29 @@ fn parse_report(people: &[Value], me_at: usize) -> Option<Report> {
     if me.taken > 0 && mates().all(|l| l.taken <= me.taken) {
         tips |= TIP_TOP_TANK;
     }
-    if me.deaths > 0 && mates().all(|l| l.deaths <= me.deaths) {
+    // Strict: a tie for the most deaths is no "died the most".
+    let others = || {
+        all.iter()
+            .enumerate()
+            .filter(|&(i, l)| i != me_at && l.team == me.team)
+    };
+    if me.deaths > 0 && others().all(|(_, l)| l.deaths < me.deaths) {
         tips |= TIP_MOST_DEATHS;
     }
     Some(Report {
         damage: me.damage,
         taken: me.taken,
-        team_help: me.help,
+        team_help: help_of(me),
         gold: me.gold,
         multi: me.multi,
         places: [
             place_of(&all, me.damage, |l| l.damage),
             place_of(&all, me.taken, |l| l.taken),
-            place_of(&all, me.help, |l| l.help),
+            if has_help {
+                place_of(&all, help_of(me), help_of)
+            } else {
+                0
+            },
             place_of(&all, me.gold, |l| l.gold),
         ],
         tips,
@@ -824,6 +837,37 @@ mod tests {
         assert_eq!(r.places, [3, 3, 4, 2]);
         // Not the top damage. Player 7 took the most damage on the team.
         assert_eq!(r.tips, TIP_TOP_TANK);
+    }
+
+    #[test]
+    fn a_game_without_ally_help_fields_keeps_its_report() {
+        // The real client sends `totalHeal` only, not the two ally fields.
+        let mut g = mayhem_game();
+        for p in g["participants"].as_array_mut().unwrap() {
+            let st = p["stats"].as_object_mut().unwrap();
+            st.remove("totalHealsOnTeammates");
+            st.remove("totalDamageShieldedOnTeammates");
+            st.insert("totalHeal".into(), 123.into());
+        }
+        let r = parse_game(&g, "puuid-me").unwrap().report.unwrap();
+        assert_eq!((r.damage, r.taken, r.gold), (30000, 30000, 9500));
+        assert_eq!((r.team_help, r.places[2]), (0, 0));
+        assert_eq!(r.places[0], 1);
+        assert_eq!(r.tips, TIP_TOP_DAMAGE | TIP_TOP_TANK | TIP_MOST_DEATHS);
+    }
+
+    #[test]
+    fn a_tie_for_the_most_deaths_gives_no_tip() {
+        let mut g = mayhem_game();
+        // Give every player on the own team the same deaths.
+        let mine = g["participants"][0]["teamId"].clone();
+        for p in g["participants"].as_array_mut().unwrap() {
+            if p["teamId"] == mine {
+                p["stats"]["deaths"] = 4.into();
+            }
+        }
+        let r = parse_game(&g, "puuid-me").unwrap().report.unwrap();
+        assert_eq!(r.tips & TIP_MOST_DEATHS, 0);
     }
 
     #[test]

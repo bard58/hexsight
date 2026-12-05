@@ -148,13 +148,19 @@ impl Settings {
         crate::cache::app_dir().join("settings.json")
     }
     pub fn load() -> Self {
-        let mut s: Self = std::fs::read(Self::path())
+        let s: Self = std::fs::read(Self::path())
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        s.sanitized()
+    }
+    /// The settings with the values that a hand edit or an old file could break put right.
+    fn sanitized(mut self) -> Self {
         // A hand-edited size must stay one of S, M and L.
-        s.overlay_scale = s.overlay_scale.min(2);
-        s
+        self.overlay_scale = self.overlay_scale.min(2);
+        // The data tier comes from rate data. No setting brings it back (only a test sets it).
+        self.card_grade = CardGradeMode::Rules;
+        self
     }
     fn save(&self) {
         if let Ok(b) = serde_json::to_vec_pretty(self) {
@@ -655,6 +661,10 @@ pub struct App {
     stats_tab: StatsTab,
     stats_filter: hstats::Filter,
     stats_cache: Option<Arc<StatsView>>,
+    /// The own-picks counts of the last pick card, and the new records of the last after-game
+    /// card. Both spare a walk over the whole history on each frame.
+    own_cache: std::cell::RefCell<OwnCache>,
+    records_cache: Option<(RecordsKey, Vec<hstats::RecordKind>)>,
     /// For tests: how often the numbers of My games were counted.
     #[cfg(test)]
     stats_builds: u32,
@@ -877,6 +887,7 @@ fn grade_reason_key(r: suggest::kiwi_grade::GradeReason) -> Key {
         R::Front => Key::GradeFront,
         R::Allies => Key::GradeAllies,
         R::VsFed => Key::GradeVsFed,
+        R::VsLean => Key::GradeVsLean,
         R::Any => Key::GradeAny,
         R::Quest => Key::GradeQuest,
     }
@@ -908,16 +919,22 @@ fn card_grades(
 
 /// Switch the cells to the Hexsight letter (`CardGradeMode::Rules`): each cell gets its grade and
 /// reason, and loses the data tier, the games and the confidence, so the row never has two
-/// letters. In `Stats` mode the cells stay as `pick_cells` made them. Without advice, a cell in
+/// letters. The highlight follows the letter S (with `highlight` on), and the header line goes. In
+/// `Stats` mode the cells stay as `pick_cells` made them. Without advice, a cell in
 /// `Rules` mode has a dash.
 fn grade_cells(
     cells: &mut [PickCell],
+    top_line: &mut Option<TopLine>,
     advice: Option<&suggest::kiwi_grade::GradeAdvice>,
     mode: CardGradeMode,
+    highlight: bool,
 ) {
     if mode != CardGradeMode::Rules {
         return;
     }
+    // The data tiers decide no highlight here: an S card gets the frame, and the header has no
+    // top-tier line.
+    *top_line = None;
     for c in cells {
         let found = advice.and_then(|a| a.cards.iter().find(|g| g.id == c.id));
         c.grade = Some(CellGrade {
@@ -926,6 +943,9 @@ fn grade_cells(
         });
         c.tier = None;
         c.games = None;
+        c.top = highlight
+            && c.grade
+                .is_some_and(|g| g.grade == Some(suggest::kiwi_grade::Grade::S));
     }
 }
 
@@ -985,17 +1005,37 @@ fn fit_cells(
 
 /// Add your own past picks to the cells. With the mark off, or without a champion, no cell has one.
 /// The counts come from your saved games (Mayhem queues only), and they are never a rate.
-fn own_cells(cells: &mut [PickCell], history: &[Game], champion: Option<i64>, marks: Marks) {
+fn own_cells(
+    cells: &mut [PickCell],
+    history: &[Game],
+    champion: Option<i64>,
+    marks: Marks,
+    cache: &mut OwnCache,
+) {
     let (Some(champion), true) = (champion, marks.own) else {
         return;
     };
-    let games: Vec<&Game> = history.iter().collect();
     let ids: Vec<i64> = cells.iter().map(|c| c.id).collect();
-    let memory = hstats::augment_memory(&games, champion, &ids);
-    for c in cells {
-        c.own = memory.iter().find(|m| m.id == c.id).copied();
+    // A saved game never changes, so the length and the newest id say when the history changed.
+    let key = (history.len(), history.first().map(|g| g.id), champion, ids);
+    if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+        let games: Vec<&Game> = history.iter().collect();
+        let memory = hstats::augment_memory(&games, champion, &key.3);
+        *cache = Some((key, memory));
+    }
+    if let Some((_, memory)) = cache {
+        for c in cells {
+            c.own = memory.iter().find(|m| m.id == c.id).copied();
+        }
     }
 }
+
+/// What the cache of the after-game records was made for: history length, newest game, game id.
+type RecordsKey = (usize, Option<i64>, i64);
+
+/// The last result of `own_cells`, with the key it was made for (history length, newest game,
+/// champion, offered ids). It spares a walk over the whole history on each frame.
+type OwnCache = Option<((usize, Option<i64>, i64, Vec<i64>), Vec<hstats::Memory>)>;
 
 /// The text of the own-picks line: the champion line when you took the card with this champion, else
 /// the overall line. `None` when you never took it.
@@ -1520,7 +1560,7 @@ fn thousands(lang: Lang, n: u32) -> String {
     out
 }
 
-/// Your place among the 10, as text: "2nd of 10" or "10 kişide 2.".
+/// Your place among the 10, as text: "2nd of 10" or "10 kişi içinde 2.".
 fn place_text(lang: Lang, place: u8) -> String {
     let word = if lang == Lang::Tr {
         place.to_string()
@@ -1560,6 +1600,10 @@ fn report_rows(ui: &mut Ui, lang: Lang, r: &Report) {
         (Key::RepGold, r.gold),
     ];
     for (i, (key, value)) in rows.into_iter().enumerate() {
+        // Place 0: the client sent no data for this row.
+        if r.places[i] == 0 {
+            continue;
+        }
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
         let p = ui.painter();
         p.text(
@@ -1600,13 +1644,24 @@ fn record_key(kind: hstats::RecordKind) -> Key {
     }
 }
 
-/// The rows of the Records tab: the kind, the value as text, and the champion and the date
-/// (the UTC text of the file) of the game that set it. A record that no game set has no row.
-fn record_rows(lang: Lang, r: &hstats::Records) -> Vec<(hstats::RecordKind, String, i64, String)> {
+/// A row of the Records tab: the kind, the value as text, the champion (`None` when the record
+/// spans several games) and the date (the UTC text of the file).
+type RecordRow = (hstats::RecordKind, String, Option<i64>, String);
+
+/// The rows of the Records tab. The champion and the date are those of the game that set it. A
+/// streak or a day covers several games and champions, so those two rows name no champion. A
+/// record that no game set has no row.
+fn record_rows(lang: Lang, r: &hstats::Records) -> Vec<RecordRow> {
     use hstats::RecordKind as K;
     let mut rows = Vec::new();
     let mut add = |kind, value: String, date: &str, champion: i64| {
-        rows.push((kind, value, champion, date.to_string()));
+        let spans_games = matches!(kind, K::Streak | K::Day);
+        rows.push((
+            kind,
+            value,
+            (!spans_games).then_some(champion),
+            date.to_string(),
+        ));
     };
     if let Some(x) = &r.kills {
         add(K::Kills, x.value.to_string(), &x.date, x.champion);
@@ -3556,6 +3611,8 @@ impl App {
             stats_tab: StatsTab::default(),
             stats_filter: hstats::Filter::default(),
             stats_cache: None,
+            own_cache: Default::default(),
+            records_cache: None,
             #[cfg(test)]
             stats_builds: 0,
             debug_clock: None,
@@ -5708,7 +5765,7 @@ impl App {
         };
         let min_games = self.settings.min_games;
         let earlier = earlier_offers(&v.offered, offer.screen);
-        let (mut cells, top) = pick_cells(
+        let (mut cells, mut top) = pick_cells(
             v.details.as_deref(),
             offer,
             &earlier,
@@ -5721,7 +5778,13 @@ impl App {
             v.advice.as_deref(),
             self.settings.marks(),
         );
-        own_cells(&mut cells, &v.history, v.mine, self.settings.marks());
+        own_cells(
+            &mut cells,
+            &v.history,
+            v.mine,
+            self.settings.marks(),
+            &mut self.own_cache.borrow_mut(),
+        );
         let grades = card_grades(
             Some(sd),
             v.mine,
@@ -5729,7 +5792,13 @@ impl App {
             v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
             offer,
         );
-        grade_cells(&mut cells, grades.as_ref(), self.settings.card_grade);
+        grade_cells(
+            &mut cells,
+            &mut top,
+            grades.as_ref(),
+            self.settings.card_grade,
+            self.settings.top_highlight,
+        );
         let reroll = self.settings.card_grade == CardGradeMode::Rules
             && grades.as_ref().is_some_and(|g| g.reroll_hint);
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
@@ -6057,8 +6126,7 @@ impl App {
                             .map_or("?", |c| c.name.as_str());
                     ui.label(caption(result_line(lang, name, g)));
                     self.took_row(ui, v.sd.as_deref(), g);
-                    let (_, zone) = self.date_clock();
-                    let records = hstats::new_records(&v.history, g.id, &*zone);
+                    let records = self.new_records_cached(&v.history, g.id);
                     if !records.is_empty() {
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
@@ -6297,6 +6365,21 @@ impl App {
             Some(y) => area.vertical_scroll_offset(y.min(end)),
             None => area,
         }
+    }
+
+    /// The records that game `id` set. The result stays until the history or the game changes, so
+    /// the walk over the history and the time zone calls run once, not on each frame.
+    fn new_records_cached(&mut self, history: &[Game], id: i64) -> Vec<hstats::RecordKind> {
+        let key = (history.len(), history.first().map(|g| g.id), id);
+        if let Some((k, records)) = &self.records_cache
+            && *k == key
+        {
+            return records.clone();
+        }
+        let (_, zone) = self.date_clock();
+        let records = hstats::new_records(history, id, &*zone);
+        self.records_cache = Some((key, records.clone()));
+        records
     }
 
     /// "Now" and the local time zone for the dates of My games: the clock and the time zone of
@@ -6843,11 +6926,11 @@ impl App {
                     FontId::new(15.0, semibold()),
                     LABEL,
                 );
-                let line = format!(
-                    "{}  ·  {}",
-                    champion_name(sd, *champion),
-                    game_date(lang, date, now, zone)
-                );
+                let when = game_date(lang, date, now, zone);
+                let line = match champion {
+                    Some(c) => format!("{}  ·  {}", champion_name(sd, *c), when),
+                    None => when,
+                };
                 text_at(
                     ui,
                     pos2(r.left(), r.top() + 26.0),
@@ -7172,25 +7255,12 @@ impl App {
                     changed |=
                         kit::toggle(ui, &mut self.settings.own_counts, lang.t(Key::SetOwnCounts));
                     kit::hairline(ui, 0.0);
-                    // The letter on a card: Hexsight's own rules, or the data tier. Only one shows.
+                    // The letter on a card always comes from Hexsight's own rules (no rate tiers).
                     ui.horizontal(|ui| {
                         ui.label(body(lang.t(Key::SetCardGrade)))
                             .on_hover_text(lang.t(Key::TipCardGrade));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.allocate_ui(vec2(ui.available_width().min(220.0), 30.0), |ui| {
-                                let items = [
-                                    (CardGradeMode::Rules, lang.t(Key::GradeRules)),
-                                    (CardGradeMode::Stats, lang.t(Key::GradeStats)),
-                                ];
-                                if kit::segmented(
-                                    ui,
-                                    "card_grade",
-                                    &mut self.settings.card_grade,
-                                    &items,
-                                ) {
-                                    changed = true;
-                                }
-                            });
+                            ui.label(caption(lang.t(Key::GradeRules)));
                         });
                     });
                     kit::hairline(ui, 0.0);
@@ -7747,7 +7817,7 @@ impl App {
             );
         }
         let earlier = earlier_offers(&v.offered, offer.screen);
-        let (mut cells, top) = pick_cells(
+        let (mut cells, mut top) = pick_cells(
             v.details.as_deref(),
             offer,
             &earlier,
@@ -7761,7 +7831,13 @@ impl App {
             v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
             offer,
         );
-        grade_cells(&mut cells, grades.as_ref(), self.settings.card_grade);
+        grade_cells(
+            &mut cells,
+            &mut top,
+            grades.as_ref(),
+            self.settings.card_grade,
+            self.settings.top_highlight,
+        );
         // The header: the mark and the name, your level, and the top-tier line at the right.
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
         let mark =
@@ -8813,7 +8889,7 @@ mod tests {
         assert_eq!(place_text(Lang::En, 2), "2nd of 10");
         assert_eq!(place_text(Lang::En, 3), "3rd of 10");
         assert_eq!(place_text(Lang::En, 10), "10th of 10");
-        assert_eq!(place_text(Lang::Tr, 2), "10 kişide 2.");
+        assert_eq!(place_text(Lang::Tr, 2), "10 kişi içinde 2.");
         assert_eq!(thousands(Lang::En, 1_234_567), "1,234,567");
         assert_eq!(thousands(Lang::Tr, 12_345), "12.345");
         assert_eq!(thousands(Lang::Tr, 999), "999");
@@ -10517,10 +10593,16 @@ mod tests {
         use suggest::kiwi_grade::{Grade, GradeReason};
         let (sd, cs) = (grade_sd(), grade_stats());
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, _) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
+        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
         assert!(cells.iter().all(|c| c.tier.is_some() && c.games.is_some()));
         let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
-        grade_cells(&mut cells, grades.as_ref(), CardGradeMode::Rules);
+        grade_cells(
+            &mut cells,
+            &mut line,
+            grades.as_ref(),
+            CardGradeMode::Rules,
+            false,
+        );
         let seen: Vec<_> = cells
             .iter()
             .map(|c| (c.grade, c.tier, c.games, c.confidence()))
@@ -10555,12 +10637,20 @@ mod tests {
     fn stats_mode_cells_stay_as_pick_cells_made_them() {
         let (sd, cs) = (grade_sd(), grade_stats());
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        let line_before = line;
         let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
-        grade_cells(&mut cells, grades.as_ref(), CardGradeMode::Stats);
+        grade_cells(
+            &mut cells,
+            &mut line,
+            grades.as_ref(),
+            CardGradeMode::Stats,
+            true,
+        );
         let (plain, plain_line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
         assert_eq!(cells, plain);
         assert_eq!(line, plain_line);
+        assert_eq!(line, line_before);
         assert!(cells.iter().all(|c| c.grade.is_none() && c.tier.is_some()));
     }
 
@@ -10571,8 +10661,8 @@ mod tests {
         // No champion, no static data: no advice at all.
         assert!(card_grades(Some(&sd), None, Some(&cs), None, &offer).is_none());
         assert!(card_grades(None, Some(100), Some(&cs), None, &offer).is_none());
-        let (mut cells, _) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
-        grade_cells(&mut cells, None, CardGradeMode::Rules);
+        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
+        grade_cells(&mut cells, &mut line, None, CardGradeMode::Rules, false);
         assert!(cells.iter().all(|c| c.grade
             == Some(CellGrade {
                 grade: None,
@@ -10594,12 +10684,126 @@ mod tests {
             R::Front,
             R::Allies,
             R::VsFed,
+            R::VsLean,
             R::Any,
             R::Quest,
         ] {
             let key = grade_reason_key(r);
             assert!(!Lang::En.t(key).is_empty() && !Lang::Tr.t(key).contains('%'));
         }
+    }
+
+    #[test]
+    fn rules_mode_never_keeps_the_data_tier_highlight() {
+        use suggest::kiwi_grade::{CardGrade, Grade, GradeAdvice};
+        let (sd, cs) = (grade_sd(), grade_stats());
+        let offer = offer_on(1, [1, 2, 3]);
+        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        // The data puts card 1 on top and gives the header a line.
+        assert!(cells.iter().any(|c| c.top) && line.is_some());
+        let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
+        grade_cells(
+            &mut cells,
+            &mut line,
+            grades.as_ref(),
+            CardGradeMode::Rules,
+            true,
+        );
+        // No S card: no frame and no header line, whatever the data tier says.
+        assert!(cells.iter().all(|c| !c.top) && line.is_none());
+        // An S card gets the frame, only with the highlight on.
+        let s_card = GradeAdvice {
+            cards: vec![CardGrade {
+                id: 2,
+                grade: Some(Grade::S),
+                reasons: vec![],
+            }],
+            reroll_hint: false,
+        };
+        for (highlight, want) in [(true, true), (false, false)] {
+            let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+            grade_cells(
+                &mut cells,
+                &mut line,
+                Some(&s_card),
+                CardGradeMode::Rules,
+                highlight,
+            );
+            let framed: Vec<i64> = cells.iter().filter(|c| c.top).map(|c| c.id).collect();
+            assert_eq!(framed, if want { vec![2] } else { vec![] });
+        }
+    }
+
+    #[test]
+    fn a_saved_data_tier_choice_loads_as_rules() {
+        let s: Settings = serde_json::from_str(r#"{"card_grade":"Stats"}"#).unwrap();
+        assert_eq!(s.card_grade, CardGradeMode::Stats);
+        assert_eq!(s.sanitized().card_grade, CardGradeMode::Rules);
+    }
+
+    #[test]
+    fn a_grade_letter_never_has_the_color_of_a_rarity_dot() {
+        let rarity = [RARITY_SILVER, RARITY_GOLD, RARITY_PRISM];
+        for g in [GRADE_S, GRADE_A, GRADE_B, GRADE_C] {
+            assert!(!rarity.contains(&g));
+        }
+    }
+
+    #[test]
+    fn the_records_tab_names_no_champion_for_a_streak_or_a_day() {
+        use hstats::RecordKind as K;
+        let at = |value| hstats::Record {
+            id: 1,
+            value,
+            champion: 7,
+            date: "2026-12-03T10:00:00Z".to_string(),
+        };
+        let r = hstats::Records {
+            kills: Some(at(12)),
+            streak: Some(at(5)),
+            day: Some(at(6)),
+            ..Default::default()
+        };
+        let rows = record_rows(Lang::En, &r);
+        let champion = |k| rows.iter().find(|r| r.0 == k).unwrap().2;
+        assert_eq!(champion(K::Kills), Some(7));
+        assert_eq!((champion(K::Streak), champion(K::Day)), (None, None));
+    }
+
+    #[test]
+    fn the_own_picks_cache_follows_the_history_and_the_offer() {
+        let games = |n: i64| -> Vec<Game> {
+            (0..n)
+                .map(|i| Game {
+                    id: 100 - i,
+                    date: String::new(),
+                    queue: 2400,
+                    champion: 10,
+                    augments: vec![7],
+                    win: true,
+                    kills: 0,
+                    deaths: 0,
+                    assists: 0,
+                    secs: 900,
+                    report: None,
+                })
+                .collect()
+        };
+        let mut cache = None;
+        let marks = Marks::default();
+        let cell = || vec![own_cell(None)];
+        let own_count = |c: &[PickCell]| c[0].own.map_or(0, |m| m.champ_picks);
+        let mut cells = cell();
+        cells[0].id = 7;
+        own_cells(&mut cells, &games(2), Some(10), marks, &mut cache);
+        assert_eq!(own_count(&cells), 2);
+        // The same history and offer reuse the result.
+        assert!(cache.is_some());
+        // A new game changes the key, so the count follows.
+        let mut cells = cell();
+        cells[0].id = 7;
+        own_cells(&mut cells, &games(3), Some(10), marks, &mut cache);
+        assert_eq!(own_count(&cells), 3);
     }
 
     #[test]
@@ -11176,7 +11380,7 @@ mod tests {
         let v = waiting_view(Some(game_advice()));
         let texts = part_texts(&app, |app, ui| app.next_pick_card(ui, &v));
         assert!(
-            texts.contains(&"Seçilmemiş eklentin var (7. seviye)".to_string()),
+            texts.contains(&"Eklenti seçimi bekliyor olabilir (7. seviye)".to_string()),
             "{texts:?}"
         );
     }
@@ -12548,6 +12752,7 @@ mod tests {
             let on = Settings {
                 top_highlight: true,
                 pair_hints: true,
+                card_grade: CardGradeMode::Stats,
                 ..Settings::default()
             };
             let (card, strip) = pick_view_texts(on, lang);
@@ -15207,7 +15412,7 @@ mod tests {
             own: false,
             ..Marks::default()
         };
-        own_cells(&mut cells, &[], Some(10), off);
+        own_cells(&mut cells, &[], Some(10), off, &mut None);
         assert!(cells[0].own.is_none());
     }
 

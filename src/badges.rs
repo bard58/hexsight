@@ -94,7 +94,15 @@ pub fn layer(
             y: r.y,
             tier: r.stat.as_ref().map(|a| a.tier).filter(|_| !rules),
             games: r.stat.as_ref().map(|a| a.games).filter(|_| !rules),
-            top: highlight && top.ids.contains(&r.id),
+            top: highlight
+                && if rules {
+                    // The highlight follows the Hexsight letter, never the data tier.
+                    grades
+                        .and_then(|g| g.cards.iter().find(|c| c.id == r.id))
+                        .is_some_and(|c| c.grade == Some(Grade::S))
+                } else {
+                    top.ids.contains(&r.id)
+                },
             dim: !rules && r.stat.as_ref().is_some_and(|a| a.games < min_games),
             grade: grades
                 .filter(|_| rules)

@@ -33,6 +33,8 @@ pub enum GradeReason {
     Front,
     Allies,
     VsFed,
+    /// The enemy damage is mostly one type, and nobody is fed.
+    VsLean,
     Any,
     Quest,
 }
@@ -49,7 +51,7 @@ pub struct CardGrade {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GradeAdvice {
     pub cards: Vec<CardGrade>,
-    /// Every card is a C. Riot allows one reroll on each pick screen.
+    /// Every card is a C: the screen says that a reroll may be worth it.
     pub reroll_hint: bool,
 }
 
@@ -143,7 +145,13 @@ fn score(
     if let Some(c) = ctx {
         let leaning = c.ap_pct.is_some_and(|p| p <= LEAN || p >= 100 - LEAN);
         if kinds.has(Kinds::RESILIENCE) && (c.fed.is_some() || leaning) {
-            add(VS_FED, Some(GradeReason::VsFed));
+            // Say "fed" only when an enemy is fed. A one-sided damage mix has its own reason.
+            let why = if c.fed.is_some() {
+                GradeReason::VsFed
+            } else {
+                GradeReason::VsLean
+            };
+            add(VS_FED, Some(why));
         }
         if t & rules::ON_HIT != 0 && c.tanks.len() >= TANKS_MIN {
             add(VS_TANKS, None);
@@ -389,6 +397,9 @@ mod tests {
             points(3, &p, Some(&lean)) - points(3, &p, Some(&calm)),
             VS_FED
         );
+        // No enemy is fed here, so the reason is not "fed".
+        let why = &run(&[3], &p, Some(&lean)).cards[0].reasons;
+        assert!(why.contains(&GradeReason::VsLean) && !why.contains(&GradeReason::VsFed));
         let even = GameContext {
             ap_pct: Some(50),
             ..GameContext::default()
