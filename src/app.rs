@@ -2,7 +2,7 @@
 
 use crate::badges;
 use crate::data::{LoadError, NoStats};
-use crate::history::{self, Game};
+use crate::history::{self, Game, Report, TIP_MOST_DEATHS, TIP_TOP_DAMAGE, TIP_TOP_TANK};
 use crate::hstats;
 use crate::i18n::{Key, Lang, LangPref};
 use crate::kit::{self, fmt_n};
@@ -1443,6 +1443,87 @@ fn item_set_retry_at(
 /// game ended (`seen`). The history thread saves a game some seconds after it ends.
 fn fresh_game(history: &[Game], seen: Option<i64>) -> Option<&Game> {
     history.first().filter(|g| Some(g.id) != seen)
+}
+
+/// A number with thousands marks: "12,345" in English, "12.345" in Turkish.
+fn thousands(lang: Lang, n: u32) -> String {
+    let digits = n.to_string();
+    let mark = if lang == Lang::Tr { '.' } else { ',' };
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(mark);
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Your place among the 10, as text: "2nd of 10" or "10 kişide 2.".
+fn place_text(lang: Lang, place: u8) -> String {
+    let word = if lang == Lang::Tr {
+        place.to_string()
+    } else {
+        let suffix = match (place % 10, place % 100) {
+            (_, 11..=13) => "th",
+            (1, _) => "st",
+            (2, _) => "nd",
+            (3, _) => "rd",
+            _ => "th",
+        };
+        format!("{place}{suffix}")
+    };
+    lang.fmt(Key::RepPlace, &[&word])
+}
+
+/// The rule tips of a report, at most two, as texts.
+fn report_tips(lang: Lang, r: &Report) -> Vec<&'static str> {
+    [
+        (TIP_TOP_DAMAGE, Key::RepTopDamage),
+        (TIP_TOP_TANK, Key::RepTopTank),
+        (TIP_MOST_DEATHS, Key::RepMostDeaths),
+    ]
+    .into_iter()
+    .filter(|(bit, _)| r.tips & bit != 0)
+    .take(2)
+    .map(|(_, key)| lang.t(key))
+    .collect()
+}
+
+/// The rows of the "Match report" group: four values, each with your place.
+fn report_rows(ui: &mut Ui, lang: Lang, r: &Report) {
+    let rows = [
+        (Key::RepDamage, r.damage),
+        (Key::RepTaken, r.taken),
+        (Key::RepHelp, r.team_help),
+        (Key::RepGold, r.gold),
+    ];
+    for (i, (key, value)) in rows.into_iter().enumerate() {
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+        let p = ui.painter();
+        p.text(
+            row.left_center(),
+            Align2::LEFT_CENTER,
+            lang.t(key),
+            FontId::new(13.5, semibold()),
+            LABEL,
+        );
+        p.text(
+            row.right_center(),
+            Align2::RIGHT_CENTER,
+            format!(
+                "{}  ·  {}",
+                thousands(lang, value),
+                place_text(lang, r.places[i])
+            ),
+            FontId::proportional(11.5),
+            LABEL_2,
+        );
+    }
+    for tip in report_tips(lang, r) {
+        ui.add_space(2.0);
+        ui.add(egui::Label::new(caption(tip)).wrap());
+    }
 }
 
 /// A game length as "21:40". `None` for a length that is not known (0).
@@ -5855,6 +5936,10 @@ impl App {
             kit::hairline(ui, 0.0);
             self.games_link(ui);
         });
+        if let Some(r) = game.and_then(|g| g.report) {
+            kit::section(ui, &lang.upper(lang.t(Key::SecReport)));
+            kit::group(ui, |ui| report_rows(ui, lang, &r));
+        }
         self.answer_autostart(yes, no);
     }
 
@@ -8514,6 +8599,29 @@ const ADVICE_REASON_BOTTOM: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_report_texts_read_right_in_both_languages() {
+        assert_eq!(place_text(Lang::En, 1), "1st of 10");
+        assert_eq!(place_text(Lang::En, 2), "2nd of 10");
+        assert_eq!(place_text(Lang::En, 3), "3rd of 10");
+        assert_eq!(place_text(Lang::En, 10), "10th of 10");
+        assert_eq!(place_text(Lang::Tr, 2), "10 kişide 2.");
+        assert_eq!(thousands(Lang::En, 1_234_567), "1,234,567");
+        assert_eq!(thousands(Lang::Tr, 12_345), "12.345");
+        assert_eq!(thousands(Lang::Tr, 999), "999");
+        let r = Report {
+            damage: 1,
+            taken: 1,
+            team_help: 1,
+            gold: 1,
+            multi: 0,
+            places: [1; 4],
+            tips: TIP_TOP_DAMAGE | TIP_TOP_TANK | TIP_MOST_DEATHS,
+        };
+        // Three tips hold, two show.
+        assert_eq!(report_tips(Lang::En, &r).len(), 2);
+    }
     use super::*;
 
     const MAYHEM: Option<i64> = Some(2400);
@@ -10999,6 +11107,7 @@ mod tests {
             deaths: 2,
             assists: 3,
             secs,
+            report: None,
         }
     }
 
@@ -12355,6 +12464,7 @@ mod tests {
             deaths: 4,
             assists: 9,
             secs: 1200,
+            report: None,
         };
         Arc::new((0..n).map(game).collect())
     }
@@ -18496,6 +18606,7 @@ mod tests {
                 deaths: 4,
                 assists: 9,
                 secs: if i == 3 { 0 } else { 1200 },
+                report: None,
             }
         };
         Arc::new((0..n).map(game).collect())
@@ -18941,6 +19052,7 @@ mod tests {
             deaths: 4,
             assists: 9,
             secs: 1200,
+            report: None,
         };
         Arc::new((0..champions.len()).map(game).collect())
     }
@@ -19102,6 +19214,7 @@ mod tests {
             deaths: 4,
             assists: 9,
             secs: 1200,
+            report: None,
         }
     }
 

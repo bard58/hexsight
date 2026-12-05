@@ -49,6 +49,39 @@ pub struct Game {
     /// Length of the game in seconds. 0 for a game that an older version saved.
     #[serde(default)]
     pub secs: u32,
+    /// Your own numbers and places in the game. `None` for a game that an older
+    /// version saved, or when the client did not give all 10 players.
+    #[serde(default)]
+    pub report: Option<Report>,
+}
+
+/// Tip bits of `Report::tips`.
+pub const TIP_TOP_DAMAGE: u8 = 1;
+pub const TIP_TOP_TANK: u8 = 2;
+pub const TIP_MOST_DEATHS: u8 = 4;
+
+/// The match report of one game: your own numbers, and your place among the 10
+/// players. It keeps no name and no number of another player.
+///
+/// The field names come from Riot's match schema. They are not checked on a
+/// real Mayhem game yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Report {
+    /// Damage to champions.
+    pub damage: u32,
+    /// Damage taken.
+    pub taken: u32,
+    /// Heals and shields on allies.
+    pub team_help: u32,
+    pub gold: u32,
+    /// The largest multi kill (1 single, 2 double, ...). 0 for no kill.
+    pub multi: u8,
+    /// Your place among the 10 for damage, damage taken, help and gold.
+    /// 1 is the best place. A tie gives the better place.
+    pub places: [u8; 4],
+    /// Rule tips as bits (`TIP_*`), found from the 10 players at read time.
+    #[serde(default)]
+    pub tips: u8,
 }
 
 // ---------------------------------------------------------------------------
@@ -193,12 +226,13 @@ pub fn parse_game(game: &Value, puuid: &str) -> Option<Game> {
     let identities = game["participantIdentities"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
-    let me = people
+    let me_at = people
         .iter()
         .enumerate()
         .find(|(i, p)| !puuid.is_empty() && puuid_of(p, *i, identities) == Some(puuid))
-        .map(|(_, p)| p)
-        .or_else(|| (people.len() == 1).then(|| &people[0]))?;
+        .map(|(i, _)| i)
+        .or_else(|| (people.len() == 1).then_some(0))?;
+    let me = &people[me_at];
     // The LCU keeps the numbers in `stats`. A flat participant has them inline.
     let stats = if me["stats"].is_object() {
         &me["stats"]
@@ -224,6 +258,92 @@ pub fn parse_game(game: &Value, puuid: &str) -> Option<Game> {
         deaths: count(&stats["deaths"]),
         assists: count(&stats["assists"]),
         secs: count(&game["gameDuration"]),
+        report: parse_report(people, me_at),
+    })
+}
+
+/// The stats of a participant: `stats`, or the participant itself when it is flat.
+fn stats_of(p: &Value) -> &Value {
+    if p["stats"].is_object() {
+        &p["stats"]
+    } else {
+        p
+    }
+}
+
+/// The numbers of one player that the report needs.
+struct Line {
+    team: i64,
+    damage: u32,
+    taken: u32,
+    help: u32,
+    gold: u32,
+    deaths: u32,
+    multi: u8,
+}
+
+/// One player, or `None` when a field is missing. Heals or shields on allies
+/// may be absent, but not both.
+fn line_of(p: &Value) -> Option<Line> {
+    let s = stats_of(p);
+    let num = |k: &str| s[k].as_u64().map(|n| n.min(u64::from(u32::MAX)) as u32);
+    let (heal, shield) = (
+        num("totalHealsOnTeammates"),
+        num("totalDamageShieldedOnTeammates"),
+    );
+    if heal.is_none() && shield.is_none() {
+        return None;
+    }
+    Some(Line {
+        team: p["teamId"].as_i64()?,
+        damage: num("totalDamageDealtToChampions")?,
+        taken: num("totalDamageTaken")?,
+        help: heal.unwrap_or(0).saturating_add(shield.unwrap_or(0)),
+        gold: num("goldEarned")?,
+        deaths: num("deaths")?,
+        multi: s["largestMultiKill"].as_u64().unwrap_or(0).min(255) as u8,
+    })
+}
+
+/// Your place for a value: 1 plus the players with a better (higher) value. A
+/// tie gives the better place.
+fn place_of(all: &[Line], mine: u32, of: impl Fn(&Line) -> u32) -> u8 {
+    let better = all.iter().filter(|l| of(l) > mine).count();
+    (better + 1).min(255) as u8
+}
+
+/// The report for the participant at `me_at`. `None` unless the game has 10
+/// players and each one has all the fields.
+fn parse_report(people: &[Value], me_at: usize) -> Option<Report> {
+    if people.len() != 10 {
+        return None;
+    }
+    let all = people.iter().map(line_of).collect::<Option<Vec<_>>>()?;
+    let me = &all[me_at];
+    let mates = || all.iter().filter(|l| l.team == me.team);
+    let mut tips = 0;
+    if place_of(&all, me.damage, |l| l.damage) == 1 && me.damage > 0 {
+        tips |= TIP_TOP_DAMAGE;
+    }
+    if me.taken > 0 && mates().all(|l| l.taken <= me.taken) {
+        tips |= TIP_TOP_TANK;
+    }
+    if me.deaths > 0 && mates().all(|l| l.deaths <= me.deaths) {
+        tips |= TIP_MOST_DEATHS;
+    }
+    Some(Report {
+        damage: me.damage,
+        taken: me.taken,
+        team_help: me.help,
+        gold: me.gold,
+        multi: me.multi,
+        places: [
+            place_of(&all, me.damage, |l| l.damage),
+            place_of(&all, me.taken, |l| l.taken),
+            place_of(&all, me.help, |l| l.help),
+            place_of(&all, me.gold, |l| l.gold),
+        ],
+        tips,
     })
 }
 
@@ -602,6 +722,7 @@ mod tests {
             deaths: 2,
             assists: 3,
             secs: 1200,
+            report: None,
         }
     }
 
@@ -669,6 +790,82 @@ mod tests {
         let g: Game = serde_json::from_str(old).unwrap();
         assert_eq!(g.secs, 0);
         assert_eq!(g.id, 5);
+    }
+
+    /// A synthetic game in Riot's schema with 10 players. Not from a real game.
+    fn mayhem_game() -> Value {
+        serde_json::from_str(include_str!("../tests/fixtures/mayhem-game.json")).unwrap()
+    }
+
+    #[test]
+    fn the_report_has_your_numbers_and_places() {
+        let r = parse_game(&mayhem_game(), "puuid-me")
+            .unwrap()
+            .report
+            .unwrap();
+        assert_eq!(
+            (r.damage, r.taken, r.team_help, r.gold),
+            (30000, 30000, 600, 9500)
+        );
+        assert_eq!(r.multi, 3);
+        // Damage and damage taken tie with one player: the better place counts.
+        // Help is fifth. Gold is fourth, and a tie below does not cost a place.
+        assert_eq!(r.places, [1, 1, 5, 4]);
+        // Top damage, and most damage taken on the team. Most deaths holds too.
+        assert_eq!(r.tips, TIP_TOP_DAMAGE | TIP_TOP_TANK | TIP_MOST_DEATHS);
+    }
+
+    #[test]
+    fn another_player_gets_the_own_places() {
+        let r = parse_game(&mayhem_game(), "puuid-7")
+            .unwrap()
+            .report
+            .unwrap();
+        assert_eq!(r.places, [3, 3, 4, 2]);
+        // Not the top damage. Player 7 took the most damage on the team.
+        assert_eq!(r.tips, TIP_TOP_TANK);
+    }
+
+    #[test]
+    fn nine_players_give_no_report() {
+        let mut g = mayhem_game();
+        g["participants"].as_array_mut().unwrap().pop();
+        let game = parse_game(&g, "puuid-me").unwrap();
+        assert!(game.report.is_none());
+        // A missing field gives none too.
+        let mut g = mayhem_game();
+        g["participants"][4]["stats"]
+            .as_object_mut()
+            .unwrap()
+            .remove("goldEarned");
+        assert!(parse_game(&g, "puuid-me").unwrap().report.is_none());
+    }
+
+    #[test]
+    fn an_old_line_without_a_report_loads() {
+        let old = r#"{"id": 5, "date": "2026-10-05T10:00:00Z", "queue": 2400, "champion": 157, "augments": [1, 2], "win": true, "kills": 1, "deaths": 2, "assists": 3, "secs": 900}"#;
+        let g: Game = serde_json::from_str(old).unwrap();
+        assert_eq!(g.report, None);
+    }
+
+    #[test]
+    fn the_saved_report_holds_no_names() {
+        let g = parse_game(&mayhem_game(), "puuid-me").unwrap();
+        let text = serde_json::to_string(&g).unwrap();
+        assert!(
+            !text.contains("Player") && !text.contains("puuid"),
+            "{text}"
+        );
+        let back: Game = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, g);
+        let report = serde_json::to_value(g.report).unwrap();
+        let keys = report
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(keys.len(), 7, "{keys:?}");
     }
 
     #[test]

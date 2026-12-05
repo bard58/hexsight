@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Added
 
+- After a game, the card shows a "Match report": your damage to champions, damage taken, heals and shields on allies, and gold, each with your place among the 10, and up to two rule tips. My games keeps only your own numbers. The field names follow Riot's schema and are not checked on a real Mayhem game yet.
 - The card "Augments" now turns orange and says "Unpicked augment (level N)" when a pick screen waits for you. The overlay pill says "pick waiting" while you are dead. The reminder shows only when the capture is healthy, and it ends when the next offer is seen or the wait gives up.
 - The card "This game" now shows the item gold of both teams with a two-color bar, and a "Grievous Wounds" row that says how many players on your team own an item that cuts healing. The second row shows only when the enemy has a healer.
 - A pick card now shows a rarity dot (silver, gold or prismatic) before the name, and a "Quest" chip after the name of a quest augment. The data is static: no rates.
