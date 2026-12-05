@@ -336,6 +336,11 @@ pub struct GameContext {
     pub enemies: u8,
     /// One entry for each known enemy (champion id above 0), by champion id.
     pub foes: Vec<Foe>,
+    /// The gold of the owned items: your team first, then the enemy team. `None` when the side of
+    /// the player is not known, or when no item has a price.
+    pub team_gold: Option<(u32, u32)>,
+    /// How many players of your team, you included, own an item that cuts healing.
+    pub anti_heal: u8,
 }
 
 fn is_fed(p: &Player) -> bool {
@@ -446,6 +451,17 @@ fn finished_items(sd: &StaticData, items: &[i64]) -> usize {
         .count()
 }
 
+/// The gold of the items of a player: the full price of each item. A consumable, a trinket and an
+/// item that the data does not know add 0.
+fn owned_gold(sd: &StaticData, items: &[i64]) -> u32 {
+    items
+        .iter()
+        .filter_map(|id| sd.item_info.get(id))
+        .filter(|i| i.cats & (cat::CONSUMABLE | cat::TRINKET) == 0)
+        .map(|i| i.total)
+        .sum()
+}
+
 /// The summary of the enemy team: the damage mix, the fed enemy, the healers, the tanks and the
 /// foes. `shares` holds the magic share of each enemy champion from its own data (by champion id),
 /// and an empty map uses the role of each champion.
@@ -526,6 +542,29 @@ pub fn context(roster: &Roster, sd: &StaticData, shares: &HashMap<i64, f32>) -> 
         })
         .collect();
     out.foes.sort_by_key(|f| f.champion);
+
+    // The item gold of both teams, and the allies with an item that cuts healing.
+    let side = roster.me().side;
+    if side != Side::Unknown {
+        let (mut mine, mut theirs) = (0u32, 0u32);
+        for p in roster.players.iter().filter(|p| p.side != Side::Unknown) {
+            let gold = owned_gold(sd, &p.items);
+            if p.side == side {
+                mine = mine.saturating_add(gold);
+            } else {
+                theirs = theirs.saturating_add(gold);
+            }
+        }
+        if mine + theirs > 0 {
+            out.team_gold = Some((mine, theirs));
+        }
+        out.anti_heal = roster
+            .players
+            .iter()
+            .filter(|p| p.side == side && p.items.iter().any(|&id| is_anti_heal(id)))
+            .count()
+            .min(255) as u8;
+    }
     out
 }
 
@@ -1631,6 +1670,59 @@ mod tests {
         // The summary and the roster work on it with no data of items: no panic, three enemies known at least.
         let c = context_of(&r, &StaticData::default());
         assert_eq!(c.enemies, 5);
+    }
+
+    #[test]
+    fn team_gold_sums_the_items_of_each_side_with_consumables_out() {
+        // The real game: you are Caitlyn on CHAOS. The potion 2031 has no consumable flag in the
+        // list, so the item data takes it out. 126697, 3508, 3032 and 220013 are not in the
+        // trimmed data and add 0.
+        let list: Value = serde_json::from_str(PLAYERLIST_REAL).unwrap();
+        let r = parse_players(&list, "Player10", &sd().champions).unwrap();
+        let c = context_of(&r, &sd());
+        // CHAOS: 4250 + 1050 + 4250 + 4200 + 1750. ORDER: 850 + 3900 + 3700 + 3800 + 3300.
+        assert_eq!(c.team_gold, Some((15_500, 15_550)));
+        // From the other side the sums swap.
+        let r = parse_players(&list, "Player1", &sd().champions).unwrap();
+        assert_eq!(context_of(&r, &sd()).team_gold, Some((15_550, 15_500)));
+    }
+
+    #[test]
+    fn an_unknown_item_adds_no_gold() {
+        let sd = sd();
+        let r = roster(vec![enemy(2, &[3084, 999_999_999]), enemy(3, &[3084])]);
+        let c = context_of(&r, &sd);
+        assert_eq!(c.team_gold, Some((0, 6000)));
+        // No price anywhere: no sums.
+        let r = roster(vec![enemy(2, &[999_999_999])]);
+        assert_eq!(context_of(&r, &sd).team_gold, None);
+    }
+
+    #[test]
+    fn team_gold_needs_the_side_of_the_player() {
+        let mut r = roster(vec![enemy(2, &[3084])]);
+        r.players[0].side = Side::Unknown;
+        assert_eq!(context_of(&r, &sd()).team_gold, None);
+        assert_eq!(context_of(&r, &sd()).anti_heal, 0);
+    }
+
+    #[test]
+    fn the_anti_heal_count_is_for_your_team_you_included() {
+        let sd = sd();
+        let ally = |champion, items: &[i64]| Player {
+            side: Side::Order,
+            ..enemy(champion, items)
+        };
+        let mut r = roster(vec![
+            ally(2, &[3165]),
+            ally(3, &[3084]),
+            ally(4, &[3033, 3916]),
+            // An enemy with an anti-heal item does not count.
+            enemy(5, &[3033]),
+        ]);
+        assert_eq!(context_of(&r, &sd).anti_heal, 2);
+        r.players[0].items = vec![3075];
+        assert_eq!(context_of(&r, &sd).anti_heal, 3);
     }
 
     #[test]
@@ -3074,6 +3166,8 @@ mod tests {
             tanks: _,
             enemies: _,
             foes: _,
+            team_gold: _,
+            anti_heal: _,
         } = GameContext::default();
         let Foe {
             champion: _,
