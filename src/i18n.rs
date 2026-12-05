@@ -603,6 +603,22 @@ table! {
     RarityPrismatic = "Prismatic", "Prizmatik";
     ChipQuest = "Quest", "Görev";
     TipQuest = "A quest augment: it gets stronger as you finish its task.", "Görev eklentisi: görevini bitirdikçe güçlenir.";
+    SetCardGrade = "Card letter", "Kart harfi";
+    GradeRules = "Hexsight rules", "Hexsight kuralı";
+    GradeStats = "Data tier", "Veri kademesi";
+    TipCardGrade = "S, A, B and C come from Hexsight's own rules: your champion, the kind of card and the enemy team. No win rates.", "S, A, B ve C harfleri Hexsight’ın kendi kurallarından gelir: şampiyonun, kartın türü ve rakip takım. Kazanma oranı kullanılmaz.";
+    GradeFitAp = "Fits your ability power", "Yetenek gücüne uyuyor";
+    GradeFitAd = "Fits your attack damage", "Saldırı gücüne uyuyor";
+    GradeWrongAp = "Needs ability power, you deal attack damage", "Yetenek gücü ister, sen saldırı gücüyle oynuyorsun";
+    GradeWrongAd = "Needs attack damage, you deal ability power", "Saldırı gücü ister, sen yetenek gücüyle oynuyorsun";
+    GradeMeleeOnly = "Melee champions only", "Yalnızca yakın dövüşçülere";
+    GradeRangedOnly = "Ranged champions only", "Yalnızca menzillilere";
+    GradeFront = "Good for a frontline champion", "Ön safta oynayana yarar";
+    GradeAllies = "Helps your allies", "Takım arkadaşlarına yarar";
+    GradeVsFed = "Keeps you alive against their fed carry", "Rakibin beslenmiş oyuncusuna karşı ayakta tutar";
+    GradeAny = "Works on any champion", "Her şampiyona uyar";
+    GradeQuest = "A quest: pays off later", "Görev eklentisi, karşılığını geç verir";
+    GradeReroll = "No card fits well. You can reroll once on this screen.", "Hiçbir kart tam uymuyor. Bu ekranda bir kez yenileyebilirsin.";
 
     // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
     // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
@@ -901,6 +917,31 @@ mod tests {
                     "{key:?} has no text in {lang:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn no_turkish_grade_text_holds_a_percent_sign() {
+        let keys = [
+            Key::SetCardGrade,
+            Key::GradeRules,
+            Key::GradeStats,
+            Key::TipCardGrade,
+            Key::GradeFitAp,
+            Key::GradeFitAd,
+            Key::GradeWrongAp,
+            Key::GradeWrongAd,
+            Key::GradeMeleeOnly,
+            Key::GradeRangedOnly,
+            Key::GradeFront,
+            Key::GradeAllies,
+            Key::GradeVsFed,
+            Key::GradeAny,
+            Key::GradeQuest,
+            Key::GradeReroll,
+        ];
+        for key in keys {
+            assert!(!Lang::Tr.t(key).contains('%'), "{key:?}");
         }
     }
 

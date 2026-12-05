@@ -27,6 +27,23 @@ pub const RARITY_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
 /// The dot of a prismatic card: the violet of PRISM.
 pub const RARITY_PRISM: Color32 = PRISM;
 
+/// The letter colors of the Hexsight card grade: S gold, A green, B grey, C a dim red.
+pub const GRADE_S: Color32 = Color32::from_rgb(255, 204, 64);
+pub const GRADE_A: Color32 = GREEN;
+pub const GRADE_B: Color32 = Color32::from_rgb(174, 180, 190);
+pub const GRADE_C: Color32 = Color32::from_rgb(196, 92, 86);
+
+/// The color of a card grade letter.
+pub fn grade_color(g: crate::suggest::kiwi_grade::Grade) -> Color32 {
+    use crate::suggest::kiwi_grade::Grade;
+    match g {
+        Grade::S => GRADE_S,
+        Grade::A => GRADE_A,
+        Grade::B => GRADE_B,
+        Grade::C => GRADE_C,
+    }
+}
+
 pub const RADIUS: u8 = 12;
 
 // The marks over the game art (badges, the overlay). The art is bright and busy, so
