@@ -264,6 +264,16 @@ table! {
     TabGames = "Games", "Oyunlar";
     TabChampions = "Champions", "Şampiyonlar";
     TabAugments = "Augments", "Eklentiler";
+    TabRecords = "Records", "Rekorlar";
+    // The personal records. {0} of NewRecord is the name of one record, like "Most kills".
+    RecKills = "Most kills", "En çok öldürme";
+    RecKda = "Best KDA", "En iyi KDA";
+    RecLongest = "Longest game", "En uzun maç";
+    RecStreak = "Longest win streak", "En uzun galibiyet serisi";
+    RecDay = "Most games in a day", "Bir günde en çok maç";
+    RecDamage = "Most damage", "En çok hasar";
+    NewRecord = "New record: {0}", "Yeni rekor: {0}";
+    RecEmpty = "Play a few Mayhem games to set records.", "Rekor için birkaç Şamata maçı oyna.";
     // The current run of wins or losses, from three games on. {0} is the length of the run.
     // English writes W and L, Turkish writes G (galibiyet) and M (mağlubiyet).
     StatsStreakWin = "Streak {0}W", "Seri {0}G";

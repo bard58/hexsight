@@ -353,6 +353,160 @@ pub fn highlights(counts: &[ChampionCount]) -> Highlights {
     }
 }
 
+/// One personal record: the value and the game that set it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Record<V> {
+    pub id: i64,
+    pub date: String,
+    pub champion: i64,
+    pub value: V,
+}
+
+/// The kinds of record, in the order that the tab lists them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordKind {
+    Kills,
+    Kda,
+    Longest,
+    Streak,
+    Day,
+    Damage,
+}
+
+/// Best KDA as a fraction: (kills + assists) over max(deaths, 1). No float, so ties are exact.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kda {
+    pub top: u32,
+    pub deaths: u32,
+}
+
+impl Kda {
+    pub fn value(self) -> f32 {
+        self.top as f32 / self.deaths as f32
+    }
+
+    fn beats(self, other: Kda) -> bool {
+        u64::from(self.top) * u64::from(other.deaths)
+            > u64::from(other.top) * u64::from(self.deaths)
+    }
+}
+
+/// The personal records of a set of games. A field is `None` when no game can set it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Records {
+    pub kills: Option<Record<u32>>,
+    pub kda: Option<Record<Kda>>,
+    pub longest: Option<Record<u32>>,
+    /// The game that made the streak this long.
+    pub streak: Option<Record<u32>>,
+    /// The game that made the day this full.
+    pub day: Option<Record<u32>>,
+    pub damage: Option<Record<u32>>,
+}
+
+impl Records {
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        *self == Records::default()
+    }
+
+    /// The kinds of record that this game holds.
+    pub fn held_by(&self, id: i64) -> Vec<RecordKind> {
+        let held = [
+            (RecordKind::Kills, self.kills.as_ref().map(|r| r.id)),
+            (RecordKind::Kda, self.kda.as_ref().map(|r| r.id)),
+            (RecordKind::Longest, self.longest.as_ref().map(|r| r.id)),
+            (RecordKind::Streak, self.streak.as_ref().map(|r| r.id)),
+            (RecordKind::Day, self.day.as_ref().map(|r| r.id)),
+            (RecordKind::Damage, self.damage.as_ref().map(|r| r.id)),
+        ];
+        held.into_iter()
+            .filter(|(_, at)| *at == Some(id))
+            .map(|(kind, _)| kind)
+            .collect()
+    }
+}
+
+/// Keep `best` or take `new`: a new game replaces the record only when it is strictly better,
+/// so a tie stays with the older game.
+fn take<V: Copy>(best: &mut Option<Record<V>>, g: &Game, value: V, better: impl Fn(V, V) -> bool) {
+    if best.as_ref().is_none_or(|b| better(value, b.value)) {
+        *best = Some(Record {
+            id: g.id,
+            date: g.date.clone(),
+            champion: g.champion,
+            value,
+        });
+    }
+}
+
+/// The records of these games, with days counted in UTC. See `records_in`. The app uses
+/// `records_in` with the local zone.
+#[cfg(test)]
+pub fn records(games: &[&Game]) -> Records {
+    records_in(games, &|_| 0)
+}
+
+/// The records of these games, in any order. `zone` gives the local offset from UTC in seconds
+/// at a UTC instant, for "most games in a day". Games go oldest first (by date, then id), and
+/// a record changes hands only for a strictly better value, so a tie stays with the older
+/// game. A game with no readable date counts for the single-game records, and not for the
+/// streak or the day.
+pub fn records_in(games: &[&Game], zone: &dyn Fn(i64) -> i64) -> Records {
+    let mut order: Vec<(Option<i64>, &Game)> = games
+        .iter()
+        .map(|g| (history::parse_iso(&g.date), *g))
+        .collect();
+    order.sort_by_key(|(at, g)| (*at, g.id));
+    let mut out = Records::default();
+    let (mut run, mut day_no, mut day_games) = (0u32, i64::MIN, 0u32);
+    for (at, g) in order {
+        take(&mut out.kills, g, g.kills, |a, b| a > b);
+        let kda = Kda {
+            top: g.kills + g.assists,
+            deaths: g.deaths.max(1),
+        };
+        take(&mut out.kda, g, kda, Kda::beats);
+        if g.secs > 0 {
+            take(&mut out.longest, g, g.secs, |a, b| a > b);
+        }
+        if let Some(r) = g.report {
+            take(&mut out.damage, g, r.damage, |a, b| a > b);
+        }
+        let Some(at) = at else { continue };
+        run = if g.win { run + 1 } else { 0 };
+        if run > 0 {
+            take(&mut out.streak, g, run, |a, b| a > b);
+        }
+        let day = (at + zone(at)).div_euclid(86_400);
+        day_games = if day == day_no { day_games + 1 } else { 1 };
+        day_no = day;
+        take(&mut out.day, g, day_games, |a, b| a > b);
+    }
+    out
+}
+
+/// The records of the whole history that the game with this id set. Empty for the first game
+/// in the history, and for a value that is zero, or a streak or a day with only one game,
+/// since those are no feat.
+pub fn new_records(games: &[Game], id: i64, zone: &dyn Fn(i64) -> i64) -> Vec<RecordKind> {
+    if games.len() < 2 {
+        return Vec::new();
+    }
+    let all: Vec<&Game> = games.iter().collect();
+    let r = records_in(&all, zone);
+    r.held_by(id)
+        .into_iter()
+        .filter(|kind| match kind {
+            RecordKind::Kills => r.kills.as_ref().is_some_and(|x| x.value > 0),
+            RecordKind::Streak => r.streak.as_ref().is_some_and(|x| x.value > 1),
+            RecordKind::Day => r.day.as_ref().is_some_and(|x| x.value > 1),
+            RecordKind::Damage => r.damage.as_ref().is_some_and(|x| x.value > 0),
+            RecordKind::Kda | RecordKind::Longest => true,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -809,5 +963,163 @@ mod tests {
         // Remakes never reach the file (`history::is_remake`), so a 301 second game is a game.
         let games = vec![kda(game(1, "", 1, &[], true), 1, 1, 1, 301)];
         assert_eq!(profile(&refs(&games)).games, 1);
+    }
+
+    fn with_damage(mut g: Game, damage: u32) -> Game {
+        g.report = Some(history::Report {
+            damage,
+            taken: 0,
+            team_help: 0,
+            gold: 0,
+            multi: 0,
+            places: [1; 4],
+            tips: 0,
+        });
+        g
+    }
+
+    /// Three days: day 1 has two games, day 2 has three, day 3 has one.
+    fn record_games() -> Vec<Game> {
+        let d = today();
+        vec![
+            kda(game(6, &at(d + 2, 100), 30, &[], true), 4, 0, 3, 900),
+            kda(game(5, &at(d + 1, 300), 20, &[], true), 9, 3, 6, 1500),
+            kda(game(4, &at(d + 1, 200), 20, &[], true), 2, 4, 2, 1200),
+            kda(game(3, &at(d + 1, 100), 10, &[], false), 5, 5, 5, 1100),
+            kda(game(2, &at(d, 200), 10, &[], true), 7, 2, 4, 1000),
+            kda(game(1, &at(d, 100), 10, &[], true), 1, 1, 1, 800),
+        ]
+    }
+
+    #[test]
+    fn records_on_a_hand_made_list() {
+        let games = record_games();
+        let r = records(&refs(&games));
+        assert_eq!(r.kills.as_ref().map(|x| (x.id, x.value)), Some((5, 9)));
+        assert_eq!(r.kills.as_ref().map(|x| x.champion), Some(20));
+        // 7 / 1 beats 11 / 2 (5.5) and 15 / 3.
+        let kda = r.kda.as_ref().unwrap();
+        assert_eq!((kda.id, kda.value.top, kda.value.deaths), (6, 7, 1));
+        assert_eq!(r.longest.as_ref().map(|x| (x.id, x.value)), Some((5, 1500)));
+        // Wins: 1, 2 | loss | 4, 5, 6 -> three, reached by game 6.
+        assert_eq!(r.streak.as_ref().map(|x| (x.id, x.value)), Some((6, 3)));
+        assert_eq!(r.day.as_ref().map(|x| (x.id, x.value)), Some((5, 3)));
+        assert_eq!(r.damage, None);
+        assert_eq!(r.kills.unwrap().date, at(today() + 1, 300));
+    }
+
+    #[test]
+    fn deaths_zero_counts_as_one_death() {
+        let games = vec![kda(game(1, "", 1, &[], true), 3, 0, 2, 0)];
+        let r = records(&refs(&games));
+        assert_eq!(r.kda.unwrap().value.value(), 5.0);
+        assert_eq!(r.longest, None, "a game with no length sets no record");
+    }
+
+    #[test]
+    fn a_tie_goes_to_the_older_game() {
+        let d = today();
+        // The newest game is first, as in the history file.
+        let games = vec![
+            with_damage(
+                kda(game(3, &at(d + 1, 0), 3, &[], true), 5, 1, 1, 1000),
+                500,
+            ),
+            with_damage(kda(game(2, &at(d, 500), 2, &[], true), 5, 1, 1, 1000), 500),
+            with_damage(kda(game(1, &at(d, 100), 1, &[], true), 5, 1, 1, 1000), 500),
+        ];
+        let r = records(&refs(&games));
+        assert_eq!(r.kills.unwrap().id, 1);
+        assert_eq!(r.kda.unwrap().id, 1);
+        assert_eq!(r.longest.unwrap().id, 1);
+        assert_eq!(r.damage.unwrap().id, 1);
+        // 6 / 1 and 12 / 2 are the same KDA.
+        let a = Kda { top: 6, deaths: 1 };
+        assert!(!Kda { top: 12, deaths: 2 }.beats(a));
+    }
+
+    #[test]
+    fn an_empty_list_has_no_records() {
+        let none: Vec<&Game> = Vec::new();
+        assert!(records(&none).is_empty());
+        assert!(new_records(&[], 1, &|_| 0).is_empty());
+    }
+
+    #[test]
+    fn a_streak_runs_across_days() {
+        let d = today();
+        let games = vec![
+            game(4, &at(d + 2, 50), 1, &[], true),
+            game(3, &at(d + 1, 50), 1, &[], true),
+            game(2, &at(d, 80_000), 1, &[], true),
+            game(1, &at(d - 1, 100), 1, &[], false),
+        ];
+        let r = records(&refs(&games));
+        assert_eq!(r.streak.as_ref().map(|x| (x.id, x.value)), Some((4, 3)));
+        assert_eq!(r.day.unwrap().value, 1);
+    }
+
+    #[test]
+    fn the_day_follows_the_zone() {
+        let d = today();
+        // 23:00 and 01:00 UTC are one local day at +2 h, two days in UTC.
+        let games = vec![
+            game(2, &at(d + 1, 3_600), 1, &[], true),
+            game(1, &at(d, 82_800), 1, &[], true),
+        ];
+        assert_eq!(records(&refs(&games)).day.unwrap().value, 1);
+        let r = records_in(&refs(&games), &|_| 7_200);
+        assert_eq!(r.day.map(|x| (x.id, x.value)), Some((2, 2)));
+    }
+
+    #[test]
+    fn the_damage_record_needs_a_report() {
+        let d = today();
+        let games = vec![
+            with_damage(game(2, &at(d, 200), 1, &[], true), 20_000),
+            game(1, &at(d, 100), 1, &[], true),
+        ];
+        let r = records(&refs(&games));
+        assert_eq!(r.damage.map(|x| (x.id, x.value)), Some((2, 20_000)));
+    }
+
+    #[test]
+    fn the_period_changes_the_records() {
+        let games = record_games();
+        let now = (today() + 2) * DAY + 5_000;
+        let of = |period| {
+            let idx = select(&games, period, Filter::default(), now, &|_| 0);
+            records(&pick(&games, &idx))
+        };
+        assert_eq!(of(Period::All).kills.unwrap().value, 9);
+        let today_only = of(Period::Today);
+        assert_eq!(today_only.kills.unwrap().value, 4);
+        assert_eq!(today_only.streak.unwrap().value, 1);
+        assert_eq!(of(Period::Days7).kills.unwrap().value, 9);
+    }
+
+    #[test]
+    fn a_new_record_is_true_only_for_the_game_that_set_it() {
+        let games = record_games();
+        let zone = |_: i64| 0;
+        // Game 5 holds kills, longest and day; game 6 holds KDA and the streak.
+        let five = new_records(&games, 5, &zone);
+        assert_eq!(
+            five,
+            vec![RecordKind::Kills, RecordKind::Longest, RecordKind::Day]
+        );
+        assert_eq!(
+            new_records(&games, 6, &zone),
+            vec![RecordKind::Kda, RecordKind::Streak]
+        );
+        assert!(new_records(&games, 4, &zone).is_empty());
+        assert!(new_records(&games, 1, &zone).is_empty());
+        assert!(new_records(&games, 99, &zone).is_empty());
+    }
+
+    #[test]
+    fn the_first_game_ever_sets_no_new_record() {
+        let games = vec![kda(game(1, &at(today(), 1), 1, &[], true), 9, 0, 9, 900)];
+        assert!(new_records(&games, 1, &|_| 0).is_empty());
     }
 }
