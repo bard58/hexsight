@@ -2,6 +2,7 @@
 //! tier badge, grouped list, confidence bars, icon button, app mark.
 
 use crate::i18n::Lang;
+use crate::suggest::kiwi_grade::Grade;
 use crate::theme::{self, *};
 use egui::{
     Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
@@ -274,6 +275,32 @@ pub fn paint_tier(p: &egui::Painter, rect: Rect, tier: Option<u8>) {
 /// Paint the muted badge of a champion without stats: a dash, not a tier.
 pub fn paint_no_stats(p: &egui::Painter, rect: Rect) {
     paint_badge(p, rect, "—", LABEL_2, false);
+}
+
+/// The letter of a Hexsight card grade in a rounded square. A card without a grade gets a dash.
+pub fn grade_badge(ui: &mut Ui, grade: Option<Grade>, size: f32) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_grade(ui.painter(), rect, grade);
+    resp
+}
+
+/// Paint the grade letter into a square rect, without a widget. The overlay and the badges over
+/// the game use it.
+pub fn paint_grade(p: &egui::Painter, rect: Rect, grade: Option<Grade>) {
+    match grade {
+        Some(g) => paint_badge(p, rect, grade_letter(g), theme::grade_color(g), false),
+        None => paint_no_stats(p, rect),
+    }
+}
+
+/// The letter of a grade.
+pub fn grade_letter(g: Grade) -> &'static str {
+    match g {
+        Grade::S => "S",
+        Grade::A => "A",
+        Grade::B => "B",
+        Grade::C => "C",
+    }
 }
 
 /// The length of a dash on the edge of a badge, as a part of its size.

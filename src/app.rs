@@ -18,6 +18,16 @@ use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, Vec2, pos2, v
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+/// Which letter the pick views show on a card. Only one shows at a time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CardGradeMode {
+    /// S, A, B or C from Hexsight's own rules (`suggest::kiwi_grade`). No rate goes in.
+    #[default]
+    Rules,
+    /// The data tier of the card, with its games and the confidence bars (the view of 0.1.6).
+    Stats,
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -54,6 +64,9 @@ pub struct Settings {
     pub fit_marks: bool,
     /// "Show my past picks on the cards". On by default: it is your own history, with counts only.
     pub own_counts: bool,
+    /// "Card letter": the letter on a card is Hexsight's own grade (`Rules`, the default in this
+    /// copy) or the data tier (`Stats`). A settings file without the field loads as `Rules`.
+    pub card_grade: CardGradeMode,
     /// "Suggest the next items": the card "Next items" in the main window and the item cells of
     /// the overlay card. The tips come from build data and Hexsight's own rules.
     pub suggest_items: bool,
@@ -107,6 +120,7 @@ impl Default for Settings {
             pair_hints: false,
             fit_marks: false,
             own_counts: true,
+            card_grade: CardGradeMode::Rules,
             suggest_items: true,
             suggest_context: true,
             min_games: 300,
@@ -827,11 +841,88 @@ struct PickCell {
     fit: Option<i64>,
     /// Your own past picks of the card (counts only). Only the pick card of the main window draws it.
     own: Option<hstats::Memory>,
+    /// The Hexsight letter and reason. `Some` in `CardGradeMode::Rules`: then the cell has no tier,
+    /// no games and no confidence.
+    grade: Option<CellGrade>,
 }
 
 impl PickCell {
     fn confidence(&self) -> Option<Confidence> {
         self.games.map(Confidence::of)
+    }
+}
+
+/// The Hexsight letter of a card and the reason behind it (`CardGradeMode::Rules`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CellGrade {
+    /// `None` when Hexsight knows nothing of the card: the cell shows a dash.
+    grade: Option<suggest::kiwi_grade::Grade>,
+    /// The strongest reason, the second line of a row.
+    reason: Option<suggest::kiwi_grade::GradeReason>,
+}
+
+/// The line of a grade reason.
+fn grade_reason_key(r: suggest::kiwi_grade::GradeReason) -> Key {
+    use suggest::kiwi_grade::GradeReason as R;
+    match r {
+        R::FitAp => Key::GradeFitAp,
+        R::FitAd => Key::GradeFitAd,
+        R::WrongAp => Key::GradeWrongAp,
+        R::WrongAd => Key::GradeWrongAd,
+        R::MeleeOnly => Key::GradeMeleeOnly,
+        R::RangedOnly => Key::GradeRangedOnly,
+        R::Front => Key::GradeFront,
+        R::Allies => Key::GradeAllies,
+        R::VsFed => Key::GradeVsFed,
+        R::Any => Key::GradeAny,
+        R::Quest => Key::GradeQuest,
+    }
+}
+
+/// The letters of an offer from Hexsight's own rules: your champion, the kind of each card and
+/// the enemy team of the game. `None` without a champion or without the static data. The enemy
+/// context comes from the poll thread, so it is missing outside a game. No rate goes in. The only
+/// number from the stats is the damage share of the champion, a fallback for its damage type.
+fn card_grades(
+    sd: Option<&StaticData>,
+    champion: Option<i64>,
+    cs: Option<&ChampStats>,
+    ctx: Option<&GameContext>,
+    offer: &Offer,
+) -> Option<suggest::kiwi_grade::GradeAdvice> {
+    let (sd, champion) = (sd?, champion?);
+    let profile = suggest::kiwi_profile::Profile::of(sd, champion, cs.and_then(|c| c.magic_share));
+    let offers: Vec<i64> = offer.cards.iter().map(|c| c.id).collect();
+    Some(suggest::kiwi_grade::grade(
+        &suggest::kiwi_grade::GradeInput {
+            offers: &offers,
+            sd,
+            profile: &profile,
+            ctx,
+        },
+    ))
+}
+
+/// Switch the cells to the Hexsight letter (`CardGradeMode::Rules`): each cell gets its grade and
+/// reason, and loses the data tier, the games and the confidence, so the row never has two
+/// letters. In `Stats` mode the cells stay as `pick_cells` made them. Without advice, a cell in
+/// `Rules` mode has a dash.
+fn grade_cells(
+    cells: &mut [PickCell],
+    advice: Option<&suggest::kiwi_grade::GradeAdvice>,
+    mode: CardGradeMode,
+) {
+    if mode != CardGradeMode::Rules {
+        return;
+    }
+    for c in cells {
+        let found = advice.and_then(|a| a.cards.iter().find(|g| g.id == c.id));
+        c.grade = Some(CellGrade {
+            grade: found.and_then(|g| g.grade),
+            reason: found.and_then(|g| g.reasons.first().copied()),
+        });
+        c.tier = None;
+        c.games = None;
     }
 }
 
@@ -865,6 +956,7 @@ fn pick_cells(
             },
             fit: None,
             own: None,
+            grade: None,
         })
         .collect();
     (cells, marks.top.then(|| top_line(&top)))
@@ -3502,6 +3594,8 @@ impl eframe::App for App {
             locale,
             offer,
             static_loaded,
+            static_data,
+            advice,
         ) = {
             let s = self.h.shared.lock().unwrap();
             let details_of = |c: i64| s.details.get(&c).or(s.old_details.get(&c)).cloned();
@@ -3516,6 +3610,8 @@ impl eframe::App for App {
                 s.locale.clone(),
                 s.offer.clone(),
                 s.static_data.is_some(),
+                s.static_data.clone(),
+                s.advice.clone(),
             )
         };
         self.cur_phase = phase;
@@ -3706,12 +3802,21 @@ impl eframe::App for App {
         let in_mayhem = phase == Phase::InGame && queue.is_some_and(is_mayhem);
         let layer = match &offer {
             Some(o) if self.settings.card_badges && (in_mayhem || self.debug_offer.is_some()) => {
+                let grades = card_grades(
+                    static_data.as_deref(),
+                    mine,
+                    mine_details.as_deref(),
+                    advice.as_ref().and_then(|a| a.ctx.as_ref()),
+                    o,
+                );
                 badges::layer(
                     self.lang,
                     mine_details.as_deref(),
                     o,
                     self.settings.min_games,
                     self.settings.top_highlight,
+                    self.settings.card_grade,
+                    grades.as_ref(),
                 )
             }
             _ => None,
@@ -3989,12 +4094,21 @@ impl App {
             geometry: Some(geometry),
             ..offer.clone()
         };
+        let grades = card_grades(
+            v.sd.as_deref(),
+            v.mine,
+            v.details.as_deref(),
+            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
+            &offer,
+        );
         let Some(layer) = badges::layer(
             self.lang,
             v.details.as_deref(),
             &offer,
             self.settings.min_games,
             self.settings.top_highlight,
+            self.settings.card_grade,
+            grades.as_ref(),
         ) else {
             return;
         };
@@ -5335,6 +5449,16 @@ impl App {
             self.settings.marks(),
         );
         own_cells(&mut cells, &v.history, v.mine, self.settings.marks());
+        let grades = card_grades(
+            Some(sd),
+            v.mine,
+            v.details.as_deref(),
+            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
+            offer,
+        );
+        grade_cells(&mut cells, grades.as_ref(), self.settings.card_grade);
+        let reroll = self.settings.card_grade == CardGradeMode::Rules
+            && grades.as_ref().is_some_and(|g| g.reroll_hint);
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -5364,6 +5488,19 @@ impl App {
                     p.circle_filled(pos2(left - 10.0, head.center().y), 3.0, ink);
                     p.galley(pos2(left, head.center().y - g.size().y / 2.0), g, ink);
                 }
+                // Every card is a C: say that one reroll is allowed on this screen.
+                if reroll {
+                    let (line, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                    text_at(
+                        ui,
+                        pos2(line.left() + 8.0, line.center().y - 7.0),
+                        lang.t(Key::GradeReroll),
+                        FontId::proportional(11.5),
+                        ORANGE,
+                        line.width() - 16.0,
+                    );
+                }
                 for c in &cells {
                     self.pick_row(ui, sd, c);
                 }
@@ -5389,14 +5526,16 @@ impl App {
             Vec2::splat(28.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(badge));
-        match c.tier {
-            Some(tier) => kit::tier_badge(
+        // The Hexsight letter (`Rules`) takes the place of the tier and of the confidence bars.
+        match (c.grade, c.tier) {
+            (Some(g), _) => kit::grade_badge(&mut child, g.grade, 28.0),
+            (None, Some(tier)) => kit::tier_badge(
                 &mut child,
                 tier,
                 28.0,
                 c.games.is_some_and(|g| g < min_games),
             ),
-            None => kit::unknown_badge(&mut child, 28.0),
+            (None, None) => kit::unknown_badge(&mut child, 28.0),
         };
         let conf_right = badge.left() - 10.0;
         let conf = c.confidence();
@@ -5441,7 +5580,8 @@ impl App {
             .on_hover_text(lang.t(key));
             x += 12.0;
         }
-        let room = conf_right - kit::BARS_W - 6.0 - x;
+        let bars_w = if c.grade.is_some() { 0.0 } else { kit::BARS_W };
+        let room = conf_right - bars_w - 6.0 - x;
         let name = text_at(
             ui,
             pos2(x, r.top() + 9.0),
@@ -5497,14 +5637,24 @@ impl App {
                 );
             }
         }
-        let games = c.games.map_or_else(
-            || lang.t(Key::NoData).to_string(),
-            |g| lang.games(g, &fmt_n(lang, g)),
-        );
+        // The second line: the first reason of the Hexsight letter, or the place and the games.
+        let second = match c.grade {
+            Some(g) => match g.reason {
+                Some(reason) => lang.t(grade_reason_key(reason)).to_string(),
+                None => position_label(lang, c.x).to_string(),
+            },
+            None => {
+                let games = c.games.map_or_else(
+                    || lang.t(Key::NoData).to_string(),
+                    |g| lang.games(g, &fmt_n(lang, g)),
+                );
+                format!("{} · {games}", position_label(lang, c.x))
+            }
+        };
         text_at(
             ui,
             pos2(x, r.top() + 29.0),
-            &format!("{} · {games}", position_label(lang, c.x)),
+            &second,
             FontId::proportional(11.5),
             LABEL_2,
             room,
@@ -6673,6 +6823,28 @@ impl App {
                     changed |=
                         kit::toggle(ui, &mut self.settings.own_counts, lang.t(Key::SetOwnCounts));
                     kit::hairline(ui, 0.0);
+                    // The letter on a card: Hexsight's own rules, or the data tier. Only one shows.
+                    ui.horizontal(|ui| {
+                        ui.label(body(lang.t(Key::SetCardGrade)))
+                            .on_hover_text(lang.t(Key::TipCardGrade));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.allocate_ui(vec2(ui.available_width().min(220.0), 30.0), |ui| {
+                                let items = [
+                                    (CardGradeMode::Rules, lang.t(Key::GradeRules)),
+                                    (CardGradeMode::Stats, lang.t(Key::GradeStats)),
+                                ];
+                                if kit::segmented(
+                                    ui,
+                                    "card_grade",
+                                    &mut self.settings.card_grade,
+                                    &items,
+                                ) {
+                                    changed = true;
+                                }
+                            });
+                        });
+                    });
+                    kit::hairline(ui, 0.0);
                     changed |= kit::toggle_tip(
                         ui,
                         &mut self.settings.card_badges,
@@ -7218,13 +7390,21 @@ impl App {
             );
         }
         let earlier = earlier_offers(&v.offered, offer.screen);
-        let (cells, top) = pick_cells(
+        let (mut cells, top) = pick_cells(
             v.details.as_deref(),
             offer,
             &earlier,
             self.settings.min_games,
             self.settings.marks(),
         );
+        let grades = card_grades(
+            v.sd.as_deref(),
+            v.mine,
+            v.details.as_deref(),
+            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
+            offer,
+        );
+        grade_cells(&mut cells, grades.as_ref(), self.settings.card_grade);
         // The header: the mark and the name, your level, and the top-tier line at the right.
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
         let mark =
@@ -7303,7 +7483,10 @@ impl App {
         let (left, right) = (rect.left() + CELL_PAD, rect.right() - CELL_PAD);
         // The tier is the first thing a player reads, so it is the biggest mark of the cell.
         let badge = cell_badge_rect(rect);
-        kit::paint_tier(p, badge, c.tier);
+        match c.grade {
+            Some(g) => kit::paint_grade(p, badge, g.grade),
+            None => kit::paint_tier(p, badge, c.tier),
+        }
         let label = lang.upper(position_label(lang, c.x));
         kit::shadow_text(
             p,
@@ -7329,22 +7512,26 @@ impl App {
         }
         // The game count: semibold, with a dark shadow one point down and right. Its top is 44
         // points down, 6 under the badge.
-        let games = c
-            .games
-            .map_or_else(|| "–".to_string(), |g| lang.games(g, &fmt_n(lang, g)));
-        kit::shadow_text(
-            p,
-            pos2(left, rect.top() + CELL_GAMES_TOP),
-            Align2::LEFT_TOP,
-            &games,
-            cell_games_font(),
-            LABEL,
-            1.0,
-        );
+        // In `Rules` mode the cell has no count and no bars: the letter says it.
+        if c.grade.is_none() {
+            let games = c
+                .games
+                .map_or_else(|| "–".to_string(), |g| lang.games(g, &fmt_n(lang, g)));
+            kit::shadow_text(
+                p,
+                pos2(left, rect.top() + CELL_GAMES_TOP),
+                Align2::LEFT_TOP,
+                &games,
+                cell_games_font(),
+                LABEL,
+                1.0,
+            );
+        }
         let y = rect.bottom() - 14.0;
         // The bottom line: the bars and, for a small sample only, its word. `used` is how far
         // they reach from the left edge of the content.
         let used = match c.confidence() {
+            _ if c.grade.is_some() => 0.0,
             Some(conf) => {
                 kit::paint_bars(p, pos2(left, y - 2.0), conf.bars());
                 if conf == Confidence::Low {
@@ -9837,6 +10024,208 @@ mod tests {
         assert_eq!(bars(2), vec![Some(1), Some(2), Some(2)]);
     }
 
+    /// Static data for the grade tests: champion 100 is a mage. Card 1 is an AP card, card 2 an AD
+    /// card and card 3 an AD card for ranged champions, all by their real keys of the rule table.
+    fn grade_sd() -> StaticData {
+        let mut sd = StaticData::default();
+        sd.roles.insert(100, vec!["mage".to_string()]);
+        for (id, api) in [
+            (1, "ARAM_Firebrand"),
+            (2, "ARAM_BluntForce"),
+            (3, "ARAM_DrawYourSword"),
+        ] {
+            sd.augments.insert(
+                id,
+                Augment {
+                    name: api.into(),
+                    name_en: api.into(),
+                    icon: String::new(),
+                    api: api.into(),
+                    rarity: Rarity::Silver,
+                    kinds: Kinds::default(),
+                },
+            );
+        }
+        sd
+    }
+
+    fn grade_stats() -> ChampStats {
+        ChampStats {
+            augments: vec![
+                st(1, 1, 0.60, 12_000),
+                st(2, 2, 0.55, 5_000),
+                st(3, 3, 0.50, 100),
+            ],
+            ..Default::default()
+        }
+    }
+
+    /// The settings of a player who chose the data tier: the view of 0.1.6.
+    fn stats_mode() -> Settings {
+        Settings {
+            card_grade: CardGradeMode::Stats,
+            ..Settings::default()
+        }
+    }
+
+    #[test]
+    fn rules_mode_cells_have_the_grade_and_the_reason_and_no_tier() {
+        use suggest::kiwi_grade::{Grade, GradeReason};
+        let (sd, cs) = (grade_sd(), grade_stats());
+        let offer = offer_on(1, [1, 2, 3]);
+        let (mut cells, _) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
+        assert!(cells.iter().all(|c| c.tier.is_some() && c.games.is_some()));
+        let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
+        grade_cells(&mut cells, grades.as_ref(), CardGradeMode::Rules);
+        let seen: Vec<_> = cells
+            .iter()
+            .map(|c| (c.grade, c.tier, c.games, c.confidence()))
+            .collect();
+        let cell = |grade, reason| Some(CellGrade { grade, reason });
+        assert_eq!(
+            seen,
+            vec![
+                (
+                    cell(Some(Grade::A), Some(GradeReason::FitAp)),
+                    None,
+                    None,
+                    None
+                ),
+                (
+                    cell(Some(Grade::C), Some(GradeReason::WrongAd)),
+                    None,
+                    None,
+                    None
+                ),
+                (
+                    cell(Some(Grade::C), Some(GradeReason::WrongAd)),
+                    None,
+                    None,
+                    None
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn stats_mode_cells_stay_as_pick_cells_made_them() {
+        let (sd, cs) = (grade_sd(), grade_stats());
+        let offer = offer_on(1, [1, 2, 3]);
+        let (mut cells, line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
+        grade_cells(&mut cells, grades.as_ref(), CardGradeMode::Stats);
+        let (plain, plain_line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        assert_eq!(cells, plain);
+        assert_eq!(line, plain_line);
+        assert!(cells.iter().all(|c| c.grade.is_none() && c.tier.is_some()));
+    }
+
+    #[test]
+    fn a_rules_cell_without_a_champion_has_a_dash_and_no_tier() {
+        let (sd, cs) = (grade_sd(), grade_stats());
+        let offer = offer_on(1, [1, 2, 3]);
+        // No champion, no static data: no advice at all.
+        assert!(card_grades(Some(&sd), None, Some(&cs), None, &offer).is_none());
+        assert!(card_grades(None, Some(100), Some(&cs), None, &offer).is_none());
+        let (mut cells, _) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
+        grade_cells(&mut cells, None, CardGradeMode::Rules);
+        assert!(cells.iter().all(|c| c.grade
+            == Some(CellGrade {
+                grade: None,
+                reason: None
+            })
+            && c.tier.is_none()));
+    }
+
+    #[test]
+    fn every_grade_reason_has_a_text_in_both_languages_and_no_turkish_percent() {
+        use suggest::kiwi_grade::GradeReason as R;
+        for r in [
+            R::FitAp,
+            R::FitAd,
+            R::WrongAp,
+            R::WrongAd,
+            R::MeleeOnly,
+            R::RangedOnly,
+            R::Front,
+            R::Allies,
+            R::VsFed,
+            R::Any,
+            R::Quest,
+        ] {
+            let key = grade_reason_key(r);
+            assert!(!Lang::En.t(key).is_empty() && !Lang::Tr.t(key).contains('%'));
+        }
+    }
+
+    #[test]
+    fn a_settings_file_without_card_grade_loads_as_rules() {
+        let s: Settings = serde_json::from_str(r#"{"fit_marks":true}"#).unwrap();
+        assert_eq!(s.card_grade, CardGradeMode::Rules);
+        assert_eq!(Settings::default().card_grade, CardGradeMode::Rules);
+        // The choice survives a save and a load.
+        let stats = Settings {
+            card_grade: CardGradeMode::Stats,
+            ..Settings::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&stats).unwrap()).unwrap();
+        assert_eq!(back.card_grade, CardGradeMode::Stats);
+    }
+
+    #[test]
+    fn the_pick_card_and_the_strip_show_one_letter_from_the_rules_in_both_languages() {
+        let mut v = View {
+            sd: Some(Arc::new(grade_sd())),
+            details: Some(Arc::new(grade_stats())),
+            mine: Some(100),
+            offer: Some(offer_on(2, [1, 2, 3])),
+            ..pick_view()
+        };
+        for lang in [Lang::En, Lang::Tr] {
+            let app = test_app(Settings::default(), lang);
+            let games = lang.games(12_000, &fmt_n(lang, 12_000));
+            let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
+            // The reasons are the second lines. No data tier, no count and no reroll line here.
+            for key in [Key::GradeFitAp, Key::GradeWrongAd] {
+                assert!(card.iter().any(|t| t == lang.t(key)), "{lang:?}: {card:?}");
+            }
+            for t in &card {
+                assert!(
+                    t != "S+" && t != "D" && !t.contains(&games),
+                    "{lang:?}: {t:?}"
+                );
+                assert_ne!(t, lang.t(Key::GradeReroll));
+            }
+            assert!(card.iter().any(|t| t == "A") && card.iter().any(|t| t == "C"));
+            let strip = part_texts(&app, |app, ui| app.overlay_strip(ui, &v));
+            assert!(
+                strip.iter().any(|t| t == "A") && strip.iter().any(|t| t == "C"),
+                "{lang:?}: {strip:?}"
+            );
+            assert!(strip.iter().all(|t| !t.contains(&games)), "{strip:?}");
+        }
+        // Every card is a C: the header says that one reroll is allowed.
+        v.offer = Some(offer_on(2, [2, 3, 2]));
+        for lang in [Lang::En, Lang::Tr] {
+            let app = test_app(Settings::default(), lang);
+            let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
+            assert!(
+                card.iter().any(|t| t == lang.t(Key::GradeReroll)),
+                "{lang:?}: {card:?}"
+            );
+        }
+        // The data tier mode shows the old view: tiers and counts, and no reroll line.
+        for lang in [Lang::En, Lang::Tr] {
+            let app = test_app(stats_mode(), lang);
+            let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
+            assert!(card.iter().all(|t| t != lang.t(Key::GradeReroll)));
+            assert!(
+                card.iter().any(|t| t == "S+" || t == "S" || t == "A"),
+                "{card:?}"
+            );
+        }
+    }
+
     #[test]
     fn pick_cells_without_stats_are_empty() {
         let (cells, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, BOTH);
@@ -10860,6 +11249,7 @@ mod tests {
                         pair: None,
                         fit: None,
                         own: None,
+                        grade: None,
                     };
                     let (cell, boxes) = cell_boxes(lang, &c);
                     let badge = cell_badge_rect(cell);
@@ -10945,6 +11335,7 @@ mod tests {
                     pair: None,
                     fit: None,
                     own: None,
+                    grade: None,
                 };
                 let (cell, boxes) = cell_boxes(lang, &c);
                 let texts: Vec<&str> = boxes.iter().map(|b| b.0.as_str()).collect();
@@ -10990,6 +11381,7 @@ mod tests {
                 pair,
                 fit: None,
                 own: None,
+                grade: None,
             };
             let (cell, boxes) = cell_boxes(lang, &c);
             let mark = boxes
@@ -11603,7 +11995,7 @@ mod tests {
                 lang.t(Key::TierEqual).to_string(),
                 lang.t(Key::TopLabel).to_string(),
             ];
-            let (card, strip) = pick_view_texts(Settings::default(), lang);
+            let (card, strip) = pick_view_texts(stats_mode(), lang);
             // The level shows in the pick card and in the strip.
             assert!(
                 card.contains(&level) && strip.contains(&level),
@@ -11768,8 +12160,9 @@ mod tests {
     }
 
     /// The most points that the Settings page may need with its folds closed (before the compact
-    /// layout: about 1450). The test below measures the page in both languages.
-    const SETTINGS_CLOSED_MAX_H: f32 = 1040.0;
+    /// layout: about 1450). The test below measures the page in both languages. The card letter row
+    /// raised it from 1040.
+    const SETTINGS_CLOSED_MAX_H: f32 = 1060.0;
 
     #[test]
     fn the_settings_and_games_pages_never_make_the_window_cut_the_footer() {
@@ -14270,6 +14663,7 @@ mod tests {
             pair: None,
             fit: None,
             own,
+            grade: None,
         }
     }
 
@@ -19258,7 +19652,7 @@ mod tests {
             ..pick_view()
         };
         for lang in [Lang::En, Lang::Tr] {
-            let app = test_app(Settings::default(), lang);
+            let app = test_app(stats_mode(), lang);
             let texts = part_texts(&app, |app, ui| app.pick_card(ui, &v));
             assert_eq!(
                 texts.iter().filter(|t| *t == lang.t(Key::ConfLow)).count(),

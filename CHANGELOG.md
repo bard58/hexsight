@@ -8,7 +8,8 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 - A pick card now shows a rarity dot (silver, gold or prismatic) before the name, and a "Quest" chip after the name of a quest augment. The data is static: no rates.
 - A pick card now shows how often you took the card before: with this champion, or else with any champion. These are your own counts from My games, never a rate. A new switch in Settings > Card marks turns the line off.
-- Hexsight now has its own rule engine for card letters S, A, B and C. It reads your champion, the kind of the card and the enemy team, never a win rate. The letters show on the cards in a later step.
+- Hexsight now has its own rule engine for card letters S, A, B and C. It reads your champion, the kind of the card and the enemy team, never a win rate.
+- The pick card, the overlay strip and the game badges now show the Hexsight letter (S, A, B or C) in place of the data tier, with the first reason as the second line. When no card fits, the pick card says that you can reroll once. A new setting in Settings > Card marks, "Card letter", switches back to the data tier. No view shows both letters.
 
 ## [0.1.6] - 2026-12-02
 
