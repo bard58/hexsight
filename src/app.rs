@@ -3011,7 +3011,32 @@ fn summary_tip(lang: Lang, a: &Advice) -> String {
 
 /// Has the summary card anything to show?
 fn summary_has_rows(c: &GameContext) -> bool {
-    c.ap_pct.is_some() || c.fed.is_some() || !c.healers.is_empty() || !c.tanks.is_empty()
+    c.ap_pct.is_some()
+        || c.fed.is_some()
+        || !c.healers.is_empty()
+        || !c.tanks.is_empty()
+        || c.team_gold.is_some()
+        || anti_heal_text(Lang::En, c).is_some()
+}
+
+/// The text of the row "Grievous Wounds": how many allies own an item that cuts healing. The row
+/// shows only when the enemy has a healer.
+fn anti_heal_text(lang: Lang, c: &GameContext) -> Option<String> {
+    if c.healers.is_empty() {
+        return None;
+    }
+    Some(match c.anti_heal {
+        0 => lang.t(Key::CtxAntiHealNone).to_string(),
+        n => lang.fmt(Key::CtxAntiHealN, &[&n]),
+    })
+}
+
+/// The text of the row "Item gold": both sums in short form.
+fn gold_sides_text(lang: Lang, (mine, theirs): (u32, u32)) -> String {
+    lang.fmt(
+        Key::CtxGoldSides,
+        &[&kit::fmt_n(lang, mine), &kit::fmt_n(lang, theirs)],
+    )
 }
 
 /// Has the overlay card anything to show, with these settings? The item cells need the setting for
@@ -8010,6 +8035,70 @@ impl App {
                     )
                     .unwrap_or_default();
                     text_at(ui, pos2(x, row.center().y - 8.0), &text, font, LABEL, room);
+                }
+                if let Some(gold) = c.team_gold {
+                    ui.add_space(4.0);
+                    let (row, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                    let p = ui.painter();
+                    p.text(
+                        row.left_center(),
+                        Align2::LEFT_CENTER,
+                        lang.t(Key::CtxItemGold),
+                        FontId::new(13.5, semibold()),
+                        LABEL,
+                    );
+                    p.text(
+                        row.right_center(),
+                        Align2::RIGHT_CENTER,
+                        gold_sides_text(lang, gold),
+                        FontId::proportional(11.5),
+                        LABEL_2,
+                    );
+                    // The bar: your team in violet at the left, the enemy team in orange.
+                    let (bar, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+                    let total = (gold.0 + gold.1).max(1) as f32;
+                    let split = bar.left() + bar.width() * gold.0 as f32 / total;
+                    let p = ui.painter();
+                    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
+                    if gold.0 > 0 {
+                        let radius = if gold.1 == 0 {
+                            CornerRadius::same(3)
+                        } else {
+                            CornerRadius {
+                                nw: 3,
+                                sw: 3,
+                                ne: 0,
+                                se: 0,
+                            }
+                        };
+                        p.rect_filled(
+                            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
+                            radius,
+                            PRISM,
+                        );
+                    }
+                }
+                if let Some(text) = anti_heal_text(lang, c) {
+                    ui.add_space(4.0);
+                    let (row, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                    let p = ui.painter();
+                    p.text(
+                        row.left_center(),
+                        Align2::LEFT_CENTER,
+                        lang.t(Key::CtxAntiHeal),
+                        FontId::new(13.5, semibold()),
+                        LABEL,
+                    );
+                    p.text(
+                        row.right_center(),
+                        Align2::RIGHT_CENTER,
+                        text,
+                        FontId::proportional(11.5),
+                        LABEL_2,
+                    );
                 }
                 self.icon_rows(ui, sd, c);
             });
@@ -14521,6 +14610,8 @@ mod tests {
                 tanks: vec![5, 3, 10],
                 enemies: 5,
                 foes: Vec::new(),
+                team_gold: None,
+                anti_heal: 0,
             }),
             has_gold: true,
             wanted: vec![2503, 4646],
@@ -15071,6 +15162,46 @@ mod tests {
                 lang.t(Key::TipReasonData)
             );
         }
+    }
+
+    #[test]
+    fn the_anti_heal_row_shows_only_with_an_enemy_healer() {
+        let mut c = GameContext {
+            anti_heal: 2,
+            ..Default::default()
+        };
+        assert_eq!(anti_heal_text(Lang::En, &c), None);
+        c.healers = vec![6];
+        assert_eq!(
+            anti_heal_text(Lang::En, &c).as_deref(),
+            Some("2 on your team")
+        );
+        assert_eq!(
+            anti_heal_text(Lang::Tr, &c).as_deref(),
+            Some("Takımında 2 kişide var")
+        );
+        c.anti_heal = 0;
+        assert_eq!(
+            anti_heal_text(Lang::En, &c).as_deref(),
+            Some("Nobody on your team has it")
+        );
+    }
+
+    #[test]
+    fn the_gold_row_uses_short_numbers_and_counts_as_a_row() {
+        let c = GameContext {
+            team_gold: Some((8_200, 950)),
+            ..Default::default()
+        };
+        assert!(summary_has_rows(&c));
+        assert_eq!(
+            gold_sides_text(Lang::En, c.team_gold.unwrap()),
+            "Your team 8.2k · Enemy 950"
+        );
+        assert_eq!(
+            gold_sides_text(Lang::Tr, c.team_gold.unwrap()),
+            "Takımın 8,2 bin · Rakip 950"
+        );
     }
 
     #[test]

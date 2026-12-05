@@ -581,6 +581,11 @@ table! {
     CtxHealers = "Healers", "İyileştirenler";
     CtxHealersN = "{0} healers", "{0} iyileştiren";
     CtxTanks = "Tanks", "Tanklar";
+    CtxItemGold = "Item gold", "Eşya altını";
+    CtxGoldSides = "Your team {0} · Enemy {1}", "Takımın {0} · Rakip {1}";
+    CtxAntiHeal = "Grievous Wounds", "Ağır Yara";
+    CtxAntiHealNone = "Nobody on your team has it", "Takımında kimsede yok";
+    CtxAntiHealN = "{0} on your team", "Takımında {0} kişide var";
     CtxTip = "Estimated from the enemy champions and their items. Hexsight's own rule, not statistics.",
         "Düşman şampiyonlara ve eşyalarına bakılarak tahmin edilir. Hexsight’ın kendi kuralı, istatistik değil.";
     SetSuggestItems = "Suggest the next items", "Sonraki eşyaları öner";
