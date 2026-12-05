@@ -1247,6 +1247,64 @@ fn bench_order(a: Option<ChampRow>, b: Option<ChampRow>) -> std::cmp::Ordering {
     }
 }
 
+/// The magic share of your own champion from its details, the only share that Hexsight has
+/// in champ select. The mates and the bench get their damage type from their roles.
+fn mix_shares(v: &View) -> std::collections::HashMap<i64, f32> {
+    let mut out = std::collections::HashMap::new();
+    let share = v.details.as_ref().and_then(|d| d.magic_share);
+    let mine = v.cs.as_ref().map(|cs| cs.my_champion).filter(|&id| id > 0);
+    if let (Some(id), Some(m)) = (mine, share) {
+        out.insert(id, m);
+    }
+    out
+}
+
+/// The gaps of your mates without you: a champion that you take from the bench or the offer
+/// takes your place. `None` without static data or without a session.
+fn mate_gaps(v: &View) -> Option<suggest::kiwi_profile::Gaps> {
+    let (sd, cs) = (v.sd.as_ref()?, v.cs.as_ref()?);
+    let team: Vec<i64> = cs.team.iter().map(|m| m.champion).collect();
+    Some(suggest::kiwi_profile::team_gaps(&team, sd, &mix_shares(v)))
+}
+
+/// The mix line of your team ("mostly attack damage, no frontline"), or `None` without a clear gap.
+fn team_mix_line(lang: Lang, v: &View) -> Option<String> {
+    let (sd, cs) = (v.sd.as_ref()?, v.cs.as_ref()?);
+    let mut team: Vec<i64> = cs.team.iter().map(|m| m.champion).collect();
+    team.push(cs.my_champion);
+    let g = suggest::kiwi_profile::team_gaps(&team, sd, &mix_shares(v));
+    let mut parts = Vec::new();
+    if g.short_ap() {
+        parts.push(lang.t(Key::MixMostlyAd));
+    }
+    if g.short_ad() {
+        parts.push(lang.t(Key::MixMostlyAp));
+    }
+    if g.no_front() {
+        parts.push(lang.t(Key::MixNoFront));
+    }
+    (!parts.is_empty()).then(|| lang.fmt(Key::TeamMix, &[&parts.join(", ")]))
+}
+
+/// The chip text of the first gap that a champion fills.
+fn fill_text(lang: Lang, fills: &[suggest::kiwi_profile::Fill]) -> Option<&'static str> {
+    use suggest::kiwi_profile::Fill;
+    fills.first().map(|f| match f {
+        Fill::AddsAp => lang.t(Key::FillAp),
+        Fill::AddsAd => lang.t(Key::FillAd),
+        Fill::Front => lang.t(Key::FillFront),
+    })
+}
+
+/// A small chip over the top edge of an icon. Display only: it takes no click.
+fn paint_fill_chip(p: &egui::Painter, icon: Rect, text: &str) {
+    let galley = p.layout_no_wrap(text.to_string(), FontId::proportional(9.5), GREEN);
+    let size = galley.size() + vec2(6.0, 2.0);
+    let chip = Rect::from_center_size(pos2(icon.center().x, icon.top() + size.y / 2.0), size);
+    p.rect_filled(chip, CornerRadius::same(4), SURFACE);
+    p.galley(chip.min + vec2(3.0, 1.0), galley, GREEN);
+}
+
 /// One champion of the bench grid: its stats, and whether it is the best swap.
 #[derive(Clone, Copy, Debug)]
 struct BenchCell {
@@ -5094,13 +5152,17 @@ impl App {
                 let grid = choice_grid(width, choices.len());
                 let height = grid.last().map_or(0.0, |r| r.bottom()) + 4.0 + CHOICE_TEXT_H;
                 let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+                let (gaps, shares) = (mate_gaps(v), mix_shares(v));
                 for (&id, at) in choices.iter().zip(&grid) {
                     let row = v.stats.as_ref().and_then(|s| s.champions.get(&id)).copied();
+                    let fills = gaps.map_or_else(Vec::new, |g| {
+                        suggest::kiwi_profile::fills(id, &g, sd, &shares)
+                    });
                     self.choice_cell(
                         ui,
                         sd,
-                        id,
-                        row,
+                        (id, row),
+                        &fills,
                         at.translate(area.min.to_vec2()),
                         width / CHOICE_COLS as f32,
                     );
@@ -5118,8 +5180,8 @@ impl App {
         &self,
         ui: &mut Ui,
         sd: &StaticData,
-        id: i64,
-        row: Option<ChampRow>,
+        (id, row): (i64, Option<ChampRow>),
+        fills: &[suggest::kiwi_profile::Fill],
         rect: Rect,
         col_w: f32,
     ) {
@@ -5155,6 +5217,10 @@ impl App {
         match row {
             Some(r) => kit::paint_tier(p, badge, Some(r.tier)),
             None => kit::paint_no_stats(p, badge),
+        }
+        let chip = fill_text(lang, fills);
+        if let Some(text) = chip {
+            paint_fill_chip(p, rect, text);
         }
         // The name sits under the icon, centered, and ends with "…" in a column that is too narrow for it.
         let mut job = egui::text::LayoutJob::single_section(
@@ -5194,7 +5260,11 @@ impl App {
             font,
             LABEL_2,
         );
-        resp.on_hover_text(format!("{}\n{games}", c.name));
+        let mut tip = format!("{}\n{games}", c.name);
+        if chip.is_some() {
+            tip = format!("{tip}\n{}", lang.t(Key::TipFill));
+        }
+        resp.on_hover_text(tip);
     }
 
     /// The bench of an ARAM champ select as a grid of icons, `BENCH_COLS` in a row, in
@@ -5220,6 +5290,7 @@ impl App {
             self.settings.min_games,
         );
         kit::section(ui, &lang.upper(lang.t(Key::SecBench)));
+        let (gaps, shares) = (mate_gaps(v), mix_shares(v));
         let mut asked = None;
         kit::group(ui, |ui| {
             let width = ui.available_width();
@@ -5229,7 +5300,10 @@ impl App {
                 Sense::hover(),
             );
             for (cell, at) in cells.iter().zip(&grid) {
-                if self.bench_cell(ui, sd, cell, at.translate(area.min.to_vec2())) {
+                let fills = gaps.map_or_else(Vec::new, |g| {
+                    suggest::kiwi_profile::fills(cell.id, &g, sd, &shares)
+                });
+                if self.bench_cell(ui, sd, cell, &fills, at.translate(area.min.to_vec2())) {
                     asked = Some(cell.id);
                 }
             }
@@ -5269,7 +5343,14 @@ impl App {
 
     /// One icon of the bench grid, with the tier badge on its lower right corner.
     /// Returns true when the player clicks it to ask for the swap.
-    fn bench_cell(&self, ui: &mut Ui, sd: &StaticData, cell: &BenchCell, rect: Rect) -> bool {
+    fn bench_cell(
+        &self,
+        ui: &mut Ui,
+        sd: &StaticData,
+        cell: &BenchCell,
+        fills: &[suggest::kiwi_profile::Fill],
+        rect: Rect,
+    ) -> bool {
         let lang = self.lang;
         let Some(c) = sd.champions.get(&cell.id) else {
             return false;
@@ -5299,6 +5380,10 @@ impl App {
         }
         // The badge sits on a ring of the card color, so it reads over the portrait.
         paint_corner_badge(p, rect, cell.row);
+        let chip = fill_text(lang, fills);
+        if let Some(text) = chip {
+            paint_fill_chip(p, rect, text);
+        }
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -5306,12 +5391,11 @@ impl App {
             || lang.t(Key::NoData).to_string(),
             |r| lang.games(r.games, &fmt_n(lang, r.games)),
         );
-        resp.on_hover_text(format!(
-            "{}\n{games}\n{}",
-            c.name,
-            lang.t(Key::BenchClickToSwap)
-        ))
-        .clicked()
+        let mut tip = format!("{}\n{games}\n{}", c.name, lang.t(Key::BenchClickToSwap));
+        if chip.is_some() {
+            tip = format!("{tip}\n{}", lang.t(Key::TipFill));
+        }
+        resp.on_hover_text(tip).clicked()
     }
 
     /// The champions of your teammates in a row of icons, as on the bench grid, each with
@@ -5336,6 +5420,7 @@ impl App {
         }
         let row_of = |id: i64| v.stats.as_ref().and_then(|s| s.champions.get(&id)).copied();
         kit::section(ui, &lang.upper(lang.t(Key::SecTeam)));
+        let mix = team_mix_line(lang, v);
         let mut asked = None;
         kit::group(ui, |ui| {
             let width = ui.available_width();
@@ -5420,6 +5505,11 @@ impl App {
                 {
                     asked = call;
                 }
+            }
+            if let Some(line) = &mix {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(caption(line.as_str())).wrap())
+                    .on_hover_text(lang.t(Key::TipFill));
             }
         });
         if let Some((id, call)) = asked {

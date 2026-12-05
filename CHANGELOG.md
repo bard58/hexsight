@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Added
 
+- Champ select shows a team mix hint: the card "Team" says when your team is short of AP or AD, or has no frontline, and a bench or offer champion that fills the gap gets a small chip ("adds AP", "adds AD", "frontline"). It is Hexsight's own rule on roles, never a rate, and it sends no call.
 - My games has a fourth tab, "Records": your most kills, best KDA, longest game, longest win streak, most games in a day, and most damage, each with the champion and the date. It follows the period chips. The after-game card shows a "New record" chip when the game set one. It uses only your own games.
 - After a game, the card shows a "Match report": your damage to champions, damage taken, heals and shields on allies, and gold, each with your place among the 10, and up to two rule tips. My games keeps only your own numbers. The field names follow Riot's schema and are not checked on a real Mayhem game yet.
 - The card "Augments" now turns orange and says "Unpicked augment (level N)" when a pick screen waits for you. The overlay pill says "pick waiting" while you are dead. The reminder shows only when the capture is healthy, and it ends when the next offer is seen or the wait gives up.

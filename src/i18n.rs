@@ -231,6 +231,15 @@ table! {
     TeamAskTrade = "Click to ask for a trade", "Takas istemek için tıkla";
     TeamAsked = "Trade asked · click to cancel", "Takas istendi · iptal için tıkla";
     TeamNoTrade = "No trade possible now", "Şu an takas yapılamaz";
+    // The team mix hint of champ select: Hexsight's own rule on roles, no rate.
+    TeamMix = "Your team: {0}", "Takımın: {0}";
+    MixMostlyAd = "mostly attack damage", "çoğunlukla saldırı gücü";
+    MixMostlyAp = "mostly ability power", "çoğunlukla yetenek gücü";
+    MixNoFront = "no frontline", "ön saf yok";
+    FillAp = "adds AP", "AP katar";
+    FillAd = "adds AD", "AD katar";
+    FillFront = "frontline", "ön saf";
+    TipFill = "Fills a gap in your team's damage or frontline. Hexsight's own rule, not a win rate.", "Takımındaki bir eksiği kapatır: hasar türü ya da ön saf. Hexsight’ın kendi kuralıdır, kazanma oranı değildir.";
 
     // ---- My games page
     MyGames = "My games", "Maçlarım";
