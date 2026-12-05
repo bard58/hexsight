@@ -539,6 +539,17 @@ table! {
     // ---- Suggestions: the next items and the summary of the game (in a Mayhem game)
     SecNextItems = "Next items", "Sonraki eşyalar";
     SecThisGame = "This game", "Bu maç";
+
+    // ---- The match report after a game (the numbers are your own)
+    SecReport = "Match report", "Maç karnesi";
+    RepDamage = "Damage to champions", "Şampiyonlara hasar";
+    RepTaken = "Damage taken", "Alınan hasar";
+    RepHelp = "Heals and shields on allies", "Takıma iyileştirme ve kalkan";
+    RepGold = "Gold earned", "Kazanılan altın";
+    RepPlace = "{0} of 10", "10 kişide {0}.";
+    RepTopDamage = "Most damage in the game", "Maçta en çok hasarı sen verdin";
+    RepTopTank = "You took the most damage on your team", "Takımında en çok hasarı sen göğüsledin";
+    RepMostDeaths = "You died the most on your team", "Takımında en çok sen öldün";
     SuggestStyle = "{0} build", "{0} dizilimi";
     SuggestNote = "From build data and Hexsight's own rules. Hexsight buys nothing.",
         "Öneriler dizilim verisinden ve Hexsight’ın kurallarından gelir. Hexsight eşya almaz.";

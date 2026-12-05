@@ -375,6 +375,7 @@ mod tests {
             deaths: 0,
             assists: 0,
             secs: 0,
+            report: None,
         }
     }
 
