@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Added
 
+- The card "Augments" now turns orange and says "Unpicked augment (level N)" when a pick screen waits for you. The overlay pill says "pick waiting" while you are dead. The reminder shows only when the capture is healthy, and it ends when the next offer is seen or the wait gives up.
 - The card "This game" now shows the item gold of both teams with a two-color bar, and a "Grievous Wounds" row that says how many players on your team own an item that cuts healing. The second row shows only when the enemy has a healer.
 - A pick card now shows a rarity dot (silver, gold or prismatic) before the name, and a "Quest" chip after the name of a quest augment. The data is static: no rates.
 - A pick card now shows how often you took the card before: with this champion, or else with any champion. These are your own counts from My games, never a rate. A new switch in Settings > Card marks turns the line off.

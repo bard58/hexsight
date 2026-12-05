@@ -1151,6 +1151,36 @@ fn next_pick(level: i64, done: usize) -> Option<usize> {
     Some(done.max(past)).filter(|&i| i < PICK_LEVELS.len())
 }
 
+/// The index in `PICK_LEVELS` of a pick screen that waits for the player: the first
+/// index `i >= done` with `PICK_LEVELS[i] <= level`. It uses only the count `done` of
+/// closed pick screens that the OCR saw, not the level guess of `next_pick`. It does not
+/// say when the game allows the pick.
+fn pending_pick(level: i64, done: usize) -> Option<usize> {
+    (done..PICK_LEVELS.len()).find(|&i| PICK_LEVELS[i] <= level)
+}
+
+/// The pending pick for a reminder. Only a healthy capture counts, so a missed read does
+/// not cause a false reminder. The reminder ends when the count catches up: the next offer
+/// closes, or the wait gives up after `WAIT_GIVE_UP`.
+fn pick_reminder(level: i64, done: usize, capture: CaptureHealth) -> Option<usize> {
+    (capture == CaptureHealth::Fine)
+        .then(|| pending_pick(level, done))
+        .flatten()
+}
+
+/// The short pill word of the reminder, only in a game while the player is dead.
+fn pill_reminder(
+    lang: Lang,
+    phase: Phase,
+    level: i64,
+    done: usize,
+    capture: CaptureHealth,
+    dead: bool,
+) -> Option<String> {
+    (phase == Phase::InGame && dead && pick_reminder(level, done, capture).is_some())
+        .then(|| lang.t(Key::OverlayPickPending).to_string())
+}
+
 /// The row of the next-pick card: its height, and the size and the distance of its four
 /// dots (center to center), in points.
 const NEXT_PICK_ROW_H: f32 = 32.0;
@@ -5417,20 +5447,22 @@ impl App {
     fn next_pick_card(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let next = next_pick(v.level, v.picks_done);
+        let pending = pick_reminder(v.level, v.picks_done, v.capture);
         kit::group(ui, |ui| {
             let (row, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), NEXT_PICK_ROW_H), Sense::hover());
             let p = ui.painter();
-            let text = match next {
-                Some(n) => lang.fmt(Key::NextPickAt, &[&PICK_LEVELS[n]]),
-                None => lang.t(Key::PicksDone).to_string(),
+            let (text, ink) = match (pending, next) {
+                (Some(n), _) => (lang.fmt(Key::PickPending, &[&PICK_LEVELS[n]]), ORANGE),
+                (None, Some(n)) => (lang.fmt(Key::NextPickAt, &[&PICK_LEVELS[n]]), LABEL),
+                (None, None) => (lang.t(Key::PicksDone).to_string(), LABEL),
             };
             p.text(
                 row.left_center(),
                 Align2::LEFT_CENTER,
                 text,
                 FontId::new(13.5, semibold()),
-                LABEL,
+                ink,
             );
             let dots = next_pick_dots(next);
             let left =
@@ -7248,7 +7280,15 @@ impl App {
             .painter()
             .layout_no_wrap("Hexsight".to_string(), pill_name_font(), LABEL);
         let word = ui.painter().layout_no_wrap(
-            pill_word(lang, v.phase, v.level, v.picks_done),
+            pill_reminder(
+                lang,
+                v.phase,
+                v.level,
+                v.picks_done,
+                v.capture,
+                v.advice.as_deref().is_some_and(|a| a.me_dead),
+            )
+            .unwrap_or_else(|| pill_word(lang, v.phase, v.level, v.picks_done)),
             pill_word_font(),
             LABEL,
         );
@@ -10789,6 +10829,77 @@ mod tests {
         // All four are past.
         assert_eq!(next_pick(15, 4), None);
         assert_eq!(next_pick(16, 0), None);
+    }
+
+    #[test]
+    fn a_waiting_pick_follows_the_ocr_count() {
+        // Level 2: no pick is due yet.
+        for done in [0, 1, 4] {
+            assert_eq!(pending_pick(2, done), None);
+        }
+        // Level 3: the first screen waits until the count passes it.
+        assert_eq!(pending_pick(3, 0), Some(0));
+        assert_eq!(pending_pick(3, 1), None);
+        assert_eq!(pending_pick(3, 4), None);
+        // Level 7.
+        assert_eq!(pending_pick(7, 0), Some(0));
+        assert_eq!(pending_pick(7, 1), Some(1));
+        assert_eq!(pending_pick(7, 4), None);
+        // Level 8 is the same as 7.
+        assert_eq!(pending_pick(8, 0), Some(0));
+        assert_eq!(pending_pick(8, 1), Some(1));
+        assert_eq!(pending_pick(8, 4), None);
+        // Level 15: all four are due.
+        assert_eq!(pending_pick(15, 0), Some(0));
+        assert_eq!(pending_pick(15, 1), Some(1));
+        assert_eq!(pending_pick(15, 4), None);
+    }
+
+    #[test]
+    fn the_pick_card_turns_orange_for_a_waiting_pick() {
+        let app = test_app(Settings::default(), Lang::Tr);
+        let v = waiting_view(Some(game_advice()));
+        let texts = part_texts(&app, |app, ui| app.next_pick_card(ui, &v));
+        assert!(
+            texts.contains(&"Seçilmemiş eklentin var (7. seviye)".to_string()),
+            "{texts:?}"
+        );
+    }
+
+    #[test]
+    fn the_reminder_needs_a_healthy_capture() {
+        assert_eq!(pick_reminder(7, 1, CaptureHealth::Fine), Some(1));
+        for bad in [
+            CaptureHealth::Black,
+            CaptureHealth::Frozen,
+            CaptureHealth::Locked,
+            CaptureHealth::Remote,
+        ] {
+            assert_eq!(pick_reminder(7, 1, bad), None);
+            assert_eq!(
+                pill_reminder(Lang::En, Phase::InGame, 7, 1, bad, true),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn the_pill_reminder_shows_only_while_dead() {
+        for lang in [Lang::En, Lang::Tr] {
+            let at = |dead| pill_reminder(lang, Phase::InGame, 7, 1, CaptureHealth::Fine, dead);
+            assert_eq!(at(false), None);
+            assert_eq!(at(true), Some(lang.t(Key::OverlayPickPending).to_string()));
+            // Nothing waits: no text, dead or not.
+            assert_eq!(
+                pill_reminder(lang, Phase::InGame, 7, 2, CaptureHealth::Fine, true),
+                None
+            );
+            // Outside a game: no text.
+            assert_eq!(
+                pill_reminder(lang, Phase::Lobby, 7, 1, CaptureHealth::Fine, true),
+                None
+            );
+        }
     }
 
     // ---- The size of the main window.
@@ -14811,7 +14922,11 @@ mod tests {
 
     #[test]
     fn the_waiting_screen_shows_the_item_card_and_the_summary_in_both_languages() {
-        let v = waiting_view(Some(game_advice()));
+        // A black capture keeps the plain row: the reminder needs a healthy capture.
+        let v = View {
+            capture: CaptureHealth::Black,
+            ..waiting_view(Some(game_advice()))
+        };
         for lang in [Lang::En, Lang::Tr] {
             // The card, the summary and their texts.
             let texts = page_texts(Settings::default(), lang, &v);
@@ -17548,7 +17663,11 @@ mod tests {
         assert_eq!(next_pick_dots(None), [LABEL_3; 4]);
         // The card paints four discs of 6 points, 10 points apart, at the right of the row.
         let app = test_app(Settings::default(), Lang::En);
-        let v = waiting_view(Some(game_advice()));
+        // A black capture keeps the plain row: the reminder needs a healthy capture.
+        let v = View {
+            capture: CaptureHealth::Black,
+            ..waiting_view(Some(game_advice()))
+        };
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let input = egui::RawInput {
