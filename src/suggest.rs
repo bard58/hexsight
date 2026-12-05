@@ -21,6 +21,12 @@ use std::hash::{Hash, Hasher};
 
 // The child modules. Each one has an owner package and holds its hooks of `rank` and `advise`.
 // `rank` stays here and calls them; the children read the private items of this module.
+#[allow(dead_code)] // The window uses the grade from the next step on.
+pub mod kiwi_grade;
+#[allow(dead_code)]
+pub mod kiwi_profile;
+#[allow(dead_code)]
+pub mod kiwi_rules;
 mod path;
 pub mod recap;
 pub mod stats;
