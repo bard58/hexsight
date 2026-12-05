@@ -163,6 +163,7 @@ table! {
 
     // ---- Waiting in a game: the next pick
     // The one line of the next-pick card. {0} is the level of the next pick screen.
+    PickPending = "Unpicked augment (level {0})", "Seçilmemiş eklentin var ({0}. seviye)";
     NextPickAt = "Next pick: level {0}", "Sonraki seçim: {0}. seviye";
     PicksDone = "No more pick screens", "Seçim ekranı kalmadı";
     Level = "Level {0}", "Seviye {0}";
@@ -476,6 +477,7 @@ table! {
     OverlayWatching = "watching", "takipte";
     // The word after "Hexsight" in the pill, in a game with a known level. {0} is the level of the next pick.
     OverlayNextPick = "pick at level {0}", "{0}. seviyede seçim";
+    OverlayPickPending = "pick waiting", "seçim bekliyor";
     OverlayPicksDone = "all picks done", "seçimler bitti";
     OverlayClose = "Click or press {0} to close", "Kapatmak için tıkla veya {0} tuşuna bas";
 
@@ -1355,6 +1357,15 @@ mod tests {
             Lang::Tr.fmt(Key::OverlayNextPick, &[&7]),
             "7. seviyede seçim"
         );
+        assert_eq!(
+            Lang::Tr.fmt(Key::PickPending, &[&7]),
+            "Seçilmemiş eklentin var (7. seviye)"
+        );
+        assert_eq!(
+            Lang::En.fmt(Key::PickPending, &[&7]),
+            "Unpicked augment (level 7)"
+        );
+        assert_eq!(Lang::Tr.t(Key::OverlayPickPending), "seçim bekliyor");
         assert_eq!(Lang::En.fmt(Key::GamesLast10Score, &[&7, &3]), "7W 3L");
         assert_eq!(Lang::Tr.fmt(Key::GamesLast10Score, &[&7, &3]), "7G 3M");
         assert_eq!(Lang::Tr.fmt(Key::FooterPatch, &[&"16.21"]), "16.21 yaması");
