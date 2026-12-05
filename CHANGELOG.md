@@ -7,6 +7,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 ### Added
 
 - A pick card now shows a rarity dot (silver, gold or prismatic) before the name, and a "Quest" chip after the name of a quest augment. The data is static: no rates.
+- A pick card now shows how often you took the card before: with this champion, or else with any champion. These are your own counts from My games, never a rate. A new switch in Settings > Card marks turns the line off.
 
 ## [0.1.6] - 2026-12-02
 

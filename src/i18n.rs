@@ -591,6 +591,11 @@ table! {
     FitMark = "fits", "uyar";
     FitLine = "Fits your build: {0}", "Dizilimine uyar: {0}";
     FitTip = "This augment is tied to an item in your build. Hexsight's own rule, not statistics.", "Bu eklenti dizilimindeki bir eşyaya bağlı. Hexsight’ın kendi kuralı, istatistik değil.";
+    OwnChampOnce = "You took it once with this champion", "Bu şampiyonla bir kez aldın";
+    OwnChamp = "You took it {0} times with this champion · {1} wins", "Bu şampiyonla {0} kez aldın · {1} galibiyet";
+    OwnAllOnce = "You took it once before", "Daha önce bir kez aldın";
+    OwnAll = "You took it {0} times before · {1} wins", "Daha önce {0} kez aldın · {1} galibiyet";
+    SetOwnCounts = "Show my past picks on the cards", "Kartlarda önceki seçimlerimi göster";
 
     // ---- Augment rarity and kind (M1).
     RaritySilver = "Silver", "Gümüş";

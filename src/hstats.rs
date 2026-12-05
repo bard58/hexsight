@@ -6,6 +6,7 @@
 //! no advice. Small samples prove little.
 
 use crate::history::{self, Game};
+use crate::model::is_mayhem;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 
@@ -243,6 +244,54 @@ pub fn augment_counts(games: &[&Game]) -> Vec<AugmentCount> {
             .then(a.id.cmp(&b.id))
     });
     v
+}
+
+/// What your own history says about one offered augment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Memory {
+    pub id: i64,
+    /// Games where you took it with this champion (once per game).
+    pub champ_picks: u32,
+    /// Those games that you won.
+    pub champ_wins: u32,
+    /// Games where you took it with any champion (once per game).
+    pub all_picks: u32,
+    /// Those games that you won.
+    pub all_wins: u32,
+}
+
+/// Your past picks of the offered augments. Only Mayhem queues count. An id that you never took
+/// has no entry. The order follows `ids`. These are your own counts, never a rate.
+pub fn augment_memory(games: &[&Game], champion: i64, ids: &[i64]) -> Vec<Memory> {
+    let mut out: Vec<Memory> = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if out.iter().any(|m| m.id == id) {
+            continue;
+        }
+        let mut m = Memory {
+            id,
+            champ_picks: 0,
+            champ_wins: 0,
+            all_picks: 0,
+            all_wins: 0,
+        };
+        for g in games.iter().filter(|g| is_mayhem(g.queue)) {
+            // A repeat in one game counts once.
+            if !g.augments.contains(&id) {
+                continue;
+            }
+            m.all_picks += 1;
+            m.all_wins += u32::from(g.win);
+            if g.champion == champion {
+                m.champ_picks += 1;
+                m.champ_wins += u32::from(g.win);
+            }
+        }
+        if m.all_picks > 0 {
+            out.push(m);
+        }
+    }
+    out
 }
 
 /// Games and wins of one champion.
@@ -606,6 +655,40 @@ mod tests {
             form_series(&refs(&games), FORM_GAMES, FORM_WINDOW).len(),
             50
         );
+    }
+
+    #[test]
+    fn memory_counts_once_per_game_and_splits_champion_and_all() {
+        let games = vec![
+            game(1, "", 10, &[7, 7, 8], true),
+            game(2, "", 10, &[7], false),
+            game(3, "", 20, &[7], true),
+        ];
+        let m = augment_memory(&refs(&games), 10, &[7, 8]);
+        assert_eq!(
+            m[0],
+            Memory {
+                id: 7,
+                champ_picks: 2,
+                champ_wins: 1,
+                all_picks: 3,
+                all_wins: 2
+            }
+        );
+        assert_eq!((m[1].id, m[1].champ_picks, m[1].all_picks), (8, 1, 1));
+        // Another champion has no champion picks, but the overall count stays.
+        let other = augment_memory(&refs(&games), 99, &[7]);
+        assert_eq!((other[0].champ_picks, other[0].all_picks), (0, 3));
+    }
+
+    #[test]
+    fn memory_skips_other_queues_and_unseen_ids() {
+        let mut games = vec![game(1, "", 10, &[7], true), game(2, "", 10, &[7], true)];
+        games[1].queue = 420;
+        let m = augment_memory(&refs(&games), 10, &[7, 99]);
+        assert_eq!(m.len(), 1);
+        assert_eq!((m[0].id, m[0].all_picks, m[0].champ_picks), (7, 1, 1));
+        assert!(augment_memory(&refs(&games), 10, &[99]).is_empty());
     }
 
     #[test]
