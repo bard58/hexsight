@@ -105,11 +105,12 @@ impl Lcu {
             Err(e) => {
                 self.last_error = Some(e.to_string());
                 // Refused connection: the client closed or restarted. Find it again.
-                // A timeout or an HTTP error keeps the connection.
-                let refused = matches!(e, ureq::Error::ConnectionFailed)
-                    || matches!(&e, ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused);
-                if refused {
-                    self.lock = None;
+                // An HTTP error is an answer: the client runs on this port.
+                // A timeout reads the lockfile again (see `after_failure`).
+                if !matches!(e, ureq::Error::StatusCode(_)) {
+                    let refused = matches!(e, ureq::Error::ConnectionFailed)
+                        || matches!(&e, ureq::Error::Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused);
+                    self.after_failure(refused);
                 }
                 None
             }
@@ -151,8 +152,29 @@ impl Lcu {
         res.map(|_| ()).map_err(|e| match e {
             // The text that `failure_of` reads. Not the text of ureq, which can change.
             ureq::Error::StatusCode(code) => format!("{STATUS_PREFIX}{code}"),
-            e => e.to_string(),
+            e => {
+                // No answer: the client can have restarted on a new port.
+                self.after_failure(false);
+                e.to_string()
+            }
         })
+    }
+
+    /// Keep the lockfile current after a request without an answer.
+    ///
+    /// A refused connection means that the client closed or restarted: forget
+    /// the lockfile, and the next pass finds it again. A timeout does not tell
+    /// a slow client from a client that restarted on a new port, because the
+    /// old port can stay silent. So read the lockfile again: a new port or
+    /// password replaces the old one, and a missing lockfile clears it.
+    fn after_failure(&mut self, refused: bool) {
+        if refused {
+            self.lock = None;
+            return;
+        }
+        if let Some(dir) = &self.install_dir {
+            self.lock = read_lockfile(&dir.join("lockfile"));
+        }
     }
 }
 
@@ -933,5 +955,66 @@ mod tests {
             ureq::Error::StatusCode(404).to_string(),
             format!("{STATUS_PREFIX}404")
         );
+    }
+
+    /// A client folder with a lockfile on `port`, unique for each test.
+    fn client_dir(tag: &str, port: u16) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hexsight-test-lcu-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("lockfile"),
+            format!("LeagueClient:8648:{port}:newpass:https"),
+        )
+        .unwrap();
+        dir
+    }
+
+    fn lcu_on(dir: &Path, port: u16) -> Lcu {
+        let mut lcu = Lcu::new();
+        lcu.install_dir = Some(dir.to_path_buf());
+        lcu.lock = Some(Lockfile {
+            port,
+            password: "oldpass".into(),
+        });
+        lcu
+    }
+
+    #[test]
+    fn a_timeout_takes_the_new_port_of_a_restarted_client() {
+        // The client restarted: the lockfile has a new port and password.
+        let dir = client_dir("timeout", 65134);
+        let mut lcu = lcu_on(&dir, 58080);
+        lcu.after_failure(false);
+        let lock = lcu.lock.clone().expect("the new lockfile");
+        assert_eq!((lock.port, lock.password.as_str()), (65134, "newpass"));
+        // A lockfile that is gone clears the connection.
+        std::fs::remove_file(dir.join("lockfile")).unwrap();
+        lcu.after_failure(false);
+        assert!(!lcu.connected());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_connection_forgets_the_lockfile() {
+        let dir = client_dir("refused", 65134);
+        let mut lcu = lcu_on(&dir, 58080);
+        lcu.after_failure(true);
+        assert!(!lcu.connected());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_silent_old_port_does_not_keep_hexsight_on_it() {
+        // The old port takes the connection but never answers, as on 2026-12-11:
+        // "port 58080 does not answer: timeout" for hours after a client restart.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let old = silent.local_addr().unwrap().port();
+        let dir = client_dir("silent", 65134);
+        let mut lcu = lcu_on(&dir, old);
+        assert!(lcu.get("/lol-gameflow/v1/gameflow-phase").is_none());
+        assert_eq!(lcu.port(), Some(65134));
+        drop(silent);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
