@@ -1032,30 +1032,52 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
     }
 }
 
-/// The texts of the verdict line of a pick screen, the best first. A line with card names has a
-/// second text without them, for names that do not fit.
-fn verdict_texts(lang: Lang, sd: &StaticData, v: coach::Verdict) -> Vec<String> {
+/// The word for the place of a card in the verdict lines ("left", "soldaki").
+fn place_word(lang: Lang, x: f32) -> &'static str {
+    lang.t(if x < 0.4 {
+        Key::CoachAtLeft
+    } else if x > 0.6 {
+        Key::CoachAtRight
+    } else {
+        Key::CoachAtMiddle
+    })
+}
+
+/// The texts of the verdict line of a pick screen, the best first: with the card names, then
+/// with the places of the cards (`x_of` gives the center of a card on the screen), then with
+/// neither, for a row where the longer ones do not fit.
+fn verdict_texts(
+    lang: Lang,
+    sd: &StaticData,
+    v: coach::Verdict,
+    x_of: impl Fn(i64) -> Option<f32>,
+) -> Vec<String> {
     let name = |id: i64| sd.augments.get(&id).map(|a| a.name.as_str());
+    let place = |id: i64| x_of(id).map(|x| place_word(lang, x));
+    let mut out = Vec::new();
     match v {
         coach::Verdict::ClearBest(a) => {
-            let mut out: Vec<String> = name(a)
-                .map(|n| lang.fmt(Key::VerdictClear, &[&n]))
-                .into_iter()
-                .collect();
+            out.extend(name(a).map(|n| lang.fmt(Key::VerdictClear, &[&n])));
+            out.extend(place(a).map(|p| lang.fmt(Key::VerdictClearAt, &[&p])));
             out.push(lang.t(Key::VerdictClearShort).to_string());
-            out
         }
         coach::Verdict::CloseCall(a, b) => {
-            let mut out: Vec<String> = name(a)
-                .zip(name(b))
-                .map(|(x, y)| lang.fmt(Key::VerdictClose, &[&x, &y]))
-                .into_iter()
-                .collect();
+            out.extend(
+                name(a)
+                    .zip(name(b))
+                    .map(|(x, y)| lang.fmt(Key::VerdictClose, &[&x, &y])),
+            );
+            out.extend(
+                place(a)
+                    .zip(place(b))
+                    .filter(|(x, y)| x != y)
+                    .map(|(x, y)| lang.fmt(Key::VerdictCloseAt, &[&x, &y])),
+            );
             out.push(lang.t(Key::VerdictCloseShort).to_string());
-            out
         }
-        coach::Verdict::AllWeak => vec![lang.t(Key::VerdictWeak).to_string()],
+        coach::Verdict::AllWeak => out.push(lang.t(Key::VerdictWeak).to_string()),
     }
+    out
 }
 
 /// The coach of an offer (`suggest::kiwi_coach`): your champion, the facts of each card, your
@@ -6015,7 +6037,8 @@ impl App {
                         ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
                     let room = line.width() - 16.0;
                     let font = FontId::proportional(11.5);
-                    let text = fit_or_last(verdict_texts(lang, sd, verdict), |t| {
+                    let x_of = |id: i64| offer.cards.iter().find(|c| c.id == id).map(|c| c.x);
+                    let text = fit_or_last(verdict_texts(lang, sd, verdict, x_of), |t| {
                         ui.painter()
                             .layout_no_wrap(t.to_string(), font.clone(), LABEL)
                             .size()
@@ -11122,7 +11145,7 @@ mod tests {
                 let reason = &why_texts(lang, &sd, c.reasons[0])[0];
                 assert!(card.iter().any(|t| t == reason), "{lang:?}: {card:?}");
             }
-            let line = &verdict_texts(lang, &sd, verdict)[0];
+            let line = &verdict_texts(lang, &sd, verdict, |_| None)[0];
             assert!(card.iter().any(|t| t == line), "{lang:?}: {card:?}");
             for t in &card {
                 assert!(
@@ -11293,11 +11316,19 @@ mod tests {
                 Verdict::AllWeak,
                 Verdict::ClearBest(77),
             ] {
-                let texts = verdict_texts(lang, &sd, v);
-                let last = texts.last().unwrap();
-                let w = text_width(&ctx, last, FontId::proportional(11.5));
-                if w > verdict_room {
-                    long.push(format!("{lang:?} {last:?} needs {w:.1} of {verdict_room}"));
+                // The places of the cards fit, and so does the text without names or places.
+                let x_of = |id: i64| {
+                    [(1, 0.2), (2, 0.5), (3, 0.8)]
+                        .iter()
+                        .find(|c| c.0 == id)
+                        .map(|c| c.1)
+                };
+                let texts = verdict_texts(lang, &sd, v, x_of);
+                for t in texts.iter().skip(usize::from(texts.len() > 1)) {
+                    let w = text_width(&ctx, t, FontId::proportional(11.5));
+                    if w > verdict_room {
+                        long.push(format!("{lang:?} {t:?} needs {w:.1} of {verdict_room}"));
+                    }
                 }
             }
             // Common card names fit the verdict lines with the names.
@@ -11305,7 +11336,7 @@ mod tests {
             common.augments.get_mut(&2).unwrap().name = "Blunt Force".into();
             common.augments.get_mut(&3).unwrap().name = "Draw Your Sword".into();
             for v in [Verdict::ClearBest(2), Verdict::CloseCall(2, 3)] {
-                let line = &verdict_texts(lang, &common, v)[0];
+                let line = &verdict_texts(lang, &common, v, |_| None)[0];
                 assert!(fits(line, verdict_room), "{lang:?} {line:?}");
             }
         }
@@ -13448,6 +13479,48 @@ mod tests {
             history: history.clone(),
             ..pick_view()
         };
+        // A pick screen with the letters of the coach: champion 1 is Annie in the traits table, and
+        // the cards have real keys. The verdict line adds a row to the pick card.
+        let mut coach_sd = Arc::try_unwrap(window_data(24)).ok().unwrap();
+        for (id, api) in [
+            (1, "LichBrain"),
+            (2, "ARAM_BluntForce"),
+            (3, "ARAM_DrawYourSword"),
+        ] {
+            coach_sd.augments.get_mut(&id).unwrap().api = api.into();
+        }
+        let coach_sd = Arc::new(coach_sd);
+        let coach_view = || View {
+            sd: Some(coach_sd.clone()),
+            ..base()
+        };
+        let coach_pick = coach_view();
+        let coaching = card_coach(
+            coach_pick.sd.as_deref(),
+            coach_pick.mine,
+            None,
+            &CoachTeam::default(),
+            coach_pick.offer.as_ref().unwrap(),
+        )
+        .unwrap();
+        let verdict = coaching.verdict.expect("the coach view has a verdict line");
+        for lang in [Lang::En, Lang::Tr] {
+            let texts = page_texts(Settings::default(), lang, &coach_pick);
+            let lines = verdict_texts(lang, coach_pick.sd.as_ref().unwrap(), verdict, |_| None);
+            let places = verdict_texts(lang, coach_pick.sd.as_ref().unwrap(), verdict, |id| {
+                coach_pick
+                    .offer
+                    .as_ref()
+                    .and_then(|o| o.cards.iter().find(|c| c.id == id))
+                    .map(|c| c.x)
+            });
+            assert!(
+                texts
+                    .iter()
+                    .any(|t| lines.contains(t) || places.contains(t)),
+                "{lang:?}: no verdict line in {texts:?}"
+            );
+        }
         // Champ select: a bench of `n`, `trades` trade requests, the build, and the line about the item sets.
         let select = |n: i64, trades: i64| View {
             phase: Phase::ChampSelect,
@@ -13485,6 +13558,7 @@ mod tests {
                 },
             ),
             ("pick".to_string(), base()),
+            ("pick with the coach".to_string(), coach_view()),
             (
                 "after".to_string(),
                 View {

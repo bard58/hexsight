@@ -663,7 +663,7 @@ table! {
     CoachUsesRanged = "Fits your range", "Menziline uyar";
     CoachUsesBurst = "Fits your burst damage", "Ani hasarına uyar";
     CoachLacksAutos = "You rarely basic attack", "Temel saldırıyı az kullanıyorsun";
-    CoachLacksSpells = "Your spells do little damage", "Becerilerle az hasar veriyorsun";
+    CoachLacksSpells = "You rarely cast spells", "Beceriyi az kullanıyorsun";
     CoachLacksOnHit = "You have no on-hit effects", "İsabet etkin yok";
     CoachLacksCrit = "You rarely build crit", "Kritik pek almıyorsun";
     CoachLacksHaste = "Ability haste does little for you", "Beceri hızı sana az yarar";
@@ -692,7 +692,7 @@ table! {
     CoachRangedOnly = "Ranged only, you are melee", "Menzilliler için, sana uymaz";
     CoachWrongReach = "Your range does not fit", "Menzilin uymuyor";
     CoachEarly = "Early: time to grow it", "Erken, büyütmeye vaktin var";
-    CoachLate = "Grows slowly: late for it", "Yavaş büyür, artık geç";
+    CoachLate = "Late in the game for it", "Bunu almak için artık geç";
     CoachPairsAp = "Pairs with your AP cards", "AP kartlarınla uyumlu";
     CoachPairsAd = "Pairs with your AD cards", "AD kartlarınla uyumlu";
     CoachPairsAttackSpeed = "Pairs with your attack speed", "Saldırı hızı kartlarınla uyumlu";
@@ -721,10 +721,16 @@ table! {
     CoachGeneral = "Works on any champion", "Her şampiyona yarar";
     // ---- Card coach: one verdict line for the whole pick screen.
     VerdictClear = "Take {0}: clear best", "Açık ara en iyisi: {0}";
+    VerdictClearAt = "Take the {0} card: clear best", "Açık ara en iyisi {0} kart";
     VerdictClearShort = "One card is the clear best", "Bir kart açık ara önde";
     VerdictClose = "{0} or {1}: close call", "Kıl payı: {0} ya da {1}";
+    VerdictCloseAt = "Close call: {0} or {1} card", "Kıl payı: {0} ya da {1}";
     VerdictCloseShort = "The top two are a close call", "İlk iki kart başa baş";
     VerdictWeak = "All weak: a reroll is worth it", "Hepsi zayıf, yenilemeye değer";
+    // The place of a card in the verdict lines, when its name does not fit.
+    CoachAtLeft = "left", "soldaki";
+    CoachAtMiddle = "middle", "ortadaki";
+    CoachAtRight = "right", "sağdaki";
 
     // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
     // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
