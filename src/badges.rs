@@ -14,7 +14,7 @@ use crate::i18n::Lang;
 use crate::kit;
 use crate::model::ChampStats;
 use crate::ocr::Geometry;
-use crate::suggest::kiwi_grade::{Grade, GradeAdvice};
+use crate::suggest::kiwi_coach::{Coaching, Grade};
 use crate::theme::*;
 use crate::worker::Offer;
 use egui::epaint::Shadow;
@@ -80,7 +80,7 @@ pub fn layer(
     min_games: u32,
     highlight: bool,
     mode: CardGradeMode,
-    grades: Option<&GradeAdvice>,
+    grades: Option<&Coaching>,
 ) -> Option<Layer> {
     let geometry = offer.geometry?;
     let none = ChampStats::default();
@@ -651,17 +651,18 @@ mod tests {
         );
     }
 
-    fn advice(cards: &[(i64, Option<Grade>)]) -> GradeAdvice {
-        GradeAdvice {
+    fn advice(cards: &[(i64, Option<Grade>)]) -> Coaching {
+        Coaching {
             cards: cards
                 .iter()
-                .map(|&(id, grade)| crate::suggest::kiwi_grade::CardGrade {
+                .map(|&(id, grade)| crate::suggest::kiwi_coach::CardCoach {
                     id,
                     grade,
                     reasons: Vec::new(),
+                    score: 0,
                 })
                 .collect(),
-            reroll_hint: false,
+            verdict: None,
         }
     }
 

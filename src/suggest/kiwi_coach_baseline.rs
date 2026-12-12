@@ -1,11 +1,10 @@
-//! The baseline of the coach: the old grade and the coach over every champion and every card of
+//! The baseline of the coach: the coach over every champion and every card of
 //! the real data. It is ignored, and it skips when `HEXSIGHT_COACH_DATA` is not set. That folder
 //! holds `cherry.json` (cherry-augments), `lists.json` (augment-lists) and `champs.json`
 //! (champion-summary). Run it with `-- --ignored --nocapture` and read the printed table.
 
 use super::*;
 use crate::data;
-use crate::suggest::kiwi_grade::{self, GradeInput};
 use std::collections::HashMap;
 
 const OFFERS: usize = 2000;
@@ -67,20 +66,6 @@ fn without_table(sd: &StaticData) -> StaticData {
 }
 
 type Grader<'a> = dyn Fn(&StaticData, i64, &[i64], u8) -> Vec<Option<Grade>> + 'a;
-
-fn old_engine(sd: &StaticData, champion: i64, offers: &[i64], _screen: u8) -> Vec<Option<Grade>> {
-    let profile = Profile::of(sd, champion, None);
-    kiwi_grade::grade(&GradeInput {
-        offers,
-        sd,
-        profile: &profile,
-        ctx: None,
-    })
-    .cards
-    .iter()
-    .map(|c| c.grade)
-    .collect()
-}
 
 fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Vec<Option<Grade>> {
     coach(&CoachInput {
@@ -257,7 +242,7 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
 
 #[test]
 #[ignore = "needs HEXSIGHT_COACH_DATA, a folder with the real data files"]
-fn baseline_of_the_old_grade_and_the_coach() {
+fn baseline_of_the_coach() {
     let Ok(dir) = std::env::var("HEXSIGHT_COACH_DATA") else {
         println!("HEXSIGHT_COACH_DATA is not set: skipped");
         return;
@@ -279,7 +264,6 @@ fn baseline_of_the_old_grade_and_the_coach() {
         .collect();
     println!("champions without a row: {no_row:?}");
     println!();
-    report("OLD grade (kiwi_grade)", &sd, &old_engine);
     report("NEW coach (kiwi_coach)", &sd, &new_engine);
     report(
         "NEW coach, role fallback only",

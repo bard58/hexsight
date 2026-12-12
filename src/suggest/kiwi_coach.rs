@@ -15,7 +15,14 @@ use super::kiwi_champs::{self as champs, Traits};
 use super::kiwi_profile::{Dmg, Profile, Reach};
 use crate::model::{StaticData, cat};
 
-pub use super::kiwi_grade::Grade;
+/// The letter of a card, best first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Grade {
+    S,
+    A,
+    B,
+    C,
+}
 
 /// A trait of a champion that a reason names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

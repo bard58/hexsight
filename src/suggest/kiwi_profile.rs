@@ -1,4 +1,6 @@
-//! The profile of your champion for the card grade: its damage type, its range and its role.
+//! The profile of a champion from its roles: its damage type, its range and its role. The coach
+//! uses it for a champion without a row in the traits table, and the team mix hint of champ select
+//! uses it for each champion of your team.
 //!
 //! It reads the roles of the champion summary and a short hand-written list of exceptions.
 //! The damage share of the champion (`ChampStats.magic_share`) is a fallback only. It is a
@@ -147,6 +149,7 @@ impl Gaps {
         self.clear() && self.front == 0
     }
 
+    #[cfg(test)]
     pub fn any(&self) -> bool {
         self.short_ap() || self.short_ad() || self.no_front()
     }

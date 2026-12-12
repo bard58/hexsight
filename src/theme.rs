@@ -35,8 +35,8 @@ pub const GRADE_B: Color32 = Color32::from_rgb(140, 150, 255);
 pub const GRADE_C: Color32 = Color32::from_rgb(196, 92, 86);
 
 /// The color of a card grade letter.
-pub fn grade_color(g: crate::suggest::kiwi_grade::Grade) -> Color32 {
-    use crate::suggest::kiwi_grade::Grade;
+pub fn grade_color(g: crate::suggest::kiwi_coach::Grade) -> Color32 {
+    use crate::suggest::kiwi_coach::Grade;
     match g {
         Grade::S => GRADE_S,
         Grade::A => GRADE_A,

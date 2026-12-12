@@ -107,14 +107,16 @@ def cards_rs(rows):
 /// What a card gives, or what it grows with.
 pub mod scale {{
 {bit_consts(SCALES)}
-    /// Every flag of this module.
+    /// Every flag of this module. The tests check the table against it.
+    #[cfg(test)]
     pub const ALL: u32 = (1 << {len(SCALES)}) - 1;
 }}
 
 /// What the champion must do or be for the card to pay off.
 pub mod need {{
 {bit_consts(NEEDS)}
-    /// Every flag of this module.
+    /// Every flag of this module. The tests check the table against it.
+    #[cfg(test)]
     pub const ALL: u32 = (1 << {len(NEEDS)}) - 1;
 }}
 

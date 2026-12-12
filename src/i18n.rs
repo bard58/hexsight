@@ -642,20 +642,89 @@ table! {
     TipQuest = "A quest augment: it gets stronger as you finish its task.", "Görev eklentisi: görevini bitirdikçe güçlenir.";
     SetCardGrade = "Card letter", "Kart notu";
     GradeRules = "Hexsight rules", "Hexsight kuralı";
-    TipCardGrade = "S, A, B and C come from Hexsight's own rules: your champion, the kind of card and the enemy team. No win rates.", "S, A, B ve C harfleri Hexsight’ın kendi kurallarından gelir: şampiyonun, kartın türü ve rakip takım. Kazanma oranı kullanılmaz.";
-    GradeFitAp = "Fits your ability power", "Yetenek gücüne uyuyor";
-    GradeFitAd = "Fits your attack damage", "Saldırı gücüne uyuyor";
-    GradeWrongAp = "Needs ability power, you deal attack damage", "Yetenek gücü ister, sen saldırı gücüyle oynuyorsun";
-    GradeWrongAd = "Needs attack damage, you deal ability power", "Saldırı gücü ister, sen yetenek gücüyle oynuyorsun";
-    GradeMeleeOnly = "Melee champions only", "Yalnızca yakın dövüşçülere";
-    GradeRangedOnly = "Ranged champions only", "Yalnızca menzillilere";
-    GradeFront = "Good for a frontline champion", "Ön safta oynayana yarar";
-    GradeAllies = "Helps your allies", "Takım arkadaşlarına yarar";
-    GradeVsFed = "Keeps you alive against their fed carry", "Öne geçmiş rakibe karşı hayatta tutar";
-    GradeVsLean = "Holds up against their damage type", "Rakibin hasar türüne karşı dayanıklılık verir";
-    GradeAny = "Works on any champion", "Her şampiyona uyar";
-    GradeQuest = "A quest: pays off later", "Görev eklentisi, karşılığını geç verir";
-    GradeReroll = "No card fits well. Consider a reroll.", "Hiçbir kart tam uymuyor, yenilemeyi düşünebilirsin.";
+    TipCardGrade = "S, A, B and C come from Hexsight's own coach: your champion, your items, your team, the enemy team and the facts of each card. No win rates.", "S, A, B ve C harfleri Hexsight’ın kendi koçundan gelir: şampiyonun, eşyaların, takımın, rakip takım ve kartın kendisi. Kazanma oranı kullanılmaz.";
+    // ---- Card coach: the second line of a card row. No text holds a number.
+    CoachUsesAutos = "Fits your basic attacks", "Temel saldırılarına uyar";
+    CoachUsesSpells = "Fits your spells", "Becerilerine uyar";
+    CoachUsesOnHit = "Fits your on-hit effects", "İsabet etkilerine uyar";
+    CoachUsesCrit = "Fits your crit", "Kritik vuruşlarına uyar";
+    CoachUsesHaste = "Fits your ability haste", "Beceri hızına uyar";
+    CoachUsesTank = "You are tanky: a good fit", "Tanksın, sana uyar";
+    CoachUsesSelfHeal = "Fits your self-healing", "Kendini iyileştirmene uyar";
+    CoachUsesAllyAid = "Fits your help for allies", "Takımını desteklemene uyar";
+    CoachUsesDash = "Fits your dashes", "Atılmalarına uyar";
+    CoachUsesHardCc = "Fits your crowd control", "Kitle kontrolüne uyar";
+    CoachUsesDot = "Fits your damage over time", "Süreli hasarına uyar";
+    CoachUsesPoke = "Fits your poke", "Uzaktan dürtmene uyar";
+    CoachUsesUlt = "Fits your ultimate", "Ultine uyar";
+    CoachUsesStacker = "Fits your stacking", "Yük biriktirmene uyar";
+    CoachUsesMana = "Fits your mana use", "Mana kullanımına uyar";
+    CoachUsesMelee = "Fits your close-range fights", "Yakın dövüşüne uyar";
+    CoachUsesRanged = "Fits your range", "Menziline uyar";
+    CoachUsesBurst = "Fits your burst damage", "Ani hasarına uyar";
+    CoachLacksAutos = "You rarely basic attack", "Temel saldırıyı az kullanıyorsun";
+    CoachLacksSpells = "Your spells do little damage", "Becerilerle az hasar veriyorsun";
+    CoachLacksOnHit = "You have no on-hit effects", "İsabet etkin yok";
+    CoachLacksCrit = "You rarely build crit", "Kritik pek almıyorsun";
+    CoachLacksHaste = "Ability haste does little for you", "Beceri hızı sana az yarar";
+    CoachLacksTank = "You are not a tank", "Tank değilsin";
+    CoachLacksSelfHeal = "You barely heal yourself", "Kendini pek iyileştirmiyorsun";
+    CoachLacksAllyAid = "You rarely help allies", "Takımına pek destek olmuyorsun";
+    CoachLacksDash = "You have few dashes", "Atılma becerin az";
+    CoachLacksHardCc = "You have little crowd control", "Kitle kontrolün az";
+    CoachLacksDot = "You deal little damage over time", "Süreli hasarın az";
+    CoachLacksPoke = "You rarely poke", "Uzaktan pek dürtmüyorsun";
+    CoachLacksUlt = "Your ultimate is not your key spell", "Ultin pek belirleyici değil";
+    CoachLacksStacker = "You build no stacks", "Yük biriktirmiyorsun";
+    CoachLacksMana = "You use no mana", "Mana kullanmıyorsun";
+    CoachLacksMelee = "You fight from range", "Uzaktan dövüşüyorsun";
+    CoachLacksRanged = "You fight up close", "Yakından dövüşüyorsun";
+    CoachLacksBurst = "You deal little burst", "Ani hasarın az";
+    CoachDamageAp = "Fits your AP damage", "AP hasarına uyar";
+    CoachDamageAd = "Fits your AD damage", "AD hasarına uyar";
+    CoachDamageMixed = "Fits your damage", "Hasarına uyar";
+    CoachWrongAp = "Wants AP, you deal AD", "AP ister, sen AD vuruyorsun";
+    CoachWrongAd = "Wants AD, you deal AP", "AD ister, sen AP vuruyorsun";
+    CoachWrongMixed = "Wrong damage type for you", "Hasar türün uymuyor";
+    CoachBuildAp = "Your build leans AP", "Dizilimin AP’ye dönük";
+    CoachBuildAd = "Your build leans AD", "Dizilimin AD’ye dönük";
+    CoachMeleeOnly = "Melee only, you are ranged", "Yakın dövüş kartı, sana uymaz";
+    CoachRangedOnly = "Ranged only, you are melee", "Menzilliler için, sana uymaz";
+    CoachWrongReach = "Your range does not fit", "Menzilin uymuyor";
+    CoachEarly = "Early: time to grow it", "Erken, büyütmeye vaktin var";
+    CoachLate = "Grows slowly: late for it", "Yavaş büyür, artık geç";
+    CoachPairsAp = "Pairs with your AP cards", "AP kartlarınla uyumlu";
+    CoachPairsAd = "Pairs with your AD cards", "AD kartlarınla uyumlu";
+    CoachPairsAttackSpeed = "Pairs with your attack speed", "Saldırı hızı kartlarınla uyumlu";
+    CoachPairsOnHit = "Pairs with your on-hit cards", "İsabet kartlarınla uyumlu";
+    CoachPairsCrit = "Pairs with your crit cards", "Kritik kartlarınla uyumlu";
+    CoachPairsHaste = "Pairs with your haste cards", "Beceri hızı kartlarınla uyumlu";
+    CoachPairsHealth = "Pairs with your health cards", "Can kartlarınla uyumlu";
+    CoachPairsSelfHeal = "Pairs with your healing cards", "İyileştirme kartlarınla uyumlu";
+    CoachPairsShield = "Pairs with your shield cards", "Kalkan kartlarınla uyumlu";
+    CoachPairsAllyAid = "Pairs with your support cards", "Destek kartlarınla uyumlu";
+    CoachPairsPen = "Pairs with your pen cards", "Delme kartlarınla uyumlu";
+    CoachFeeds = "Works with your {0}", "{0} ile iyi gider";
+    CoachFeedsShort = "Works with a card you took", "Aldığın bir kartla iyi gider";
+    CoachVsTanks = "Good against their tanks", "Rakip tanklara karşı iyi";
+    CoachVsHealers = "Cuts their healing", "Rakibin iyileşmesini keser";
+    CoachVsFed = "Keeps you alive against {0}", "{0} karşısında hayatta tutar";
+    CoachVsFedShort = "Holds up against their fed carry", "Öne geçen rakibe karşı tutar";
+    CoachVsAp = "Their damage is mostly AP", "Rakip çoğunlukla AP vuruyor";
+    CoachVsAd = "Their damage is mostly AD", "Rakip çoğunlukla AD vuruyor";
+    CoachVsLean = "Holds up against their damage", "Rakibin hasarına karşı tutar";
+    CoachVsPoke = "Helps against their poke", "Rakip dürtmesine karşı iyi";
+    CoachAidCarries = "Boosts the carries of your team", "Takımındaki taşıyıcılara güç katar";
+    CoachNoFront = "Your team has no front line", "Takımında ön saf yok";
+    CoachRandom = "Random reward: a middling pick", "Rastgele ödül, ortalama bir seçim";
+    CoachStrong = "Strong on almost anyone", "Hemen her şampiyonda güçlü";
+    CoachGeneral = "Works on any champion", "Her şampiyona yarar";
+    // ---- Card coach: one verdict line for the whole pick screen.
+    VerdictClear = "Take {0}: clear best", "Açık ara en iyisi: {0}";
+    VerdictClearShort = "One card is the clear best", "Bir kart açık ara önde";
+    VerdictClose = "{0} or {1}: close call", "Kıl payı: {0} ya da {1}";
+    VerdictCloseShort = "The top two are a close call", "İlk iki kart başa baş";
+    VerdictWeak = "All weak: a reroll is worth it", "Hepsi zayıf, yenilemeye değer";
 
     // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
     // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
@@ -958,28 +1027,24 @@ mod tests {
     }
 
     #[test]
-    fn no_turkish_grade_text_holds_a_percent_sign() {
-        let keys = [
-            Key::SetCardGrade,
-            Key::GradeRules,
-            Key::TipCardGrade,
-            Key::GradeFitAp,
-            Key::GradeFitAd,
-            Key::GradeWrongAp,
-            Key::GradeWrongAd,
-            Key::GradeMeleeOnly,
-            Key::GradeRangedOnly,
-            Key::GradeFront,
-            Key::GradeAllies,
-            Key::GradeVsFed,
-            Key::GradeVsLean,
-            Key::GradeAny,
-            Key::GradeQuest,
-            Key::GradeReroll,
-        ];
-        for key in keys {
-            assert!(!Lang::Tr.t(key).contains('%'), "{key:?}");
+    fn no_grade_text_holds_a_digit_or_a_percent_sign() {
+        let mut n = 0;
+        for key in KEYS.iter().filter(|k| {
+            let name = format!("{k:?}");
+            name.starts_with("Coach") || name.starts_with("Verdict") || name.contains("CardGrade")
+        }) {
+            n += 1;
+            for lang in [Lang::En, Lang::Tr] {
+                let text = lang.t(*key);
+                // `{0}` is a place for a name, not a number.
+                let plain = text.replace("{0}", "").replace("{1}", "");
+                assert!(
+                    !plain.contains('%') && !plain.chars().any(|c| c.is_ascii_digit()),
+                    "{key:?} {lang:?}: {text}"
+                );
+            }
         }
+        assert!(n > 80, "{n} coach texts");
     }
 
     #[test]

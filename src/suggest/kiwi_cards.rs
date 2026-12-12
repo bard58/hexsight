@@ -23,7 +23,8 @@ pub mod scale {
     pub const ANTI_HEAL: u32 = 1 << 14;
     pub const CC: u32 = 1 << 15;
     pub const ECON: u32 = 1 << 16;
-    /// Every flag of this module.
+    /// Every flag of this module. The tests check the table against it.
+    #[cfg(test)]
     pub const ALL: u32 = (1 << 17) - 1;
 }
 
@@ -44,7 +45,8 @@ pub mod need {
     pub const FAR: u32 = 1 << 12;
     pub const DEATH: u32 = 1 << 13;
     pub const LOW_HEALTH: u32 = 1 << 14;
-    /// Every flag of this module.
+    /// Every flag of this module. The tests check the table against it.
+    #[cfg(test)]
     pub const ALL: u32 = (1 << 15) - 1;
 }
 

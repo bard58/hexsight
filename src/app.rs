@@ -9,6 +9,7 @@ use crate::kit::{self, fmt_n};
 use crate::lcu::{Phase, Trade, TradeCall, TradeState};
 use crate::model::*;
 use crate::ocr::{CaptureHealth, Card, ScanRecord};
+use crate::suggest::kiwi_coach as coach;
 use crate::suggest::{self, Advice, GameContext, ItemPick, Reason};
 use crate::theme::{self, glyph, *};
 use crate::update;
@@ -21,7 +22,7 @@ use std::sync::Arc;
 /// Which letter the pick views show on a card. Only one shows at a time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CardGradeMode {
-    /// S, A, B or C from Hexsight's own rules (`suggest::kiwi_grade`). No rate goes in.
+    /// S, A, B or C from Hexsight's own coach (`suggest::kiwi_coach`). No rate goes in.
     #[default]
     Rules,
     /// The data tier of the card, with its games and the confidence bars (the view of 0.1.6).
@@ -587,6 +588,10 @@ pub struct App {
     /// room between the title bar and the footer, the page scrolls (`main_area`).
     main_h: Option<f32>,
     debug_offer: Option<Offer>,
+    /// Debug capture (env HEXSIGHT_CHAMP): the champion id that the card coach uses in place of
+    /// your champion, so HEXSIGHT_OFFER shows letters without a game. Only the coach reads it: it
+    /// asks for no stats and writes no item set.
+    debug_champ: Option<i64>,
     /// Debug capture (env HEXSIGHT_PICKS): the cards of the earlier pick screens. The window shows them
     /// whatever the game says, so a capture in the phase InGame keeps them (a new game clears the shared ones).
     debug_offered: Option<Vec<(usize, Vec<i64>)>>,
@@ -869,63 +874,225 @@ impl PickCell {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CellGrade {
     /// `None` when Hexsight knows nothing of the card: the cell shows a dash.
-    grade: Option<suggest::kiwi_grade::Grade>,
+    grade: Option<coach::Grade>,
     /// The strongest reason, the second line of a row.
-    reason: Option<suggest::kiwi_grade::GradeReason>,
+    reason: Option<coach::Why>,
 }
 
-/// The line of a grade reason.
-fn grade_reason_key(r: suggest::kiwi_grade::GradeReason) -> Key {
-    use suggest::kiwi_grade::GradeReason as R;
-    match r {
-        R::FitAp => Key::GradeFitAp,
-        R::FitAd => Key::GradeFitAd,
-        R::WrongAp => Key::GradeWrongAp,
-        R::WrongAd => Key::GradeWrongAd,
-        R::MeleeOnly => Key::GradeMeleeOnly,
-        R::RangedOnly => Key::GradeRangedOnly,
-        R::Front => Key::GradeFront,
-        R::Allies => Key::GradeAllies,
-        R::VsFed => Key::GradeVsFed,
-        R::VsLean => Key::GradeVsLean,
-        R::Any => Key::GradeAny,
-        R::Quest => Key::GradeQuest,
+/// What the coach reads from the player list of the game: your items and the champions of your
+/// allies. Both are empty outside a game, and while every suggestion setting is off, because the
+/// poll thread then does not read the player list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct CoachTeam {
+    items: Vec<i64>,
+    /// Without you. Empty when your side is not known.
+    allies: Vec<i64>,
+}
+
+/// Your items and your allies from the last player list (`Shared::roster`).
+fn coach_team(roster: Option<&suggest::Roster>) -> CoachTeam {
+    let Some(r) = roster else {
+        return CoachTeam::default();
+    };
+    let me = r.me();
+    let allies = r
+        .players
+        .iter()
+        .enumerate()
+        .filter(|(i, p)| {
+            *i != r.me && me.side != suggest::Side::Unknown && p.side == me.side && p.champion > 0
+        })
+        .map(|(_, p)| p.champion)
+        .collect();
+    CoachTeam {
+        items: me.items.clone(),
+        allies,
     }
 }
 
-/// The letters of an offer from Hexsight's own rules: your champion, the kind of each card and
-/// the enemy team of the game. `None` without a champion or without the static data. The enemy
-/// context comes from the poll thread, so it is missing outside a game. No rate goes in. The only
-/// number from the stats is the damage share of the champion, a fallback for its damage type.
-fn card_grades(
+/// The text of a trait in the `Uses` reasons.
+fn uses_key(t: coach::Trait) -> Key {
+    use coach::Trait as T;
+    match t {
+        T::Autos => Key::CoachUsesAutos,
+        T::Spells => Key::CoachUsesSpells,
+        T::OnHit => Key::CoachUsesOnHit,
+        T::Crit => Key::CoachUsesCrit,
+        T::Haste => Key::CoachUsesHaste,
+        T::Tank => Key::CoachUsesTank,
+        T::SelfHeal => Key::CoachUsesSelfHeal,
+        T::AllyAid => Key::CoachUsesAllyAid,
+        T::Dash => Key::CoachUsesDash,
+        T::HardCc => Key::CoachUsesHardCc,
+        T::Dot => Key::CoachUsesDot,
+        T::Poke => Key::CoachUsesPoke,
+        T::Ult => Key::CoachUsesUlt,
+        T::Stacker => Key::CoachUsesStacker,
+        T::Mana => Key::CoachUsesMana,
+        T::Melee => Key::CoachUsesMelee,
+        T::Ranged => Key::CoachUsesRanged,
+        T::Burst => Key::CoachUsesBurst,
+    }
+}
+
+/// The text of a trait in the `Lacks` reasons.
+fn lacks_key(t: coach::Trait) -> Key {
+    use coach::Trait as T;
+    match t {
+        T::Autos => Key::CoachLacksAutos,
+        T::Spells => Key::CoachLacksSpells,
+        T::OnHit => Key::CoachLacksOnHit,
+        T::Crit => Key::CoachLacksCrit,
+        T::Haste => Key::CoachLacksHaste,
+        T::Tank => Key::CoachLacksTank,
+        T::SelfHeal => Key::CoachLacksSelfHeal,
+        T::AllyAid => Key::CoachLacksAllyAid,
+        T::Dash => Key::CoachLacksDash,
+        T::HardCc => Key::CoachLacksHardCc,
+        T::Dot => Key::CoachLacksDot,
+        T::Poke => Key::CoachLacksPoke,
+        T::Ult => Key::CoachLacksUlt,
+        T::Stacker => Key::CoachLacksStacker,
+        T::Mana => Key::CoachLacksMana,
+        T::Melee => Key::CoachLacksMelee,
+        T::Ranged => Key::CoachLacksRanged,
+        T::Burst => Key::CoachLacksBurst,
+    }
+}
+
+/// The text of a stat in the pairs reason.
+fn pairs_key(s: coach::Stat) -> Key {
+    use coach::Stat as S;
+    match s {
+        S::Ap => Key::CoachPairsAp,
+        S::Ad => Key::CoachPairsAd,
+        S::AttackSpeed => Key::CoachPairsAttackSpeed,
+        S::OnHit => Key::CoachPairsOnHit,
+        S::Crit => Key::CoachPairsCrit,
+        S::Haste => Key::CoachPairsHaste,
+        S::Health => Key::CoachPairsHealth,
+        S::SelfHeal => Key::CoachPairsSelfHeal,
+        S::Shield => Key::CoachPairsShield,
+        S::AllyAid => Key::CoachPairsAllyAid,
+        S::Pen => Key::CoachPairsPen,
+    }
+}
+
+/// The texts of a coach reason, the best first. A reason with a name has a second text without
+/// it, for a row where the name does not fit. No text holds a number: the counts of tanks,
+/// healers and carries stay out.
+fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
+    use coach::Why as W;
+    use suggest::kiwi_profile::{Dmg, Reach};
+    let t = |k: Key| vec![lang.t(k).to_string()];
+    let named = |k: Key, name: Option<&str>, short: Key| {
+        let mut out: Vec<String> = name.map(|n| lang.fmt(k, &[&n])).into_iter().collect();
+        out.push(lang.t(short).to_string());
+        out
+    };
+    match why {
+        W::Uses(tr) => t(uses_key(tr)),
+        W::Lacks(tr) => t(lacks_key(tr)),
+        W::Damage(Dmg::Ap) => t(Key::CoachDamageAp),
+        W::Damage(Dmg::Ad) => t(Key::CoachDamageAd),
+        W::Damage(Dmg::Mixed) => t(Key::CoachDamageMixed),
+        W::WrongDamage(Dmg::Ap) => t(Key::CoachWrongAp),
+        W::WrongDamage(Dmg::Ad) => t(Key::CoachWrongAd),
+        W::WrongDamage(Dmg::Mixed) => t(Key::CoachWrongMixed),
+        W::Build(Dmg::Ap) => t(Key::CoachBuildAp),
+        W::Build(Dmg::Ad) => t(Key::CoachBuildAd),
+        W::Build(Dmg::Mixed) => t(Key::CoachDamageMixed),
+        W::WrongReach(Reach::Melee) => t(Key::CoachMeleeOnly),
+        W::WrongReach(Reach::Ranged) => t(Key::CoachRangedOnly),
+        W::WrongReach(Reach::Unknown) => t(Key::CoachWrongReach),
+        W::Early => t(Key::CoachEarly),
+        W::Late => t(Key::CoachLate),
+        W::PairsWith(stat) => t(pairs_key(stat)),
+        W::Feeds(id) => named(
+            Key::CoachFeeds,
+            sd.augments.get(&id).map(|a| a.name.as_str()),
+            Key::CoachFeedsShort,
+        ),
+        W::VsTanks(_) => t(Key::CoachVsTanks),
+        W::VsHealers(_) => t(Key::CoachVsHealers),
+        W::VsFed(id) => named(
+            Key::CoachVsFed,
+            sd.champions.get(&id).map(|c| c.name.as_str()),
+            Key::CoachVsFedShort,
+        ),
+        W::VsOneSided(Dmg::Ap) => t(Key::CoachVsAp),
+        W::VsOneSided(Dmg::Ad) => t(Key::CoachVsAd),
+        W::VsOneSided(Dmg::Mixed) => t(Key::CoachVsLean),
+        W::VsPoke(_) => t(Key::CoachVsPoke),
+        W::AidCarries(_) => t(Key::CoachAidCarries),
+        W::NoFront => t(Key::CoachNoFront),
+        W::Random => t(Key::CoachRandom),
+        W::Strong => t(Key::CoachStrong),
+        W::General => t(Key::CoachGeneral),
+    }
+}
+
+/// The texts of the verdict line of a pick screen, the best first. A line with card names has a
+/// second text without them, for names that do not fit.
+fn verdict_texts(lang: Lang, sd: &StaticData, v: coach::Verdict) -> Vec<String> {
+    let name = |id: i64| sd.augments.get(&id).map(|a| a.name.as_str());
+    match v {
+        coach::Verdict::ClearBest(a) => {
+            let mut out: Vec<String> = name(a)
+                .map(|n| lang.fmt(Key::VerdictClear, &[&n]))
+                .into_iter()
+                .collect();
+            out.push(lang.t(Key::VerdictClearShort).to_string());
+            out
+        }
+        coach::Verdict::CloseCall(a, b) => {
+            let mut out: Vec<String> = name(a)
+                .zip(name(b))
+                .map(|(x, y)| lang.fmt(Key::VerdictClose, &[&x, &y]))
+                .into_iter()
+                .collect();
+            out.push(lang.t(Key::VerdictCloseShort).to_string());
+            out
+        }
+        coach::Verdict::AllWeak => vec![lang.t(Key::VerdictWeak).to_string()],
+    }
+}
+
+/// The coach of an offer (`suggest::kiwi_coach`): your champion, the facts of each card, your
+/// items, your allies, the pick screen and, in a game, the enemy team. `None` without a champion
+/// or without the static data. The enemy context comes from the poll thread, so it is missing
+/// outside a game. The cards that you took are not known (the Live Client does not give them),
+/// so none goes in. No rate goes in.
+fn card_coach(
     sd: Option<&StaticData>,
     champion: Option<i64>,
-    cs: Option<&ChampStats>,
     ctx: Option<&GameContext>,
+    team: &CoachTeam,
     offer: &Offer,
-) -> Option<suggest::kiwi_grade::GradeAdvice> {
+) -> Option<coach::Coaching> {
     let (sd, champion) = (sd?, champion?);
-    let profile = suggest::kiwi_profile::Profile::of(sd, champion, cs.and_then(|c| c.magic_share));
     let offers: Vec<i64> = offer.cards.iter().map(|c| c.id).collect();
-    Some(suggest::kiwi_grade::grade(
-        &suggest::kiwi_grade::GradeInput {
-            offers: &offers,
-            sd,
-            profile: &profile,
-            ctx,
-        },
-    ))
+    Some(coach::coach(&coach::CoachInput {
+        offers: &offers,
+        sd,
+        champion,
+        ctx,
+        items: &team.items,
+        taken: &[],
+        screen: u8::try_from(offer.screen).unwrap_or(0),
+        allies: &team.allies,
+    }))
 }
 
 /// Switch the cells to the Hexsight letter (`CardGradeMode::Rules`): each cell gets its grade and
 /// reason, and loses the data tier, the games and the confidence, so the row never has two
 /// letters. The highlight follows the letter S (with `highlight` on), and the header line goes. In
-/// `Stats` mode the cells stay as `pick_cells` made them. Without advice, a cell in
+/// `Stats` mode the cells stay as `pick_cells` made them. Without coaching, a cell in
 /// `Rules` mode has a dash.
 fn grade_cells(
     cells: &mut [PickCell],
     top_line: &mut Option<TopLine>,
-    advice: Option<&suggest::kiwi_grade::GradeAdvice>,
+    coaching: Option<&coach::Coaching>,
     mode: CardGradeMode,
     highlight: bool,
 ) {
@@ -936,16 +1103,14 @@ fn grade_cells(
     // top-tier line.
     *top_line = None;
     for c in cells {
-        let found = advice.and_then(|a| a.cards.iter().find(|g| g.id == c.id));
+        let found = coaching.and_then(|a| a.cards.iter().find(|g| g.id == c.id));
         c.grade = Some(CellGrade {
             grade: found.and_then(|g| g.grade),
             reason: found.and_then(|g| g.reasons.first().copied()),
         });
         c.tier = None;
         c.games = None;
-        c.top = highlight
-            && c.grade
-                .is_some_and(|g| g.grade == Some(suggest::kiwi_grade::Grade::S));
+        c.top = highlight && c.grade.is_some_and(|g| g.grade == Some(coach::Grade::S));
     }
 }
 
@@ -3462,6 +3627,8 @@ struct View {
     advice: Option<Arc<Advice>>,
     /// Your gold in the game. The chip of an item shows how much is missing.
     gold: Option<u32>,
+    /// Your items and your allies for the card coach.
+    team: CoachTeam,
 }
 
 /// Paint one line of text, cut with "…" at `max_w`.
@@ -3568,6 +3735,7 @@ impl App {
             main_size: None,
             main_h: None,
             debug_offer: None,
+            debug_champ: None,
             debug_offered: None,
             debug_scroll: std::env::var("HEXSIGHT_SCROLL")
                 .ok()
@@ -3892,6 +4060,7 @@ impl eframe::App for App {
             static_loaded,
             static_data,
             advice,
+            team,
         ) = {
             let s = self.h.shared.lock().unwrap();
             let details_of = |c: i64| s.details.get(&c).or(s.old_details.get(&c)).cloned();
@@ -3908,6 +4077,7 @@ impl eframe::App for App {
                 s.static_data.is_some(),
                 s.static_data.clone(),
                 s.advice.clone(),
+                coach_team(s.roster.as_ref()),
             )
         };
         self.cur_phase = phase;
@@ -4098,11 +4268,11 @@ impl eframe::App for App {
         let in_mayhem = phase == Phase::InGame && queue.is_some_and(is_mayhem);
         let layer = match &offer {
             Some(o) if self.settings.card_badges && (in_mayhem || self.debug_offer.is_some()) => {
-                let grades = card_grades(
+                let grades = card_coach(
                     static_data.as_deref(),
-                    mine,
-                    mine_details.as_deref(),
+                    self.debug_champ.or(mine),
                     advice.as_ref().and_then(|a| a.ctx.as_ref()),
+                    &team,
                     o,
                 );
                 badges::layer(
@@ -4212,6 +4382,7 @@ impl eframe::App for App {
                     .is_err(),
                 advice: s.advice.clone(),
                 gold: s.live.gold,
+                team: coach_team(s.roster.as_ref()),
             }
         };
         self.note_advice(&v);
@@ -4272,6 +4443,7 @@ impl eframe::App for App {
 // Debug capture for tests without a screen (the PC can be locked):
 // HEXSIGHT_SHOT=<file.png> HEXSIGHT_VIEW=games|settings|rebind|overlay|badges
 // HEXSIGHT_OFFER=<id,id,id> HEXSIGHT_PICKS=<id,id> (one earlier pick screen for each comma; a / lists several cards of one screen)
+// HEXSIGHT_CHAMP=<champion id> (the champion of the card coach, in place of your own)
 // HEXSIGHT_SHOT_DELAY=<seconds> HEXSIGHT_SCROLL=<points> (Settings, My games, and a main page that scrolls)
 // HEXSIGHT_SAVE_SCAN=<seconds> (push "Save the last scan" at this time)
 // HEXSIGHT_TRADE=<request|accept|decline|cancel>:<trade id>:<seconds> (send that trade call at this time)
@@ -4319,6 +4491,10 @@ impl App {
                 geometry,
             });
         }
+        self.debug_champ = std::env::var("HEXSIGHT_CHAMP")
+            .ok()
+            .and_then(|s| s.trim().parse().ok())
+            .filter(|&id: &i64| id > 0);
         if let Ok(ids) = std::env::var("HEXSIGHT_PICKS") {
             // The cards of the earlier pick screens: the first part is screen 1.
             let offered: Vec<(usize, Vec<i64>)> = ids
@@ -4373,6 +4549,18 @@ impl App {
     /// three fake cards. The window acts as the game. The same code places the
     /// badges as over the real game. The window over the game cannot be captured
     /// while the PC is locked, so this shows what it draws.
+    /// The coach of an offer for a view: your champion (or `debug_champ`), your items and allies,
+    /// and the enemy team of the advice.
+    fn coach_of(&self, v: &View, offer: &Offer) -> Option<coach::Coaching> {
+        card_coach(
+            v.sd.as_deref(),
+            self.debug_champ.or(v.mine),
+            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
+            &v.team,
+            offer,
+        )
+    }
+
     fn badge_preview(&self, ui: &mut Ui, v: &View) {
         let full = ui.max_rect();
         let ppp = ui.ctx().pixels_per_point();
@@ -4390,13 +4578,7 @@ impl App {
             geometry: Some(geometry),
             ..offer.clone()
         };
-        let grades = card_grades(
-            v.sd.as_deref(),
-            v.mine,
-            v.details.as_deref(),
-            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
-            &offer,
-        );
+        let grades = self.coach_of(v, &offer);
         let Some(layer) = badges::layer(
             self.lang,
             v.details.as_deref(),
@@ -5785,13 +5967,7 @@ impl App {
             self.settings.marks(),
             &mut self.own_cache.borrow_mut(),
         );
-        let grades = card_grades(
-            Some(sd),
-            v.mine,
-            v.details.as_deref(),
-            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
-            offer,
-        );
+        let grades = self.coach_of(v, offer);
         grade_cells(
             &mut cells,
             &mut top,
@@ -5799,8 +5975,11 @@ impl App {
             self.settings.card_grade,
             self.settings.top_highlight,
         );
-        let reroll = self.settings.card_grade == CardGradeMode::Rules
-            && grades.as_ref().is_some_and(|g| g.reroll_hint);
+        // One line for the whole screen: the clear best card, a close call, or all weak.
+        let verdict = grades
+            .as_ref()
+            .and_then(|g| g.verdict)
+            .filter(|_| self.settings.card_grade == CardGradeMode::Rules);
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -5830,17 +6009,32 @@ impl App {
                     p.circle_filled(pos2(left - 10.0, head.center().y), 3.0, ink);
                     p.galley(pos2(left, head.center().y - g.size().y / 2.0), g, ink);
                 }
-                // Every card is a C: say that one reroll is allowed on this screen.
-                if reroll {
+                // The verdict: orange when every card is weak and a reroll is worth it.
+                if let Some(verdict) = verdict {
                     let (line, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                    let room = line.width() - 16.0;
+                    let font = FontId::proportional(11.5);
+                    let text = fit_or_last(verdict_texts(lang, sd, verdict), |t| {
+                        ui.painter()
+                            .layout_no_wrap(t.to_string(), font.clone(), LABEL)
+                            .size()
+                            .x
+                            <= room
+                    })
+                    .unwrap_or_default();
+                    let ink = if verdict == coach::Verdict::AllWeak {
+                        ORANGE
+                    } else {
+                        LABEL_2
+                    };
                     text_at(
                         ui,
                         pos2(line.left() + 8.0, line.center().y - 7.0),
-                        lang.t(Key::GradeReroll),
-                        FontId::proportional(11.5),
-                        ORANGE,
-                        line.width() - 16.0,
+                        &text,
+                        font,
+                        ink,
+                        room,
                     );
                 }
                 for c in &cells {
@@ -5982,7 +6176,17 @@ impl App {
         // The second line: the first reason of the Hexsight letter, or the place and the games.
         let second = match c.grade {
             Some(g) => match g.reason {
-                Some(reason) => lang.t(grade_reason_key(reason)).to_string(),
+                Some(reason) => {
+                    let font = FontId::proportional(11.5);
+                    fit_or_last(why_texts(lang, sd, reason), |t| {
+                        ui.painter()
+                            .layout_no_wrap(t.to_string(), font.clone(), LABEL)
+                            .size()
+                            .x
+                            <= room
+                    })
+                    .unwrap_or_default()
+                }
                 None => position_label(lang, c.x).to_string(),
             },
             None => {
@@ -7824,13 +8028,7 @@ impl App {
             self.settings.min_games,
             self.settings.marks(),
         );
-        let grades = card_grades(
-            v.sd.as_deref(),
-            v.mine,
-            v.details.as_deref(),
-            v.advice.as_deref().and_then(|a| a.ctx.as_ref()),
-            offer,
-        );
+        let grades = self.coach_of(v, offer);
         grade_cells(
             &mut cells,
             &mut top,
@@ -10544,13 +10742,26 @@ mod tests {
         assert_eq!(bars(2), vec![Some(1), Some(2), Some(2)]);
     }
 
-    /// Static data for the grade tests: champion 100 is a mage. Card 1 is an AP card, card 2 an AD
-    /// card and card 3 an AD card for ranged champions, all by their real keys of the rule table.
+    /// Lux in the champion table: an AP mage at range.
+    const LUX: i64 = 99;
+
+    /// Static data for the grade tests: Lux (`LUX`), and three cards by their real keys of the card
+    /// table. Card 1 is an AP card (a fit for Lux), card 2 an AD card and card 3 an AD card for
+    /// basic attacks up close (both wrong for Lux).
     fn grade_sd() -> StaticData {
         let mut sd = StaticData::default();
-        sd.roles.insert(100, vec!["mage".to_string()]);
+        sd.champions.insert(
+            LUX,
+            Champion {
+                id: LUX,
+                name: "Lux".into(),
+                alias: "Lux".into(),
+                icon: String::new(),
+            },
+        );
+        sd.roles.insert(LUX, vec!["mage".to_string()]);
         for (id, api) in [
-            (1, "ARAM_Firebrand"),
+            (1, "LichBrain"),
             (2, "ARAM_BluntForce"),
             (3, "ARAM_DrawYourSword"),
         ] {
@@ -10588,58 +10799,133 @@ mod tests {
         }
     }
 
+    /// The coach of an offer for Lux, with no game around it.
+    fn lux_coach(offer: &Offer) -> Option<coach::Coaching> {
+        card_coach(
+            Some(&grade_sd()),
+            Some(LUX),
+            None,
+            &CoachTeam::default(),
+            offer,
+        )
+    }
+
     #[test]
-    fn rules_mode_cells_have_the_grade_and_the_reason_and_no_tier() {
-        use suggest::kiwi_grade::{Grade, GradeReason};
-        let (sd, cs) = (grade_sd(), grade_stats());
+    fn rules_mode_cells_have_the_grade_and_the_reason_of_the_coach_and_no_tier() {
+        use coach::{Grade, Why};
+        use suggest::kiwi_profile::Dmg;
+        let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
         let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
         assert!(cells.iter().all(|c| c.tier.is_some() && c.games.is_some()));
-        let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
+        let coaching = lux_coach(&offer).unwrap();
         grade_cells(
             &mut cells,
             &mut line,
-            grades.as_ref(),
+            Some(&coaching),
             CardGradeMode::Rules,
             false,
         );
-        let seen: Vec<_> = cells
-            .iter()
-            .map(|c| (c.grade, c.tier, c.games, c.confidence()))
-            .collect();
-        let cell = |grade, reason| Some(CellGrade { grade, reason });
+        // Each cell carries the letter and the first reason of the coach, in the offer order.
+        for (cell, card) in cells.iter().zip(&coaching.cards) {
+            assert_eq!(cell.id, card.id);
+            assert_eq!(
+                cell.grade,
+                Some(CellGrade {
+                    grade: card.grade,
+                    reason: card.reasons.first().copied()
+                })
+            );
+            assert_eq!(
+                (cell.tier, cell.games, cell.confidence()),
+                (None, None, None)
+            );
+        }
+        // The AP card fits Lux better than the AD cards. The plain AD card is a C for its damage.
+        let grade = |i: usize| cells[i].grade.unwrap().grade.unwrap();
+        assert!(grade(0) < grade(1) && grade(0) < grade(2), "{cells:?}");
+        assert_eq!(grade(1), Grade::C);
         assert_eq!(
-            seen,
-            vec![
-                (
-                    cell(Some(Grade::A), Some(GradeReason::FitAp)),
-                    None,
-                    None,
-                    None
-                ),
-                (
-                    cell(Some(Grade::C), Some(GradeReason::WrongAd)),
-                    None,
-                    None,
-                    None
-                ),
-                (
-                    cell(Some(Grade::C), Some(GradeReason::WrongAd)),
-                    None,
-                    None,
-                    None
-                ),
-            ]
+            cells[1].grade.unwrap().reason,
+            Some(Why::WrongDamage(Dmg::Ad))
         );
     }
 
     #[test]
+    fn the_coach_reads_the_screen_items_and_allies_and_no_taken_card() {
+        let sd = grade_sd();
+        // Screen 2 of the offer goes in as screen 2. A screen past 255 is unknown, not a wrap.
+        let team = CoachTeam {
+            items: vec![3089],
+            allies: vec![222],
+        };
+        let mut offer = offer_on(2, [1, 2, 3]);
+        let with = card_coach(Some(&sd), Some(LUX), None, &team, &offer).unwrap();
+        let input = coach::coach(&coach::CoachInput {
+            offers: &[1, 2, 3],
+            sd: &sd,
+            champion: LUX,
+            ctx: None,
+            items: &team.items,
+            taken: &[],
+            screen: 2,
+            allies: &team.allies,
+        });
+        assert_eq!(with, input);
+        offer.screen = 300;
+        let far = card_coach(Some(&sd), Some(LUX), None, &team, &offer).unwrap();
+        let unknown = coach::coach(&coach::CoachInput {
+            screen: 0,
+            offers: &[1, 2, 3],
+            sd: &sd,
+            champion: LUX,
+            ctx: None,
+            items: &team.items,
+            taken: &[],
+            allies: &team.allies,
+        });
+        assert_eq!(far, unknown);
+    }
+
+    #[test]
+    fn the_coach_team_holds_your_items_and_your_allies_only() {
+        use suggest::{Player, Roster, Side};
+        let p = |champion, side, items: &[i64]| Player {
+            champion,
+            side,
+            items: items.to_vec(),
+            ..Default::default()
+        };
+        let roster = Roster {
+            players: vec![
+                p(10, Side::Order, &[1]),
+                p(99, Side::Order, &[3089, 1056]),
+                p(0, Side::Order, &[]),
+                p(222, Side::Order, &[]),
+                p(12, Side::Chaos, &[2]),
+            ],
+            me: 1,
+        };
+        let team = coach_team(Some(&roster));
+        assert_eq!(team.items, vec![3089, 1056]);
+        // An empty cell (champion 0) and the enemies stay out.
+        assert_eq!(team.allies, vec![10, 222]);
+        // An unknown side: no allies, but your items still count.
+        let mut lost = roster.clone();
+        lost.players[1].side = Side::Unknown;
+        let team = coach_team(Some(&lost));
+        assert!(team.allies.is_empty());
+        assert_eq!(team.items, vec![3089, 1056]);
+        assert_eq!(coach_team(None), CoachTeam::default());
+    }
+
+    #[test]
     fn stats_mode_cells_stay_as_pick_cells_made_them() {
-        let (sd, cs) = (grade_sd(), grade_stats());
+        let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
         let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
         let line_before = line;
-        let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
+        let grades = lux_coach(&offer);
         grade_cells(
             &mut cells,
             &mut line,
@@ -10658,9 +10944,10 @@ mod tests {
     fn a_rules_cell_without_a_champion_has_a_dash_and_no_tier() {
         let (sd, cs) = (grade_sd(), grade_stats());
         let offer = offer_on(1, [1, 2, 3]);
-        // No champion, no static data: no advice at all.
-        assert!(card_grades(Some(&sd), None, Some(&cs), None, &offer).is_none());
-        assert!(card_grades(None, Some(100), Some(&cs), None, &offer).is_none());
+        let team = CoachTeam::default();
+        // No champion, no static data: no coaching at all.
+        assert!(card_coach(Some(&sd), None, None, &team, &offer).is_none());
+        assert!(card_coach(None, Some(LUX), None, &team, &offer).is_none());
         let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
         grade_cells(&mut cells, &mut line, None, CardGradeMode::Rules, false);
         assert!(cells.iter().all(|c| c.grade
@@ -10672,36 +10959,22 @@ mod tests {
     }
 
     #[test]
-    fn every_grade_reason_has_a_text_in_both_languages_and_no_turkish_percent() {
-        use suggest::kiwi_grade::GradeReason as R;
-        for r in [
-            R::FitAp,
-            R::FitAd,
-            R::WrongAp,
-            R::WrongAd,
-            R::MeleeOnly,
-            R::RangedOnly,
-            R::Front,
-            R::Allies,
-            R::VsFed,
-            R::VsLean,
-            R::Any,
-            R::Quest,
-        ] {
-            let key = grade_reason_key(r);
-            assert!(!Lang::En.t(key).is_empty() && !Lang::Tr.t(key).contains('%'));
-        }
-    }
-
-    #[test]
     fn rules_mode_never_keeps_the_data_tier_highlight() {
-        use suggest::kiwi_grade::{CardGrade, Grade, GradeAdvice};
-        let (sd, cs) = (grade_sd(), grade_stats());
+        use coach::{CardCoach, Coaching, Grade};
+        let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
         let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
         // The data puts card 1 on top and gives the header a line.
         assert!(cells.iter().any(|c| c.top) && line.is_some());
-        let grades = card_grades(Some(&sd), Some(100), Some(&cs), None, &offer);
+        let grades = lux_coach(&offer);
+        assert!(
+            grades
+                .as_ref()
+                .unwrap()
+                .cards
+                .iter()
+                .all(|c| c.grade != Some(Grade::S))
+        );
         grade_cells(
             &mut cells,
             &mut line,
@@ -10712,13 +10985,14 @@ mod tests {
         // No S card: no frame and no header line, whatever the data tier says.
         assert!(cells.iter().all(|c| !c.top) && line.is_none());
         // An S card gets the frame, only with the highlight on.
-        let s_card = GradeAdvice {
-            cards: vec![CardGrade {
+        let s_card = Coaching {
+            cards: vec![CardCoach {
                 id: 2,
                 grade: Some(Grade::S),
                 reasons: vec![],
+                score: 0,
             }],
-            reroll_hint: false,
+            verdict: None,
         };
         for (highlight, want) in [(true, true), (false, false)] {
             let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
@@ -10821,57 +11095,221 @@ mod tests {
     }
 
     #[test]
-    fn the_pick_card_and_the_strip_show_one_letter_from_the_rules_in_both_languages() {
+    fn the_pick_card_and_the_strip_show_one_letter_from_the_coach_in_both_languages() {
+        let sd = grade_sd();
         let mut v = View {
             sd: Some(Arc::new(grade_sd())),
             details: Some(Arc::new(grade_stats())),
-            mine: Some(100),
+            mine: Some(LUX),
             offer: Some(offer_on(2, [1, 2, 3])),
             ..pick_view()
         };
+        let coaching = lux_coach(v.offer.as_ref().unwrap()).unwrap();
+        let letters: Vec<&str> = coaching
+            .cards
+            .iter()
+            .map(|c| kit::grade_letter(c.grade.unwrap()))
+            .collect();
+        let verdict = coaching.verdict.unwrap();
+        assert_ne!(verdict, coach::Verdict::AllWeak);
         for lang in [Lang::En, Lang::Tr] {
             let app = test_app(Settings::default(), lang);
             let games = lang.games(12_000, &fmt_n(lang, 12_000));
             let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
-            // The reasons are the second lines. No data tier, no count and no reroll line here.
-            for key in [Key::GradeFitAp, Key::GradeWrongAd] {
-                assert!(card.iter().any(|t| t == lang.t(key)), "{lang:?}: {card:?}");
+            // The letters, the first reason of each card as its second line, and the verdict line.
+            for (c, letter) in coaching.cards.iter().zip(&letters) {
+                assert!(card.iter().any(|t| t == letter), "{lang:?}: {card:?}");
+                let reason = &why_texts(lang, &sd, c.reasons[0])[0];
+                assert!(card.iter().any(|t| t == reason), "{lang:?}: {card:?}");
             }
+            let line = &verdict_texts(lang, &sd, verdict)[0];
+            assert!(card.iter().any(|t| t == line), "{lang:?}: {card:?}");
             for t in &card {
                 assert!(
                     t != "S+" && t != "D" && !t.contains(&games),
                     "{lang:?}: {t:?}"
                 );
-                assert_ne!(t, lang.t(Key::GradeReroll));
+                assert_ne!(t, lang.t(Key::VerdictWeak));
             }
-            assert!(card.iter().any(|t| t == "A") && card.iter().any(|t| t == "C"));
             let strip = part_texts(&app, |app, ui| app.overlay_strip(ui, &v));
-            assert!(
-                strip.iter().any(|t| t == "A") && strip.iter().any(|t| t == "C"),
-                "{lang:?}: {strip:?}"
-            );
+            for letter in &letters {
+                assert!(strip.iter().any(|t| t == letter), "{lang:?}: {strip:?}");
+            }
             assert!(strip.iter().all(|t| !t.contains(&games)), "{strip:?}");
+            // The strip shows letters only: no verdict line.
+            assert!(strip.iter().all(|t| t != line), "{strip:?}");
         }
-        // Every card is a C: the header says that one reroll is allowed.
+        // Every card is a C: the verdict says that a reroll is worth it.
         v.offer = Some(offer_on(2, [2, 3, 2]));
+        assert_eq!(
+            lux_coach(v.offer.as_ref().unwrap()).unwrap().verdict,
+            Some(coach::Verdict::AllWeak)
+        );
         for lang in [Lang::En, Lang::Tr] {
             let app = test_app(Settings::default(), lang);
             let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
             assert!(
-                card.iter().any(|t| t == lang.t(Key::GradeReroll)),
+                card.iter().any(|t| t == lang.t(Key::VerdictWeak)),
                 "{lang:?}: {card:?}"
             );
         }
-        // The data tier mode shows the old view: tiers and counts, and no reroll line.
+        // The data tier mode shows the old view: tiers and counts, and no verdict line.
         for lang in [Lang::En, Lang::Tr] {
             let app = test_app(stats_mode(), lang);
             let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
-            assert!(card.iter().all(|t| t != lang.t(Key::GradeReroll)));
+            assert!(card.iter().all(|t| t != lang.t(Key::VerdictWeak)));
             assert!(
                 card.iter().any(|t| t == "S+" || t == "S" || t == "A"),
                 "{card:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_debug_champion_gives_letters_without_a_game() {
+        // HEXSIGHT_OFFER without a game or a champ select: no champion, so dashes only.
+        let v = View {
+            sd: Some(Arc::new(grade_sd())),
+            mine: None,
+            offer: Some(offer_on(2, [1, 2, 3])),
+            ..pick_view()
+        };
+        let mut app = test_app(Settings::default(), Lang::En);
+        let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
+        assert!(card.iter().all(|t| t != "C"), "{card:?}");
+        // HEXSIGHT_CHAMP sets the champion of the coach: the letters show.
+        app.debug_champ = Some(LUX);
+        let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
+        assert!(card.iter().any(|t| t == "C"), "{card:?}");
+        assert!(
+            card.iter().any(|t| t == Lang::En.t(Key::CoachWrongAd)),
+            "{card:?}"
+        );
+    }
+
+    #[test]
+    fn every_coach_reason_and_verdict_fits_its_row_in_both_languages() {
+        use coach::{Stat, Trait, Verdict, Why};
+        use suggest::kiwi_profile::{Dmg, Reach};
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        // The pick card is a list (6 points of margin and a 1 point edge at each side) in the
+        // 272 points of the content. A row gives its second line what the name has: the row less
+        // 10 points at the left, the letter (28 points and 8 at the right), 10 points before the
+        // letter and a 6 point gap. The rarity dot and the dot of an S card take 12 points each.
+        let list = MAIN_W - 2.0 * MARGIN - 2.0 * 6.0 - 2.0;
+        let room = list - 10.0 - 12.0 - 12.0 - (8.0 + 28.0 + 10.0) - 6.0;
+        assert_eq!(room, 172.0);
+        // The verdict line has the list less 8 points at each side.
+        let verdict_room = list - 16.0;
+        let traits = [
+            Trait::Autos,
+            Trait::Spells,
+            Trait::OnHit,
+            Trait::Crit,
+            Trait::Haste,
+            Trait::Tank,
+            Trait::SelfHeal,
+            Trait::AllyAid,
+            Trait::Dash,
+            Trait::HardCc,
+            Trait::Dot,
+            Trait::Poke,
+            Trait::Ult,
+            Trait::Stacker,
+            Trait::Mana,
+            Trait::Melee,
+            Trait::Ranged,
+            Trait::Burst,
+        ];
+        let stats = [
+            Stat::Ap,
+            Stat::Ad,
+            Stat::AttackSpeed,
+            Stat::OnHit,
+            Stat::Crit,
+            Stat::Haste,
+            Stat::Health,
+            Stat::SelfHeal,
+            Stat::Shield,
+            Stat::AllyAid,
+            Stat::Pen,
+        ];
+        let dmgs = [Dmg::Ap, Dmg::Ad, Dmg::Mixed];
+        let mut whys: Vec<Why> = Vec::new();
+        whys.extend(traits.iter().flat_map(|&t| [Why::Uses(t), Why::Lacks(t)]));
+        whys.extend(stats.iter().map(|&s| Why::PairsWith(s)));
+        for d in dmgs {
+            whys.extend([
+                Why::Damage(d),
+                Why::WrongDamage(d),
+                Why::Build(d),
+                Why::VsOneSided(d),
+            ]);
+        }
+        whys.extend([Reach::Melee, Reach::Ranged, Reach::Unknown].map(Why::WrongReach));
+        whys.extend([
+            Why::Early,
+            Why::Late,
+            Why::Feeds(1),
+            Why::Feeds(77),
+            Why::VsTanks(5),
+            Why::VsHealers(5),
+            Why::VsFed(LUX),
+            Why::VsFed(7_777),
+            Why::VsPoke(5),
+            Why::AidCarries(4),
+            Why::NoFront,
+            Why::Random,
+            Why::Strong,
+            Why::General,
+        ]);
+        // A long card name and a long champion name, as the client writes them in Turkish too.
+        let mut sd = grade_sd();
+        sd.augments.get_mut(&1).unwrap().name = "Kalkan Kıran Kılıç Ustası".into();
+        sd.augments.get_mut(&2).unwrap().name = "Kutsal Ateşin Bekçisi".into();
+        sd.champions.get_mut(&LUX).unwrap().name = "Aurelion Sol".into();
+        let fits =
+            |text: &str, room: f32| text_width(&ctx, text, FontId::proportional(11.5)) <= room;
+        let mut long = Vec::new();
+        for lang in [Lang::En, Lang::Tr] {
+            for &why in &whys {
+                // The row shows the first text that fits: the last one must always fit.
+                let texts = why_texts(lang, &sd, why);
+                let last = texts.last().unwrap();
+                let w = text_width(&ctx, last, FontId::proportional(11.5));
+                if w > room {
+                    long.push(format!("{lang:?} {why:?} {last:?} needs {w:.1} of {room}"));
+                }
+                assert!(texts.iter().all(|t| !t.chars().any(|c| c.is_ascii_digit())));
+            }
+            // A common champion name fits the named line.
+            let lux = grade_sd();
+            let named = &why_texts(lang, &lux, Why::VsFed(LUX))[0];
+            assert!(fits(named, room), "{lang:?} {named:?}");
+            for v in [
+                Verdict::ClearBest(1),
+                Verdict::CloseCall(1, 2),
+                Verdict::AllWeak,
+                Verdict::ClearBest(77),
+            ] {
+                let texts = verdict_texts(lang, &sd, v);
+                let last = texts.last().unwrap();
+                let w = text_width(&ctx, last, FontId::proportional(11.5));
+                if w > verdict_room {
+                    long.push(format!("{lang:?} {last:?} needs {w:.1} of {verdict_room}"));
+                }
+            }
+            // Common card names fit the verdict lines with the names.
+            let mut common = grade_sd();
+            common.augments.get_mut(&2).unwrap().name = "Blunt Force".into();
+            common.augments.get_mut(&3).unwrap().name = "Draw Your Sword".into();
+            for v in [Verdict::ClearBest(2), Verdict::CloseCall(2, 3)] {
+                let line = &verdict_texts(lang, &common, v)[0];
+                assert!(fits(line, verdict_room), "{lang:?} {line:?}");
+            }
+        }
+        assert!(long.is_empty(), "{long:#?}");
     }
 
     #[test]
@@ -12612,6 +13050,7 @@ mod tests {
             update_blocked: false,
             advice: None,
             gold: None,
+            team: CoachTeam::default(),
         }
     }
 
@@ -18529,6 +18968,7 @@ mod tests {
             update_blocked: v.update_blocked,
             advice: v.advice.clone(),
             gold: v.gold,
+            team: v.team.clone(),
         }
     }
 

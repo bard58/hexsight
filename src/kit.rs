@@ -2,7 +2,7 @@
 //! tier badge, grouped list, confidence bars, icon button, app mark.
 
 use crate::i18n::Lang;
-use crate::suggest::kiwi_grade::Grade;
+use crate::suggest::kiwi_coach::Grade;
 use crate::theme::{self, *};
 use egui::{
     Color32, CornerRadius, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,

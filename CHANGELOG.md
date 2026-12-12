@@ -4,6 +4,11 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+### Changed
+
+- The card letter (S, A, B or C) now comes from a coach engine with reviewed facts for all 244 Mayhem cards and reviewed traits for every champion. It reads your champion, the facts of each card, your items, your allies, the pick screen and, in a game, the enemy team (tanks, healers, a fed enemy, the damage mix, poke). The pick card shows the letter, the strongest reason as the second line, and one line for the whole screen: the clear best card, a close call between two cards, or "All weak: a reroll is worth it". No win rate, pick rate or placement goes in, and no card shows a number.
+- The coach reads your items and your allies from the same player list as the item tips. With every suggestion setting off, Hexsight does not read that list, and the letter then uses your champion, the cards and the pick screen only.
+
 ## [0.1.7] - 2026-12-12
 
 ### Added
