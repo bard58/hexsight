@@ -1,0 +1,3171 @@
+[
+ {
+  "api": "ARAM_BigBrain",
+  "name": "Big Brain",
+  "scales": [
+   "AP",
+   "SELF_SHIELD"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_CantTouchThis",
+  "name": "Can't Touch This",
+  "scales": [
+   "SELF_SHIELD"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_DiveBomber",
+  "name": "Dive Bomber",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [
+   "DEATH",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Goliath",
+  "name": "Goliath",
+  "scales": [
+   "HEALTH",
+   "AP",
+   "AD"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_LegDay",
+  "name": "Leg Day",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_OceanSoul",
+  "name": "Ocean Soul",
+  "scales": [
+   "SELF_HEAL",
+   "MANA"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Recursion",
+  "name": "Recursion",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SpinToWin",
+  "name": "Spin To Win",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS",
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Upgrade_ZH",
+  "name": "Upgrade Zhonya's",
+  "scales": [
+   "ECON",
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Homeguard",
+  "name": "Homeguard",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_DrawYourSword",
+  "name": "Draw Your Sword",
+  "scales": [
+   "AD",
+   "HEALTH",
+   "ATTACK_SPEED",
+   "SELF_HEAL",
+   "MOVE"
+  ],
+  "needs": [
+   "AUTOS",
+   "CLOSE"
+  ],
+  "kind_dmg": "ad",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_Impassable",
+  "name": "Impassable",
+  "scales": [
+   "HEALTH",
+   "CC"
+  ],
+  "needs": [
+   "CLOSE",
+   "HARD_CC"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "KingMe",
+  "name": "King Me",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ARAM_TransmutePrismatic",
+  "name": "Transmute: Prismatic",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "SwiftAndSafe",
+  "name": "Swift and Safe",
+  "scales": [
+   "SELF_SHIELD"
+  ],
+  "needs": [
+   "DASH"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "InfiniteRecursion",
+  "name": "Infinite Recursion",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_PhenomenalEvil",
+  "name": "Phenomenal Evil",
+  "scales": [
+   "AP"
+  ],
+  "needs": [
+   "SPELLS",
+   "STACKS"
+  ],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "HandOfBaron",
+  "name": "Hand of Baron",
+  "scales": [
+   "AP",
+   "AD"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Juiced",
+  "name": "Juiced",
+  "scales": [
+   "ON_HIT",
+   "CRIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Missile_Split",
+  "name": "Spell Split",
+  "scales": [],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "EndlessDecimation",
+  "name": "Endless Decimation",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SpiritBomb",
+  "name": "Spirit Bomb",
+  "scales": [
+   "ALLY_AID"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SquishySlappyGrab",
+  "name": "Squishy Slappy Grab",
+  "scales": [
+   "CC",
+   "SELF_SHIELD"
+  ],
+  "needs": [
+   "AUTOS",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ForgedByTheMaster",
+  "name": "Forged By The Master",
+  "scales": [],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Upgrade_Ravenous",
+  "name": "Upgrade Ravenous Hydra",
+  "scales": [],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "TickleMonster",
+  "name": "Tickle Monster",
+  "scales": [
+   "ATTACK_SPEED",
+   "ON_HIT",
+   "AD"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Upgrade_DeathDance",
+  "name": "Upgrade Death's Dance",
+  "scales": [
+   "ECON",
+   "SELF_HEAL",
+   "HEALTH"
+  ],
+  "needs": [
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GetJinxed",
+  "name": "Get Jinxed",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [
+   "SUMMONER",
+   "FAR"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GroupHug",
+  "name": "Group Hug",
+  "scales": [
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GoH_PentakillAug_R",
+  "name": "DOOM",
+  "scales": [
+   "HASTE",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SlimeTime",
+  "name": "Slime Time",
+  "scales": [
+   "HEALTH",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_AllForYou",
+  "name": "All For You",
+  "scales": [
+   "ALLY_AID"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_CelestialBody",
+  "name": "Celestial Body",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_DontBlink",
+  "name": "Don't Blink",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Goredrink",
+  "name": "Goredrink",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_MadScientist",
+  "name": "Mad Scientist",
+  "scales": [
+   "AP",
+   "AD",
+   "HEALTH",
+   "HASTE",
+   "MOVE"
+  ],
+  "needs": [
+   "DEATH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_OmniSoul",
+  "name": "Omni Soul",
+  "scales": [],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ARAM_ScopedWeapons",
+  "name": "Scoped Weapons",
+  "scales": [
+   "RANGE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_TankEngine",
+  "name": "Tank Engine",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Vulnerability",
+  "name": "Vulnerability",
+  "scales": [
+   "CRIT"
+  ],
+  "needs": [
+   "DOT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_LightemUp",
+  "name": "Light 'Em Up!",
+  "scales": [
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_DualWield",
+  "name": "Dual Wield",
+  "scales": [
+   "ATTACK_SPEED",
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_SymphonyofWar",
+  "name": "Symphony of War",
+  "scales": [
+   "ATTACK_SPEED",
+   "AP",
+   "AD",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "AUTOS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "Goldrend",
+  "name": "Goldrend",
+  "scales": [
+   "ECON",
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_TransmuteChaos",
+  "name": "Transmute: Chaos",
+  "scales": [],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ARAM_Earthwake",
+  "name": "Earthwake",
+  "scales": [],
+  "needs": [
+   "DASH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Stats",
+  "name": "Stats!",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "GoldenSnowball",
+  "name": "Holy Snowball",
+  "scales": [],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Sonata",
+  "name": "Sonata",
+  "scales": [
+   "ALLY_AID",
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Upgrade_SwordOfBlossom",
+  "name": "Upgrade Sword of Blossoming Dawn",
+  "scales": [
+   "ATTACK_SPEED",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SustainingStrike",
+  "name": "Siphon",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_WeeWooWeeWoo",
+  "name": "Wee Woo Wee Woo",
+  "scales": [
+   "ALLY_AID",
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Hellbent",
+  "name": "Hellbent",
+  "scales": [
+   "AP",
+   "AD",
+   "MOVE",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "DEATH",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Bonk",
+  "name": "BONK!",
+  "scales": [],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "TrustyWeapon",
+  "name": "Trusty Weapon",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Sound_Barrier",
+  "name": "Sound Barrier",
+  "scales": [
+   "ALLY_AID",
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "NoManaNoProblem",
+  "name": "No Mana, No Problem",
+  "scales": [
+   "AP",
+   "MANA"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "BEES",
+  "name": "BEES!!!",
+  "scales": [
+   "CC",
+   "ON_HIT"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "StillHere",
+  "name": "Still Here",
+  "scales": [
+   "ATTACK_SPEED",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "LOW_HEALTH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "EnchantingButterflies",
+  "name": "Enchanting Butterflies",
+  "scales": [
+   "ALLY_AID"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ArcaneAxiom",
+  "name": "Arcane Axiom",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "MysticGuard",
+  "name": "Mystic Guard",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ApexInventor",
+  "name": "Apex Inventor",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_CircleofDeath",
+  "name": "Circle of Death",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_EtherealWeapon",
+  "name": "Ethereal Weapon",
+  "scales": [
+   "ON_HIT"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_HeavyHitter",
+  "name": "Heavy Hitter",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Marksmage",
+  "name": "Marksmage",
+  "scales": [
+   "AP",
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_OutlawsGrit",
+  "name": "Outlaw's Grit",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "DASH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ScopierWeapons",
+  "name": "Scopier Weapons",
+  "scales": [
+   "RANGE"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_TankItOrLeaveIt",
+  "name": "Tank It Or Leave It",
+  "scales": [
+   "HEALTH",
+   "CRIT"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_WitchfulThinking",
+  "name": "Witchful Thinking",
+  "scales": [
+   "AP"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SearingDawn",
+  "name": "Searing Dawn",
+  "scales": [
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_FeyMagic",
+  "name": "Fey Magic",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "OminousPact",
+  "name": "Ominous Pact",
+  "scales": [
+   "AP",
+   "MOVE",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "LOW_HEALTH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ADAPt",
+  "name": "ADAPt",
+  "scales": [
+   "AP"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "FinalForm",
+  "name": "Final Form",
+  "scales": [
+   "SELF_SHIELD",
+   "SELF_HEAL",
+   "MOVE"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ShrinkRay",
+  "name": "Shrink Ray",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Donation",
+  "name": "Donation",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_StuckInHereWithMe",
+  "name": "Stuck In Here With Me",
+  "scales": [
+   "HASTE",
+   "CC",
+   "HEALTH"
+  ],
+  "needs": [
+   "ULT",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "PromQueen",
+  "name": "Prom Queen",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "FishBait",
+  "name": "Shark Bait",
+  "scales": [
+   "CC",
+   "PEN"
+  ],
+  "needs": [
+   "DEATH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "TitansPulse",
+  "name": "Stay Resolute",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Archmage",
+  "name": "Archmage",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ARAM_EndlessHunt",
+  "name": "En Passant",
+  "scales": [
+   "PEN",
+   "SELF_HEAL",
+   "MOVE"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Overloaded",
+  "name": "Overloaded",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "WarlockJuicebox",
+  "name": "Warlock Juicebox",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Salvation",
+  "name": "Salvation",
+  "scales": [
+   "ALLY_AID",
+   "CC"
+  ],
+  "needs": [
+   "CLOSE",
+   "LOW_HEALTH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GiftoftheDrowned",
+  "name": "Gift of the Drowned",
+  "scales": [
+   "HEALTH",
+   "PEN"
+  ],
+  "needs": [],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ClownCollege",
+  "name": "Clown College",
+  "scales": [
+   "PEN",
+   "CC"
+  ],
+  "needs": [
+   "DEATH",
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SapMagic",
+  "name": "Sap Magic",
+  "scales": [
+   "SELF_HEAL",
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "UltimateRecursion",
+  "name": "Ultimate Recursion",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GoH_PentakillAug_Generic",
+  "name": "   ",
+  "scales": [
+   "HASTE",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "BurstingTeeth",
+  "name": "Tooth Fairy",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_BacktoBasics",
+  "name": "Back To Basics",
+  "scales": [
+   "HASTE",
+   "SELF_HEAL",
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_CourageoftheColossus",
+  "name": "Courage of the Colossus",
+  "scales": [
+   "SELF_SHIELD"
+  ],
+  "needs": [
+   "HARD_CC"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Eureka",
+  "name": "Eureka",
+  "scales": [
+   "HASTE",
+   "AP"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_IceCold",
+  "name": "Ice Cold",
+  "scales": [
+   "CC"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_MasterofDuality",
+  "name": "Master of Duality",
+  "scales": [
+   "AP",
+   "AD"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_Overflow",
+  "name": "Overflow",
+  "scales": [
+   "MANA",
+   "SELF_HEAL",
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ScopiestWeapons",
+  "name": "Scopiest Weapons",
+  "scales": [
+   "RANGE"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_TapDancer",
+  "name": "Tap Dancer",
+  "scales": [
+   "MOVE",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_WithHaste",
+  "name": "With Haste",
+  "scales": [
+   "MOVE",
+   "HASTE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_ShadowRunner",
+  "name": "Shadow Runner",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [
+   "DASH"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Flashbang",
+  "name": "Flashbang",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "CriticalRhythm",
+  "name": "Critical Rhythm",
+  "scales": [
+   "CRIT",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_escAPADe",
+  "name": "escAPADe",
+  "scales": [
+   "AD"
+  ],
+  "needs": [],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Poltergeist",
+  "name": "Poltergeist",
+  "scales": [
+   "SELF_SHIELD",
+   "MOVE"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_StatsOnStatsOnStats",
+  "name": "Stats on Stats on Stats!",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ShrinkEngine",
+  "name": "Shrink Engine",
+  "scales": [
+   "HASTE",
+   "MOVE"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_EmpoweredByTheFaithful",
+  "name": "Empowered By The Faithful",
+  "scales": [
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "KillSecured",
+  "name": "Kill Secured",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "NatureIsHealing",
+  "name": "Nature is Healing",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ChainReaction",
+  "name": "Chain Reaction",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "SPELLS",
+   "HARD_CC"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_StackosaurusRex",
+  "name": "Stackosaurus Rex",
+  "scales": [],
+  "needs": [
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Snowbomb",
+  "name": "Snowblast",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ItsGoTime",
+  "name": "It's Go Time",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Overkill",
+  "name": "Pin Cushion",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [
+   "ULT",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "BrassBlast",
+  "name": "Brass Blast",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "LichBrain",
+  "name": "Lich Brain",
+  "scales": [
+   "AP"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "TheBoomAndTheBass",
+  "name": "The Boom and the Bass",
+  "scales": [
+   "ON_HIT",
+   "MOVE",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "SPELLS",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "HeavyIsTheCrown",
+  "name": "Heavy Is The Crown",
+  "scales": [
+   "AD",
+   "AP",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "HandsOffTheTalent",
+  "name": "Hands off the Talent",
+  "scales": [
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS",
+   "FAR"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Upgrade_Stormsurge",
+  "name": "Upgrade Stormsurge",
+  "scales": [
+   "AP",
+   "PEN",
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SurgeField",
+  "name": "Surge Field",
+  "scales": [
+   "MOVE",
+   "HASTE"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_BluntForce",
+  "name": "Blunt Force",
+  "scales": [
+   "AD"
+  ],
+  "needs": [],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_CriticalHealing",
+  "name": "Critical Healing",
+  "scales": [
+   "CRIT",
+   "SELF_HEAL",
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Firebrand",
+  "name": "Firebrand",
+  "scales": [
+   "ON_HIT",
+   "PEN"
+  ],
+  "needs": [
+   "AUTOS",
+   "DOT"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_InfernalConduit",
+  "name": "Infernal Conduit",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS",
+   "DOT"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_MindtoMatter",
+  "name": "Mind to Matter",
+  "scales": [
+   "HEALTH",
+   "MANA"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_ProteinShake",
+  "name": "Protein Shake",
+  "scales": [
+   "HEALTH",
+   "SELF_HEAL",
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_SkilledSniper",
+  "name": "Skilled Sniper",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS",
+   "FAR"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ThreadtheNeedle",
+  "name": "Thread the Needle",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Nightstalking",
+  "name": "Nightstalking",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Typhoon",
+  "name": "Typhoon",
+  "scales": [
+   "AD",
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_UltimateRevolution",
+  "name": "Ultimate Revolution",
+  "scales": [],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "EscapePlan",
+  "name": "Escape Plan",
+  "scales": [
+   "SELF_SHIELD",
+   "MOVE"
+  ],
+  "needs": [
+   "LOW_HEALTH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "EmpyreanPromise",
+  "name": "Empyrean Promise",
+  "scales": [
+   "SELF_HEAL",
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Flash2",
+  "name": "Flash 2",
+  "scales": [],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_PandorasBox",
+  "name": "Pandora's Box",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ARAM_BladeWaltz",
+  "name": "Blade Waltz",
+  "scales": [
+   "ON_HIT"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Twinfire",
+  "name": "Twin Fire",
+  "scales": [
+   "CRIT"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Firefox",
+  "name": "FireFox",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SpellVolley",
+  "name": "Tripleshot",
+  "scales": [],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "DarkWind",
+  "name": "Ravenous Bind",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "SPELLS",
+   "HARD_CC"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "LittleExtraHelp",
+  "name": "Lil' Extra Help",
+  "scales": [
+   "RANGE",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "PressureCooker",
+  "name": "Pressure Cooker",
+  "scales": [],
+  "needs": [
+   "CLOSE",
+   "DOT",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "KeepGoing",
+  "name": "Reload",
+  "scales": [
+   "ON_HIT",
+   "HASTE"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "PinCushion",
+  "name": "Porcupine",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "MoshMonster",
+  "name": "Mosh Monster",
+  "scales": [
+   "HEALTH",
+   "CC"
+  ],
+  "needs": [
+   "SPELLS",
+   "TAKEDOWNS",
+   "STACKS",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "BigShot",
+  "name": "Big Shot",
+  "scales": [
+   "AD",
+   "CRIT",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ad",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "TakeemDownDownDown",
+  "name": "Take'em Down Down Down",
+  "scales": [
+   "PEN",
+   "SELF_HEAL"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "BlueBarrier",
+  "name": "Blue Barrier",
+  "scales": [
+   "SELF_SHIELD",
+   "MANA"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "LonelyWarrior",
+  "name": "Lonely Warrior",
+  "scales": [
+   "ATTACK_SPEED",
+   "HEALTH"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "RISE",
+  "name": "RISE",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_BreadAndButter",
+  "name": "Bread And Butter",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Dashing",
+  "name": "Dashing",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "DASH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_FirstAidKit",
+  "name": "First-Aid Kit",
+  "scales": [
+   "ALLY_AID",
+   "SELF_HEAL",
+   "SELF_SHIELD"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_InfernalSoul",
+  "name": "Infernal Soul",
+  "scales": [],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Minionmancer",
+  "name": "Minionmancer",
+  "scales": [],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Quest_UrfsChampion",
+  "name": "Urf's Champion",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SlapAround",
+  "name": "Slap Around",
+  "scales": [
+   "AP",
+   "AD"
+  ],
+  "needs": [
+   "HARD_CC",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Upgrade_Collector",
+  "name": "Upgrade Collector",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Erosion",
+  "name": "Erosion",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_WindspeakersBlessing",
+  "name": "Windspeaker's Blessing",
+  "scales": [
+   "ALLY_AID",
+   "HEALTH"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_MagicMissile",
+  "name": "Magic Missile",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [
+   "SPELLS",
+   "FAR"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GlassCannon",
+  "name": "Glass Cannon",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_GiantSlayer",
+  "name": "Giant Slayer",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Upgrade_Sheen",
+  "name": "Upgrade Sheen",
+  "scales": [
+   "ECON",
+   "SELF_HEAL",
+   "PEN"
+  ],
+  "needs": [
+   "SPELLS",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "PinballSnowball",
+  "name": "Pinball",
+  "scales": [
+   "HASTE",
+   "PEN"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "YouSpinMeRightRound",
+  "name": "Spin Me Right Round",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "HextechSoul",
+  "name": "Hextech Soul",
+  "scales": [
+   "CC"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Zealot",
+  "name": "Zealot",
+  "scales": [
+   "CRIT",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Multishot",
+  "name": "Multishot",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ImTheJuggernaut",
+  "name": "Titan's Resolve",
+  "scales": [
+   "AP",
+   "AD",
+   "HEALTH"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_SpecializedRecursion",
+  "name": "Pursuit of Haste",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SnapBack",
+  "name": "Snap Back",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "DASH"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Terraind",
+  "name": "Terrain'd",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "DOT",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "DoubleDefense",
+  "name": "Bolstered",
+  "scales": [
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Recoil",
+  "name": "Recoil",
+  "scales": [],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "BouncingBees",
+  "name": "Bouncing Bees",
+  "scales": [
+   "AD"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS",
+   "STACKS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ArmoredImpact",
+  "name": "Armored Impact",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "SPELLS",
+   "AUTOS",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "CrimsonCobalt",
+  "name": "CRIMSON COBALT",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GoH_PentakillAug_Q",
+  "name": "HEAVY",
+  "scales": [
+   "HASTE",
+   "SELF_HEAL",
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "OneHitWonder",
+  "name": "One Hit Wonder",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_BreadAndCheese",
+  "name": "Bread and Cheese",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_DawnbringersResolve",
+  "name": "Dawnbringer's Resolve",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "LOW_HEALTH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Flashy",
+  "name": "Flashy",
+  "scales": [],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_ItsCritical",
+  "name": "It's Critical",
+  "scales": [
+   "CRIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_MountainSoul",
+  "name": "Mountain Soul",
+  "scales": [
+   "SELF_SHIELD"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Quest_WoogletsWitchcap",
+  "name": "Wooglet's Witchcap",
+  "scales": [
+   "AP",
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "ap",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SonicBoom",
+  "name": "Sonic Boom",
+  "scales": [
+   "ALLY_AID",
+   "PEN",
+   "CC"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Upgrade_IE",
+  "name": "Upgrade Infinity Edge",
+  "scales": [
+   "ECON",
+   "CRIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "VeilOfWarding",
+  "name": "Veil of Warding",
+  "scales": [
+   "SELF_SHIELD"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_UltimateUnstoppable",
+  "name": "Ultimate Unstoppable",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_OkBoomerang",
+  "name": "Ok Boomerang",
+  "scales": [],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Quest_SteelYourHeart",
+  "name": "Steel Your Heart",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Cruelty",
+  "name": "Cruelty",
+  "scales": [],
+  "needs": [
+   "HARD_CC"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "UltimateAwakening",
+  "name": "Ultimate Awakening",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Quest_VoidImmolation",
+  "name": "Icathia's Fall",
+  "scales": [
+   "ECON",
+   "HEALTH"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SoulEater",
+  "name": "Soul Eater",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "HARD_CC",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_InfernoTriggered",
+  "name": "Triggered Inferno",
+  "scales": [
+   "MOVE",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Purist_Caster",
+  "name": "Purist - Caster",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Terror",
+  "name": "Terror",
+  "scales": [
+   "CC"
+  ],
+  "needs": [
+   "SPELLS",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Snowday",
+  "name": "Snowday",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_DivineDomain",
+  "name": "Rite of Ascension",
+  "scales": [
+   "MOVE",
+   "SELF_HEAL",
+   "HASTE"
+  ],
+  "needs": [
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "SpecializedEmpowerment",
+  "name": "Pursuit of Power",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "DontChangeTheChannel",
+  "name": "Don't Change the Channel",
+  "scales": [
+   "SELF_SHIELD"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "WardingWeapon",
+  "name": "Adaptive Ward",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Totentanz",
+  "name": "Totentanz",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "SUMMONER",
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "DoubleTime",
+  "name": "Double Time",
+  "scales": [
+   "MANA"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Fruitify",
+  "name": "Fruitify",
+  "scales": [
+   "SELF_HEAL",
+   "MANA"
+  ],
+  "needs": [
+   "TAKEDOWNS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "WeaponOfDestiny",
+  "name": "Weapon of Destiny",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GoH_PentakillAug_W",
+  "name": "POWER",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Fortified",
+  "name": "Fortified",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_BreadAndJam",
+  "name": "Bread And Jam",
+  "scales": [
+   "HASTE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_Deft",
+  "name": "Deft",
+  "scales": [
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_GetExcited",
+  "name": "Get Excited!",
+  "scales": [
+   "MOVE",
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "TAKEDOWNS",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_JeweledGauntlet",
+  "name": "Jeweled Gauntlet",
+  "scales": [
+   "CRIT"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_MysticPunch",
+  "name": "Mystic Punch",
+  "scales": [
+   "HASTE",
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS",
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_RabbleRousing",
+  "name": "Rejuvenation",
+  "scales": [
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_SoulSiphon",
+  "name": "Soul Siphon",
+  "scales": [
+   "CRIT",
+   "SELF_HEAL"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Upgrade_Immolate",
+  "name": "Upgrade Immolate",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_ItsKillingTime",
+  "name": "It's Killing Time",
+  "scales": [],
+  "needs": [
+   "ULT"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_DivineIntervention",
+  "name": "Divine Intervention",
+  "scales": [
+   "SELF_SHIELD",
+   "ALLY_AID"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 2,
+  "random": false
+ },
+ {
+  "api": "ARAM_FromBeginningToEnd",
+  "name": "From Beginning To End",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "BiggestSnowballEver",
+  "name": "Biggest Snowball Ever",
+  "scales": [
+   "HASTE",
+   "CC"
+  ],
+  "needs": [
+   "SUMMONER"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Quest_Sneakerhead",
+  "name": "Sneakerhead",
+  "scales": [
+   "ECON",
+   "MOVE"
+  ],
+  "needs": [
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "MightyShield",
+  "name": "Mighty Shield",
+  "scales": [
+   "AP",
+   "AD"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "ARAM_StatsOnStats",
+  "name": "Stats on Stats!",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GrowthSpurt",
+  "name": "Growth Spurt",
+  "scales": [
+   "HEALTH",
+   "CC"
+  ],
+  "needs": [
+   "SUMMONER",
+   "CLOSE"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_TransmuteGold",
+  "name": "Transmute: Gold",
+  "scales": [
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": true
+ },
+ {
+  "api": "ARAM_DoubleTap",
+  "name": "Double Tap",
+  "scales": [
+   "CRIT",
+   "ON_HIT"
+  ],
+  "needs": [
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_Quickstep",
+  "name": "Quickstep",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "EchoCast",
+  "name": "Echo Cast",
+  "scales": [],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ARAM_BangBang",
+  "name": "From Downtown",
+  "scales": [],
+  "needs": [
+   "SPELLS",
+   "FAR"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "Overextender",
+  "name": "Overextender",
+  "scales": [
+   "MOVE"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "MercysStrike",
+  "name": "Mercy's Strike",
+  "scales": [
+   "ALLY_AID",
+   "RANGE",
+   "ATTACK_SPEED",
+   "PEN"
+  ],
+  "needs": [
+   "SPELLS",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Upgrade_SunderedSky",
+  "name": "Upgrade Sundered Sky",
+  "scales": [
+   "SELF_HEAL",
+   "ECON"
+  ],
+  "needs": [],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "Quest_UltraHydra",
+  "name": "Ultra Hydra",
+  "scales": [
+   "AD",
+   "ECON"
+  ],
+  "needs": [
+   "STACKS"
+  ],
+  "kind_dmg": "ad",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "ThirdTimesTheHarm",
+  "name": "Third Times the Harm",
+  "scales": [
+   "PEN"
+  ],
+  "needs": [
+   "AUTOS",
+   "STACKS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "JeweledBracelet",
+  "name": "Jeweled Bracelet",
+  "scales": [
+   "CRIT"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "FlowOfSpirit",
+  "name": "Flow of Spirit",
+  "scales": [
+   "ATTACK_SPEED"
+  ],
+  "needs": [
+   "SPELLS",
+   "AUTOS"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ },
+ {
+  "api": "GoH_PentakillAug_E",
+  "name": "THRASH",
+  "scales": [
+   "HASTE",
+   "SELF_HEAL",
+   "SELF_SHIELD"
+  ],
+  "needs": [
+   "SPELLS"
+  ],
+  "kind_dmg": "any",
+  "power": 0,
+  "random": false
+ },
+ {
+  "api": "SteadfastPresence",
+  "name": "Steadfaster Presence",
+  "scales": [
+   "HEALTH"
+  ],
+  "needs": [
+   "LOW_HEALTH"
+  ],
+  "kind_dmg": "any",
+  "power": 1,
+  "random": false
+ }
+]

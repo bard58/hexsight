@@ -129,7 +129,6 @@ ARAM_WitchfulThinking
 ARAM_WithHaste
 ARAM_Zealot
 ARAM_escAPADe
-Ability_SelfAOE_DoubleCast
 ArcaneAxiom
 ArmoredImpact
 BEES
@@ -148,6 +147,7 @@ Donation
 DontChangeTheChannel
 DoubleDefense
 DoubleTime
+EchoCast
 EmpyreanPromise
 EnchantingButterflies
 EndlessDecimation
@@ -219,6 +219,7 @@ SpellVolley
 SquishySlappyGrab
 SteadfastPresence
 StillHere
+SurgeField
 SwiftAndSafe
 TakeemDownDownDown
 Terraind

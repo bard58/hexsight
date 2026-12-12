@@ -248,7 +248,7 @@ pub fn load_static(
 }
 
 /// The `augmentNameId` words of the KIWI (Mayhem) list. Each entry of the list ends with one.
-fn parse_kiwi_names(lists: &Value) -> std::collections::HashSet<String> {
+pub(crate) fn parse_kiwi_names(lists: &Value) -> std::collections::HashSet<String> {
     arr(lists)
         .filter(|l| l["modeName"] == "KIWI")
         .flat_map(|l| arr(&l["augmentList"]))
@@ -286,7 +286,7 @@ pub fn parse_kinds(tags: &Value) -> Kinds {
 }
 
 /// The Mayhem cards: the English list joined with the names of the client language by id.
-fn parse_augments(
+pub(crate) fn parse_augments(
     english: &Value,
     local: &Value,
     kiwi_names: &std::collections::HashSet<String>,

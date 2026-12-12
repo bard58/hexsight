@@ -143,7 +143,7 @@ mod tests {
         let known: HashSet<&str> = include_str!("../../tests/fixtures/kiwi-api-ids.txt")
             .lines()
             .collect();
-        assert_eq!(known.len(), 243);
+        assert_eq!(known.len(), 244);
         for (k, _) in RULES {
             assert!(
                 known.contains(k) || RETIRED.contains(k),
