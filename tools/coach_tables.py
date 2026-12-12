@@ -14,6 +14,7 @@ Usage:
   py -3 tools/coach_tables.py --import DIR    copy DIR/card_facts.json and DIR/champ_traits.json
                                               into tools/coach/ first, without the review fields
 
+Run `cargo fmt` after the tool: the tables skip it, the rest of the files do not.
 The tool runs offline. It stops on an unknown flag or a value out of range.
 No rate of any kind goes into the tables.
 """

@@ -802,3 +802,66 @@ fn a_plain_stacks_card_says_early_on_the_first_screen() {
     c.screen = 4;
     assert_eq!(c.reasons("ARAM_StackosaurusRex")[0], Why::Late);
 }
+
+#[test]
+fn a_tank_is_not_told_that_the_team_has_no_front_line() {
+    let mut c = Case::new("Malphite", &["Fortified"]);
+    let base = c.score("Fortified");
+    c.allies = vec!["Lux", "Zed", "Ezreal", "Soraka"];
+    assert_eq!(c.score("Fortified"), base);
+    assert!(!c.reasons("Fortified").contains(&Why::NoFront));
+}
+
+/// The value of a trait of a champion, 0 to 3. Reach traits are 3 for the matching reach.
+fn trait_value(t: &Traits, tr: Trait) -> u8 {
+    match tr {
+        Trait::Autos => t.autos,
+        Trait::Spells => t.spells,
+        Trait::OnHit => t.on_hit,
+        Trait::Crit => t.crit,
+        Trait::Haste => t.haste,
+        Trait::Tank => t.tank,
+        Trait::SelfHeal => t.self_heal,
+        Trait::AllyAid => t.ally_aid,
+        Trait::Dash => t.dash,
+        Trait::HardCc => t.hard_cc,
+        Trait::Dot => t.dot,
+        Trait::Poke => t.poke,
+        Trait::Ult => t.ult,
+        Trait::Stacker => t.stacker,
+        // Mana is 0 to 2: "uses" means hungry, "lacks" means none.
+        Trait::Mana => [0, 1, 3][usize::from(t.mana.min(2))],
+        Trait::Melee => 3 * u8::from(t.reach == Reach::Melee),
+        Trait::Ranged => 3 * u8::from(t.reach == Reach::Ranged),
+        Trait::Burst => t.burst,
+    }
+}
+
+#[test]
+fn a_reason_names_only_a_trait_that_the_champion_has_or_lacks() {
+    let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
+    let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
+    let sd = sd_with(&apis, &names);
+    for t in champs::CHAMPS {
+        for id in 1..=apis.len() as i64 {
+            let a = coach(&CoachInput {
+                offers: &[id],
+                sd: &sd,
+                champion: t.id,
+                ctx: None,
+                items: &[],
+                taken: &[],
+                screen: 2,
+                allies: &[],
+            });
+            let card = apis[id as usize - 1];
+            for w in &a.cards[0].reasons {
+                match *w {
+                    Why::Uses(tr) => assert!(trait_value(t, tr) >= 2, "{} {card}: {w:?}", t.alias),
+                    Why::Lacks(tr) => assert!(trait_value(t, tr) <= 1, "{} {card}: {w:?}", t.alias),
+                    _ => {}
+                }
+            }
+        }
+    }
+}

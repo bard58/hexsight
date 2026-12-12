@@ -713,9 +713,10 @@ fn damage_fit(f: &CardFacts, me: &Me, fit: &mut Vec<(i32, Option<Why>)>) {
 /// The points of a table for a trait, and the reason: `Uses` for good points, `Lacks` for bad.
 fn by_trait(table: &[i32], v: u8, tr: Trait) -> (i32, Option<Why>) {
     let p = table[usize::from(v).min(table.len() - 1)];
+    // A reason names a trait only when the champion has it (2 or more) or lacks it (1 or less).
     let w = match p {
-        p if p >= REASON_MIN => Some(Why::Uses(tr)),
-        p if p < 0 => Some(Why::Lacks(tr)),
+        p if p >= REASON_MIN && v >= 2 => Some(Why::Uses(tr)),
+        p if p < 0 && v <= 1 => Some(Why::Lacks(tr)),
         _ => None,
     };
     (p, w)
@@ -735,26 +736,24 @@ fn scale_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
         fit.push(by_trait(&SPECIFIC, t.autos, Trait::Autos));
     }
     if has(scale::ON_HIT) {
-        fit.push(by_trait(
-            &SPECIFIC,
-            t.on_hit.max(t.autos.saturating_sub(1)),
-            Trait::OnHit,
-        ));
+        // Many basic attacks make on-hit effects pay off too.
+        let from_autos = t.autos.saturating_sub(1);
+        let (v, tr) = if from_autos > t.on_hit {
+            (from_autos, Trait::Autos)
+        } else {
+            (t.on_hit, Trait::OnHit)
+        };
+        fit.push(by_trait(&SPECIFIC, v, tr));
     }
     if has(scale::CRIT) {
         // A card that lets spells or burns crit pays off for a caster too.
-        let mut v = t.crit;
-        if f.needs & need::SPELLS != 0 {
-            v = v.max(t.spells.saturating_sub(1));
+        let (mut v, mut tr) = (t.crit, Trait::Crit);
+        if f.needs & need::SPELLS != 0 && t.spells.saturating_sub(1) > v {
+            (v, tr) = (t.spells - 1, Trait::Spells);
         }
-        if f.needs & need::DOT != 0 {
-            v = v.max(t.dot);
+        if f.needs & need::DOT != 0 && t.dot > v {
+            (v, tr) = (t.dot, Trait::Dot);
         }
-        let tr = if v > t.crit {
-            Trait::Spells
-        } else {
-            Trait::Crit
-        };
         fit.push(by_trait(&SPECIFIC, v, tr));
     }
     if has(scale::HASTE) {
@@ -764,8 +763,13 @@ fn scale_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
         fit.push(by_trait(&SPECIFIC, t.ally_aid, Trait::AllyAid));
     }
     if has(scale::RANGE) {
-        let v = if ranged { t.autos.max(t.poke) } else { 1 };
-        fit.push(by_trait(&SPECIFIC, v, Trait::Ranged));
+        // Range helps a ranged champion that attacks or pokes, and a melee one a little.
+        let (v, tr) = match ranged {
+            true if t.poke > t.autos => (t.poke, Trait::Poke),
+            true => (t.autos, Trait::Autos),
+            false => (1, Trait::Ranged),
+        };
+        fit.push(by_trait(&SPECIFIC, v, tr));
     }
     if has(scale::MANA) {
         fit.push(by_trait(&MANA, t.mana, Trait::Mana));
@@ -774,14 +778,27 @@ fn scale_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
         fit.push(general(t.tank, Trait::Tank));
     }
     if has(scale::SELF_SHIELD) {
-        fit.push(general(t.tank.max(t.self_heal.min(2)), Trait::Tank));
+        // A shield helps a tank, and a champion that heals itself keeps it up longer.
+        let v = t.tank.max(t.self_heal.min(2));
+        let tr = if t.tank >= v {
+            Trait::Tank
+        } else {
+            Trait::SelfHeal
+        };
+        fit.push(general(v, tr));
     }
     if has(scale::SELF_HEAL) {
         fit.push(general(t.self_heal, Trait::SelfHeal));
     }
     if has(scale::MOVE) {
+        // Speed helps a melee champion reach the fight, and a dasher even more.
         let melee = if t.reach == Reach::Melee { 2 } else { 1 };
-        fit.push(general(t.dash.max(melee), Trait::Dash));
+        let (v, tr) = if t.dash >= melee {
+            (t.dash, Trait::Dash)
+        } else {
+            (melee, Trait::Melee)
+        };
+        fit.push(general(v, tr));
     }
     if has(scale::PEN) {
         fit.push(general(t.burst.max(1), Trait::Burst));
@@ -945,7 +962,8 @@ fn own_team(f: &CardFacts, t: &Traits, team: &Team, add: &mut dyn FnMut(i32, Why
     {
         add(AID_CARRIES, Why::AidCarries(team.carries));
     }
-    if f.scales & scale::HEALTH != 0 && team.no_front {
+    // A champion that stands in front itself fills the gap.
+    if f.scales & scale::HEALTH != 0 && team.no_front && t.tank < 2 {
         add(NO_FRONT, Why::NoFront);
     }
 }
