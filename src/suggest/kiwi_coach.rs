@@ -183,9 +183,10 @@ const REASON_MIN: i32 = 2;
 
 // Base points.
 const POWER: [i32; 3] = [0, 1, 3];
-/// The most power points of a card when no fit point names a trait of your champion, so that
-/// power and general stats alone do not lift a card to A.
-const POWER_UNNAMED: i32 = 2;
+/// The most power points of a card when no fit point names a trait of your champion. Such a card
+/// also stays below `A_MIN` before the timing, the cards you took and the teams: power and general
+/// stats alone do not make an A.
+const POWER_UNNAMED: i32 = 1;
 const RANDOM: i32 = 5;
 const GENERAL_ONLY: i32 = 3;
 
@@ -228,7 +229,7 @@ const KIND_MIXED: i32 = 2;
 const STAT_RIGHT: i32 = 3;
 const STAT_WRONG: i32 = -2;
 /// Less than one matching stat: a card for both types fits a champion of one type only a little.
-const STAT_BOTH: i32 = 1;
+const STAT_BOTH: i32 = 2;
 
 // Build direction: gold of damage items, and a taken AP or AD card counts as this much gold.
 const BUILD_CARD_GOLD: f32 = 800.0;
@@ -692,6 +693,9 @@ fn score(
         power = power.min(POWER_UNNAMED);
     }
     total += power;
+    if !named {
+        total = total.min(A_MIN - 1);
+    }
     if f.power >= 2 {
         why.push((power, Why::Strong));
     }

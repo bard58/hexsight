@@ -382,6 +382,52 @@ fn a_mage_takes_an_ap_card_over_a_strong_card_for_both_types() {
 }
 
 #[test]
+fn power_and_general_stats_alone_never_make_an_a() {
+    let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
+    let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
+    let sd = sd_with(&apis, &names);
+    let mut wrong = Vec::new();
+    for t in champs::CHAMPS {
+        let me = Me {
+            t: *t,
+            dmg: t.dmg,
+            by_build: false,
+        };
+        for (i, f) in cards::CARDS.iter().enumerate() {
+            if f.random {
+                continue;
+            }
+            let mut fit = Vec::new();
+            damage_fit(f, &me, &mut fit);
+            scale_fit(f, t, &mut fit);
+            need_fit(f, t, &mut fit);
+            let named = names_damage(f, &me)
+                || fit
+                    .iter()
+                    .any(|(p, w)| *p > 0 && matches!(w, Some(Why::Uses(_))));
+            if named {
+                continue;
+            }
+            // Screen 2: no timing points. The first screen may still lift a card that grows.
+            let a = coach(&CoachInput {
+                offers: &[i as i64 + 1],
+                sd: &sd,
+                champion: t.id,
+                ctx: None,
+                items: &[],
+                taken: &[],
+                screen: 2,
+                allies: &[],
+            });
+            if a.cards[0].grade <= Some(Grade::A) {
+                wrong.push(format!("{} {}", t.alias, f.api));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} pairs: {:?}", wrong.len(), wrong);
+}
+
+#[test]
 fn an_s_card_is_always_the_clear_best_of_its_screen() {
     let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
     let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
