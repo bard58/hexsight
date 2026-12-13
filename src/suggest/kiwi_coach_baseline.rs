@@ -65,9 +65,9 @@ fn without_table(sd: &StaticData) -> StaticData {
     out
 }
 
-type Grader<'a> = dyn Fn(&StaticData, i64, &[i64], u8) -> Vec<Option<Grade>> + 'a;
+type Grader<'a> = dyn Fn(&StaticData, i64, &[i64], u8) -> Coaching + 'a;
 
-fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Vec<Option<Grade>> {
+fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Coaching {
     coach(&CoachInput {
         offers,
         sd,
@@ -78,10 +78,11 @@ fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Vec
         screen,
         allies: &[],
     })
-    .cards
-    .iter()
-    .map(|c| c.grade)
-    .collect()
+}
+
+/// The letter of a card offered alone.
+fn alone(grade: &Grader, sd: &StaticData, champion: i64, card: i64) -> Option<Grade> {
+    grade(sd, champion, &[card], 2).cards[0].grade
 }
 
 fn idx(g: Option<Grade>) -> usize {
@@ -127,7 +128,7 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
     for &ch in &champions {
         let mut mine = [0usize; 5];
         for &c in &cards {
-            let g = grade(sd, ch, &[c], 2)[0];
+            let g = alone(grade, sd, ch, c);
             mine[idx(g)] += 1;
             all[idx(g)] += 1;
             per_card.entry(c).or_default()[idx(g)] += 1;
@@ -146,6 +147,9 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
     let mut offer_letters = [0usize; 5];
     let mut all_c = 0;
     let mut has_s = 0;
+    let mut all_equal = 0;
+    // ClearBest, CloseCall, AllWeak, None.
+    let mut verdicts = [0usize; 4];
     for _ in 0..OFFERS {
         let ch = champions[rng.next(champions.len())];
         let mut offer: Vec<i64> = Vec::new();
@@ -156,7 +160,17 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
             }
         }
         let screen = rng.next(4) as u8 + 1;
-        let gs = grade(sd, ch, &offer, screen);
+        let coaching = grade(sd, ch, &offer, screen);
+        let gs: Vec<Option<Grade>> = coaching.cards.iter().map(|c| c.grade).collect();
+        if gs.iter().all(|g| *g == gs[0]) {
+            all_equal += 1;
+        }
+        verdicts[match coaching.verdict {
+            Some(Verdict::ClearBest(_)) => 0,
+            Some(Verdict::CloseCall(..)) => 1,
+            Some(Verdict::AllWeak) => 2,
+            None => 3,
+        }] += 1;
         for g in &gs {
             offer_letters[idx(*g)] += 1;
         }
@@ -172,6 +186,18 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
         "all-C screens: {:.1}% of {OFFERS}, screens with an S: {:.1}%",
         100.0 * all_c as f64 / OFFERS as f64,
         100.0 * has_s as f64 / OFFERS as f64
+    );
+    let share = |n: usize| 100.0 * n as f64 / OFFERS as f64;
+    println!(
+        "screens with three equal letters: {:.1}% of {OFFERS}",
+        share(all_equal)
+    );
+    println!(
+        "verdicts: ClearBest {:.1}%  CloseCall {:.1}%  AllWeak {:.1}%  None {:.1}%",
+        share(verdicts[0]),
+        share(verdicts[1]),
+        share(verdicts[2]),
+        share(verdicts[3])
     );
 
     per_champ.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
@@ -230,7 +256,7 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
         for (title, want) in [("S/A", [0, 1]), ("C", [3, 3])] {
             let mut list: Vec<String> = cards
                 .iter()
-                .filter(|&&c| want.contains(&idx(grade(sd, ch, &[c], 2)[0])))
+                .filter(|&&c| want.contains(&idx(alone(grade, sd, ch, c))))
                 .map(|&c| api(c))
                 .collect();
             list.sort();
@@ -270,4 +296,80 @@ fn baseline_of_the_coach() {
         &without_table(&sd),
         &new_engine,
     );
+}
+
+/// The coach over the screens of the judge test. `HEXSIGHT_COACH_SCREENS` is the path of
+/// `screens.json`: `[{n, champion, cards: [api, api, api], screen}]`. The test writes
+/// `engine.json` in the same folder: `[{n, cards: [{api, grade, points, reasons}], verdict}]`.
+#[test]
+#[ignore = "needs HEXSIGHT_COACH_DATA and HEXSIGHT_COACH_SCREENS"]
+fn judge_screens() {
+    let (Ok(dir), Ok(path)) = (
+        std::env::var("HEXSIGHT_COACH_DATA"),
+        std::env::var("HEXSIGHT_COACH_SCREENS"),
+    ) else {
+        println!("HEXSIGHT_COACH_DATA or HEXSIGHT_COACH_SCREENS is not set: skipped");
+        return;
+    };
+    let sd = real_data(&dir);
+    let path = std::path::Path::new(&path);
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    let screens: Vec<serde_json::Value> = serde_json::from_str(&text).unwrap();
+    let champion_id = |alias: &str| -> i64 {
+        sd.champions
+            .values()
+            .find(|c| c.alias == alias)
+            .unwrap_or_else(|| panic!("no champion {alias}"))
+            .id
+    };
+    let card_id = |api: &str| -> i64 {
+        *sd.augments
+            .iter()
+            .find(|(_, a)| a.api == api)
+            .unwrap_or_else(|| panic!("no card {api}"))
+            .0
+    };
+    let ctx = GameContext::default();
+    let mut rows = Vec::new();
+    for s in &screens {
+        let champion = champion_id(s["champion"].as_str().unwrap());
+        let offers: Vec<i64> = s["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| card_id(a.as_str().unwrap()))
+            .collect();
+        let screen = s["screen"].as_u64().unwrap() as u8;
+        let coaching = coach(&CoachInput {
+            offers: &offers,
+            sd: &sd,
+            champion,
+            ctx: Some(&ctx),
+            items: &[],
+            taken: &[],
+            screen,
+            allies: &[],
+        });
+        let cards: Vec<serde_json::Value> = coaching
+            .cards
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "api": sd.augments[&c.id].api,
+                    "grade": c.grade.map(|g| format!("{g:?}")),
+                    "points": c.score,
+                    "reasons": c.reasons.iter().map(|r| format!("{r:?}")).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        rows.push(serde_json::json!({
+            "n": s["n"],
+            "cards": cards,
+            "verdict": coaching.verdict.map(|v| format!("{v:?}")),
+        }));
+    }
+    let out = path.with_file_name("engine.json");
+    std::fs::write(&out, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
+    println!("{} screens written to {}", rows.len(), out.display());
+    assert_eq!(rows.len(), screens.len());
 }
