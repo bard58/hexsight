@@ -30,14 +30,17 @@ OUT = os.path.join(ROOT, "src", "suggest")
 SCALES = [
     "AP", "AD", "ATTACK_SPEED", "ON_HIT", "CRIT", "HASTE", "HEALTH", "SELF_HEAL",
     "SELF_SHIELD", "ALLY_AID", "MOVE", "MANA", "RANGE", "PEN", "ANTI_HEAL", "CC", "ECON",
+    "HS_POWER",
 ]
 NEEDS = [
     "AUTOS", "SPELLS", "ULT", "DASH", "HARD_CC", "DOT", "MELEE_ONLY", "RANGED_ONLY",
     "TAKEDOWNS", "STACKS", "SUMMONER", "CLOSE", "FAR", "DEATH", "LOW_HEALTH",
+    "TERRAIN", "CHANNEL", "SPIN", "SLOW",
 ]
 TRAITS = [
     "autos", "spells", "on_hit", "crit", "haste", "tank", "self_heal", "ally_aid",
     "dash", "hard_cc", "dot", "poke", "ult", "stacker", "mana", "burst",
+    "terrain", "channel", "spin", "slow",
 ]
 # Fields of the review only. They stay out of the shipped copy.
 REVIEW_FIELDS = {"quote", "note"}
@@ -305,7 +308,8 @@ mod tests {{
             assert!(c.id > 0 && !c.alias.is_empty() && !c.alias.contains('_'), "{{}}", c.alias);
             for v in [
                 c.autos, c.spells, c.on_hit, c.crit, c.haste, c.tank, c.self_heal, c.ally_aid,
-                c.dash, c.hard_cc, c.dot, c.poke, c.ult, c.stacker, c.burst,
+                c.dash, c.hard_cc, c.dot, c.poke, c.ult, c.stacker, c.burst, c.terrain,
+                c.channel, c.spin, c.slow,
             ] {{
                 assert!(v <= 3, "{{}} has a trait above 3", c.alias);
             }}

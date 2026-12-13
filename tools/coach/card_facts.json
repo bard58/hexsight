@@ -92,8 +92,7 @@
    "HASTE"
   ],
   "needs": [
-   "SPELLS",
-   "ULT"
+   "SPIN"
   ],
   "kind_dmg": "any",
   "power": 1,
@@ -375,8 +374,7 @@
   "api": "GoH_PentakillAug_R",
   "name": "DOOM",
   "scales": [
-   "HASTE",
-   "ALLY_AID"
+   "HASTE"
   ],
   "needs": [
    "ULT"
@@ -458,7 +456,7 @@
   ],
   "kind_dmg": "any",
   "power": 1,
-  "random": false
+  "random": true
  },
  {
   "api": "ARAM_OmniSoul",
@@ -787,9 +785,7 @@
  {
   "api": "ARAM_ApexInventor",
   "name": "Apex Inventor",
-  "scales": [
-   "HASTE"
-  ],
+  "scales": [],
   "needs": [],
   "kind_dmg": "any",
   "power": 1,
@@ -1053,7 +1049,7 @@
   ],
   "kind_dmg": "any",
   "power": 1,
-  "random": true
+  "random": false
  },
  {
   "api": "ARAM_EndlessHunt",
@@ -1099,7 +1095,6 @@
   "api": "Salvation",
   "name": "Salvation",
   "scales": [
-   "ALLY_AID",
    "CC"
   ],
   "needs": [
@@ -1169,8 +1164,7 @@
   "api": "GoH_PentakillAug_Generic",
   "name": "   ",
   "scales": [
-   "HASTE",
-   "ALLY_AID"
+   "HASTE"
   ],
   "needs": [
    "SPELLS"
@@ -1198,7 +1192,6 @@
   "scales": [
    "HASTE",
    "SELF_HEAL",
-   "SELF_SHIELD",
    "ALLY_AID"
   ],
   "needs": [
@@ -1241,7 +1234,9 @@
   "scales": [
    "CC"
   ],
-  "needs": [],
+  "needs": [
+   "SLOW"
+  ],
   "kind_dmg": "any",
   "power": 0,
   "random": false
@@ -1267,7 +1262,6 @@
   "scales": [
    "MANA",
    "SELF_HEAL",
-   "SELF_SHIELD",
    "ALLY_AID"
   ],
   "needs": [
@@ -1352,7 +1346,7 @@
   "needs": [
    "AUTOS"
   ],
-  "kind_dmg": "ad",
+  "kind_dmg": "any",
   "power": 1,
   "random": false
  },
@@ -1621,7 +1615,6 @@
   "scales": [
    "CRIT",
    "SELF_HEAL",
-   "SELF_SHIELD",
    "ALLY_AID"
   ],
   "needs": [],
@@ -1675,9 +1668,7 @@
   "name": "Protein Shake",
   "scales": [
    "HEALTH",
-   "SELF_HEAL",
-   "SELF_SHIELD",
-   "ALLY_AID"
+   "HS_POWER"
   ],
   "needs": [],
   "kind_dmg": "any",
@@ -1765,9 +1756,7 @@
   "api": "EmpyreanPromise",
   "name": "Empyrean Promise",
   "scales": [
-   "SELF_HEAL",
-   "SELF_SHIELD",
-   "ALLY_AID"
+   "HS_POWER"
   ],
   "needs": [
    "SUMMONER"
@@ -1944,7 +1933,7 @@
   "needs": [
    "AUTOS"
   ],
-  "kind_dmg": "ad",
+  "kind_dmg": "any",
   "power": 2,
   "random": false
  },
@@ -1967,9 +1956,7 @@
    "SELF_SHIELD",
    "MANA"
   ],
-  "needs": [
-   "SPELLS"
-  ],
+  "needs": [],
   "kind_dmg": "any",
   "power": 0,
   "random": false
@@ -2030,9 +2017,7 @@
   "api": "ARAM_FirstAidKit",
   "name": "First-Aid Kit",
   "scales": [
-   "ALLY_AID",
-   "SELF_HEAL",
-   "SELF_SHIELD"
+   "HS_POWER"
   ],
   "needs": [],
   "kind_dmg": "any",
@@ -2064,7 +2049,8 @@
    "ECON"
   ],
   "needs": [
-   "TAKEDOWNS"
+   "TAKEDOWNS",
+   "STACKS"
   ],
   "kind_dmg": "any",
   "power": 1,
@@ -2092,7 +2078,8 @@
    "ECON"
   ],
   "needs": [
-   "TAKEDOWNS"
+   "TAKEDOWNS",
+   "STACKS"
   ],
   "kind_dmg": "any",
   "power": 0,
@@ -2221,7 +2208,7 @@
   "needs": [
    "AUTOS"
   ],
-  "kind_dmg": "ad",
+  "kind_dmg": "any",
   "power": 1,
   "random": false
  },
@@ -2283,7 +2270,7 @@
   "name": "Terrain'd",
   "scales": [],
   "needs": [
-   "SPELLS",
+   "TERRAIN",
    "DOT",
    "CLOSE"
   ],
@@ -2295,7 +2282,6 @@
   "api": "DoubleDefense",
   "name": "Bolstered",
   "scales": [
-   "SELF_SHIELD",
    "ALLY_AID"
   ],
   "needs": [
@@ -2364,10 +2350,7 @@
   "api": "GoH_PentakillAug_Q",
   "name": "HEAVY",
   "scales": [
-   "HASTE",
-   "SELF_HEAL",
-   "SELF_SHIELD",
-   "ALLY_AID"
+   "HASTE"
   ],
   "needs": [
    "SPELLS"
@@ -2379,9 +2362,7 @@
  {
   "api": "OneHitWonder",
   "name": "One Hit Wonder",
-  "scales": [
-   "HASTE"
-  ],
+  "scales": [],
   "needs": [
    "SPELLS"
   ],
@@ -2435,7 +2416,7 @@
   "needs": [
    "AUTOS"
   ],
-  "kind_dmg": "ad",
+  "kind_dmg": "any",
   "power": 1,
   "random": false
  },
@@ -2675,7 +2656,7 @@
    "SELF_SHIELD"
   ],
   "needs": [
-   "SPELLS"
+   "CHANNEL"
   ],
   "kind_dmg": "any",
   "power": 0,
@@ -3144,9 +3125,7 @@
   "api": "GoH_PentakillAug_E",
   "name": "THRASH",
   "scales": [
-   "HASTE",
-   "SELF_HEAL",
-   "SELF_SHIELD"
+   "HASTE"
   ],
   "needs": [
    "SPELLS"

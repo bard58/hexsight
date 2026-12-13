@@ -301,6 +301,7 @@ fn baseline_of_the_coach() {
 /// The coach over the screens of the judge test. `HEXSIGHT_COACH_SCREENS` is the path of
 /// `screens.json`: `[{n, champion, cards: [api, api, api], screen}]`. The test writes
 /// `engine.json` in the same folder: `[{n, cards: [{api, grade, points, reasons}], verdict}]`.
+/// Set `HEXSIGHT_COACH_OUT` to write the output to a different path.
 #[test]
 #[ignore = "needs HEXSIGHT_COACH_DATA and HEXSIGHT_COACH_SCREENS"]
 fn judge_screens() {
@@ -368,7 +369,10 @@ fn judge_screens() {
             "verdict": coaching.verdict.map(|v| format!("{v:?}")),
         }));
     }
-    let out = path.with_file_name("engine.json");
+    let out = std::env::var_os("HEXSIGHT_COACH_OUT").map_or_else(
+        || path.with_file_name("engine.json"),
+        std::path::PathBuf::from,
+    );
     std::fs::write(&out, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
     println!("{} screens written to {}", rows.len(), out.display());
     assert_eq!(rows.len(), screens.len());

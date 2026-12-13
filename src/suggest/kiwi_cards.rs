@@ -23,9 +23,10 @@ pub mod scale {
     pub const ANTI_HEAL: u32 = 1 << 14;
     pub const CC: u32 = 1 << 15;
     pub const ECON: u32 = 1 << 16;
+    pub const HS_POWER: u32 = 1 << 17;
     /// Every flag of this module. The tests check the table against it.
     #[cfg(test)]
-    pub const ALL: u32 = (1 << 17) - 1;
+    pub const ALL: u32 = (1 << 18) - 1;
 }
 
 /// What the champion must do or be for the card to pay off.
@@ -45,9 +46,13 @@ pub mod need {
     pub const FAR: u32 = 1 << 12;
     pub const DEATH: u32 = 1 << 13;
     pub const LOW_HEALTH: u32 = 1 << 14;
+    pub const TERRAIN: u32 = 1 << 15;
+    pub const CHANNEL: u32 = 1 << 16;
+    pub const SPIN: u32 = 1 << 17;
+    pub const SLOW: u32 = 1 << 18;
     /// Every flag of this module. The tests check the table against it.
     #[cfg(test)]
-    pub const ALL: u32 = (1 << 15) - 1;
+    pub const ALL: u32 = (1 << 19) - 1;
 }
 
 /// The damage type that a card serves. `Ap` or `Ad` only when the other type gets nothing.
@@ -100,9 +105,9 @@ use scale as S;
 pub const CARDS: &[CardFacts] = &[
     c("ARAM_ADAPt", S::AP, 0, Ap, 1, false),
     c("ARAM_AllForYou", S::ALLY_AID, 0, Any, 1, false),
-    c("ARAM_ApexInventor", S::HASTE, 0, Any, 1, false),
-    c("ARAM_Archmage", S::HASTE, N::SPELLS, Any, 1, true),
-    c("ARAM_BacktoBasics", S::HASTE | S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID, N::SPELLS, Any, 1, false),
+    c("ARAM_ApexInventor", 0, 0, Any, 1, false),
+    c("ARAM_Archmage", S::HASTE, N::SPELLS, Any, 1, false),
+    c("ARAM_BacktoBasics", S::HASTE | S::SELF_HEAL | S::ALLY_AID, N::SPELLS, Any, 1, false),
     c("ARAM_BangBang", 0, N::SPELLS | N::FAR, Any, 1, false),
     c("ARAM_BigBrain", S::AP | S::SELF_SHIELD, 0, Ap, 1, false),
     c("ARAM_BladeWaltz", S::ON_HIT, N::SUMMONER, Any, 1, false),
@@ -115,7 +120,7 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_CircleofDeath", S::SELF_HEAL, 0, Any, 0, false),
     c("ARAM_ClownCollege", S::PEN | S::CC, N::SUMMONER | N::DEATH, Any, 1, false),
     c("ARAM_CourageoftheColossus", S::SELF_SHIELD, N::HARD_CC, Any, 1, false),
-    c("ARAM_CriticalHealing", S::CRIT | S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID, 0, Any, 1, false),
+    c("ARAM_CriticalHealing", S::CRIT | S::SELF_HEAL | S::ALLY_AID, 0, Any, 1, false),
     c("ARAM_Cruelty", 0, N::HARD_CC, Any, 1, false),
     c("ARAM_Dashing", S::HASTE, N::DASH, Any, 1, false),
     c("ARAM_DawnbringersResolve", S::SELF_HEAL, N::LOW_HEALTH, Any, 1, false),
@@ -136,7 +141,7 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_FeyMagic", S::CC, N::ULT, Any, 1, false),
     c("ARAM_Firebrand", S::ON_HIT | S::PEN, N::AUTOS | N::DOT, Any, 2, false),
     c("ARAM_Firefox", S::MOVE, 0, Any, 1, false),
-    c("ARAM_FirstAidKit", S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID, 0, Any, 1, false),
+    c("ARAM_FirstAidKit", S::HS_POWER, 0, Any, 1, false),
     c("ARAM_Flashbang", S::CC, N::SUMMONER, Any, 1, false),
     c("ARAM_Flashy", 0, N::SUMMONER, Any, 1, false),
     c("ARAM_FromBeginningToEnd", S::ECON, N::STACKS, Any, 1, false),
@@ -147,19 +152,19 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_HeavyHitter", S::HEALTH, N::AUTOS, Any, 1, false),
     c("ARAM_Hellbent", S::AP | S::AD | S::SELF_HEAL | S::MOVE, N::STACKS | N::DEATH, Any, 1, false),
     c("ARAM_Homeguard", S::MOVE, 0, Any, 0, false),
-    c("ARAM_IceCold", S::CC, 0, Any, 0, false),
+    c("ARAM_IceCold", S::CC, N::SLOW, Any, 0, false),
     c("ARAM_ImTheJuggernaut", S::AP | S::AD | S::HEALTH, N::CLOSE, Any, 2, false),
     c("ARAM_Impassable", S::HEALTH | S::CC, N::HARD_CC | N::CLOSE, Any, 1, false),
     c("ARAM_InfernalConduit", S::HASTE, N::SPELLS | N::DOT, Any, 2, false),
     c("ARAM_InfernalSoul", 0, 0, Any, 1, false),
     c("ARAM_InfernoTriggered", S::SELF_HEAL | S::MOVE, N::AUTOS | N::SPELLS | N::CLOSE, Any, 1, false),
-    c("ARAM_ItsCritical", S::CRIT, N::AUTOS, Ad, 1, false),
+    c("ARAM_ItsCritical", S::CRIT, N::AUTOS, Any, 1, false),
     c("ARAM_ItsKillingTime", 0, N::ULT, Any, 1, false),
     c("ARAM_JeweledGauntlet", S::CRIT, N::SPELLS, Any, 1, false),
     c("ARAM_Juiced", S::ON_HIT | S::CRIT, N::AUTOS, Any, 1, false),
     c("ARAM_LegDay", S::MOVE, 0, Any, 0, false),
     c("ARAM_LightemUp", S::ON_HIT, N::AUTOS, Any, 1, false),
-    c("ARAM_MadScientist", S::AP | S::AD | S::HASTE | S::HEALTH | S::MOVE, N::DEATH, Any, 1, false),
+    c("ARAM_MadScientist", S::AP | S::AD | S::HASTE | S::HEALTH | S::MOVE, N::DEATH, Any, 1, true),
     c("ARAM_MagicMissile", S::PEN, N::SPELLS | N::FAR, Any, 1, false),
     c("ARAM_Marksmage", S::AP | S::ON_HIT, N::AUTOS, Ap, 1, false),
     c("ARAM_MasterofDuality", S::AP | S::AD, N::AUTOS | N::SPELLS, Any, 2, false),
@@ -172,13 +177,13 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_OkBoomerang", 0, 0, Any, 1, false),
     c("ARAM_OmniSoul", 0, 0, Any, 1, true),
     c("ARAM_OutlawsGrit", S::HEALTH, N::DASH, Any, 1, false),
-    c("ARAM_Overflow", S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID | S::MANA, N::SPELLS, Any, 1, false),
+    c("ARAM_Overflow", S::SELF_HEAL | S::ALLY_AID | S::MANA, N::SPELLS, Any, 1, false),
     c("ARAM_PandorasBox", S::ECON, 0, Any, 1, true),
     c("ARAM_PhenomenalEvil", S::AP, N::SPELLS | N::STACKS, Ap, 1, false),
-    c("ARAM_ProteinShake", S::HEALTH | S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID, 0, Any, 0, false),
+    c("ARAM_ProteinShake", S::HEALTH | S::HS_POWER, 0, Any, 0, false),
     c("ARAM_Purist_Caster", S::HASTE, 0, Any, 1, false),
     c("ARAM_Quest_SteelYourHeart", S::HEALTH, N::STACKS, Any, 1, false),
-    c("ARAM_Quest_UrfsChampion", S::ECON, N::TAKEDOWNS, Any, 1, false),
+    c("ARAM_Quest_UrfsChampion", S::ECON, N::TAKEDOWNS | N::STACKS, Any, 1, false),
     c("ARAM_Quest_VoidImmolation", S::HEALTH | S::ECON, 0, Any, 1, false),
     c("ARAM_Quest_WoogletsWitchcap", S::AP | S::ECON, 0, Ap, 1, false),
     c("ARAM_Quickstep", S::MOVE, N::SPELLS, Any, 0, false),
@@ -197,7 +202,7 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_SonicBoom", S::ALLY_AID | S::PEN | S::CC, N::SPELLS, Any, 0, false),
     c("ARAM_SoulSiphon", S::CRIT | S::SELF_HEAL, N::AUTOS, Any, 1, false),
     c("ARAM_SpecializedRecursion", S::HASTE, N::SPELLS | N::STACKS, Any, 1, false),
-    c("ARAM_SpinToWin", S::HASTE, N::SPELLS | N::ULT, Any, 1, false),
+    c("ARAM_SpinToWin", S::HASTE, N::SPIN, Any, 1, false),
     c("ARAM_SpiritBomb", S::ALLY_AID, 0, Any, 1, false),
     c("ARAM_StackosaurusRex", 0, N::STACKS, Any, 1, false),
     c("ARAM_Stats", S::ECON, 0, Any, 1, true),
@@ -217,7 +222,7 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_Typhoon", S::AD | S::ON_HIT, N::AUTOS, Any, 1, false),
     c("ARAM_UltimateRevolution", 0, N::ULT, Any, 1, false),
     c("ARAM_UltimateUnstoppable", S::HEALTH, N::ULT, Any, 0, false),
-    c("ARAM_Upgrade_Collector", S::ECON, N::TAKEDOWNS, Any, 0, false),
+    c("ARAM_Upgrade_Collector", S::ECON, N::TAKEDOWNS | N::STACKS, Any, 0, false),
     c("ARAM_Upgrade_IE", S::CRIT | S::ECON, N::AUTOS, Ad, 1, false),
     c("ARAM_Upgrade_Immolate", S::ECON, N::CLOSE, Any, 0, false),
     c("ARAM_Upgrade_Sheen", S::SELF_HEAL | S::PEN | S::ECON, N::AUTOS | N::SPELLS, Any, 1, false),
@@ -227,28 +232,28 @@ pub const CARDS: &[CardFacts] = &[
     c("ARAM_WindspeakersBlessing", S::HEALTH | S::ALLY_AID, 0, Any, 0, false),
     c("ARAM_WitchfulThinking", S::AP, 0, Ap, 1, false),
     c("ARAM_WithHaste", S::HASTE | S::MOVE, 0, Any, 0, false),
-    c("ARAM_Zealot", S::ATTACK_SPEED | S::CRIT, N::AUTOS, Ad, 1, false),
+    c("ARAM_Zealot", S::ATTACK_SPEED | S::CRIT, N::AUTOS, Any, 1, false),
     c("ARAM_escAPADe", S::AD, 0, Ad, 1, false),
     c("ArcaneAxiom", S::HASTE, N::ULT | N::TAKEDOWNS, Any, 1, false),
     c("ArmoredImpact", S::HEALTH, N::AUTOS | N::SPELLS | N::CLOSE, Any, 0, false),
     c("BEES", S::ON_HIT | S::CC, N::SPELLS, Any, 1, false),
-    c("BigShot", S::AD | S::ATTACK_SPEED | S::CRIT, N::AUTOS, Ad, 2, false),
+    c("BigShot", S::AD | S::ATTACK_SPEED | S::CRIT, N::AUTOS, Any, 2, false),
     c("BiggestSnowballEver", S::HASTE | S::CC, N::SUMMONER, Any, 1, false),
-    c("BlueBarrier", S::SELF_SHIELD | S::MANA, N::SPELLS, Any, 0, false),
+    c("BlueBarrier", S::SELF_SHIELD | S::MANA, 0, Any, 0, false),
     c("Bonk", 0, N::SPELLS, Any, 1, false),
     c("BouncingBees", S::AD, N::AUTOS | N::SPELLS | N::STACKS, Ad, 1, false),
     c("BrassBlast", S::CC, N::SUMMONER, Any, 1, false),
     c("BurstingTeeth", S::PEN, N::STACKS, Any, 1, false),
     c("ChainReaction", S::CC, N::SPELLS | N::HARD_CC, Any, 0, false),
     c("CrimsonCobalt", S::HASTE, N::AUTOS | N::SPELLS, Any, 1, false),
-    c("CriticalRhythm", S::ATTACK_SPEED | S::CRIT, N::AUTOS, Ad, 1, false),
+    c("CriticalRhythm", S::ATTACK_SPEED | S::CRIT, N::AUTOS, Any, 1, false),
     c("DarkWind", S::SELF_HEAL, N::SPELLS | N::HARD_CC, Any, 1, false),
     c("Donation", S::ECON, 0, Any, 0, false),
-    c("DontChangeTheChannel", S::SELF_SHIELD, N::SPELLS, Any, 0, false),
-    c("DoubleDefense", S::SELF_SHIELD | S::ALLY_AID, N::SPELLS, Any, 0, false),
+    c("DontChangeTheChannel", S::SELF_SHIELD, N::CHANNEL, Any, 0, false),
+    c("DoubleDefense", S::ALLY_AID, N::SPELLS, Any, 0, false),
     c("DoubleTime", S::MANA, N::SPELLS, Any, 0, false),
     c("EchoCast", 0, N::SPELLS, Any, 1, false),
-    c("EmpyreanPromise", S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID, N::SUMMONER, Any, 1, false),
+    c("EmpyreanPromise", S::HS_POWER, N::SUMMONER, Any, 1, false),
     c("EnchantingButterflies", S::ALLY_AID, 0, Any, 0, false),
     c("EndlessDecimation", S::SELF_HEAL, N::CLOSE, Any, 1, false),
     c("EscapePlan", S::SELF_SHIELD | S::MOVE, N::LOW_HEALTH, Any, 1, false),
@@ -262,10 +267,10 @@ pub const CARDS: &[CardFacts] = &[
     c("GetJinxed", S::PEN, N::SUMMONER | N::FAR, Any, 1, false),
     c("GiftoftheDrowned", S::HEALTH | S::PEN, 0, Ad, 1, false),
     c("GlassCannon", S::PEN, 0, Any, 2, false),
-    c("GoH_PentakillAug_E", S::HASTE | S::SELF_HEAL | S::SELF_SHIELD, N::SPELLS, Any, 0, false),
-    c("GoH_PentakillAug_Generic", S::HASTE | S::ALLY_AID, N::SPELLS, Any, 1, false),
-    c("GoH_PentakillAug_Q", S::HASTE | S::SELF_HEAL | S::SELF_SHIELD | S::ALLY_AID, N::SPELLS, Any, 1, false),
-    c("GoH_PentakillAug_R", S::HASTE | S::ALLY_AID, N::ULT, Any, 1, false),
+    c("GoH_PentakillAug_E", S::HASTE, N::SPELLS, Any, 0, false),
+    c("GoH_PentakillAug_Generic", S::HASTE, N::SPELLS, Any, 1, false),
+    c("GoH_PentakillAug_Q", S::HASTE, N::SPELLS, Any, 1, false),
+    c("GoH_PentakillAug_R", S::HASTE, N::ULT, Any, 1, false),
     c("GoH_PentakillAug_W", S::HASTE, N::SPELLS, Any, 1, false),
     c("GoldenSnowball", 0, N::SUMMONER, Any, 1, false),
     c("Goldrend", S::MOVE | S::ECON, 0, Any, 1, false),
@@ -293,7 +298,7 @@ pub const CARDS: &[CardFacts] = &[
     c("Nightstalking", S::MOVE, N::TAKEDOWNS, Any, 0, false),
     c("NoManaNoProblem", S::AP | S::MANA, 0, Ap, 1, false),
     c("OminousPact", S::AP | S::SELF_HEAL | S::MOVE, N::LOW_HEALTH, Any, 1, false),
-    c("OneHitWonder", S::HASTE, N::SPELLS, Any, 1, false),
+    c("OneHitWonder", 0, N::SPELLS, Any, 1, false),
     c("Overextender", S::MOVE, 0, Any, 0, false),
     c("Overkill", S::MOVE, N::AUTOS | N::ULT, Any, 1, false),
     c("Overloaded", S::HASTE, N::SPELLS, Any, 1, false),
@@ -306,7 +311,7 @@ pub const CARDS: &[CardFacts] = &[
     c("Quest_UltraHydra", S::AD | S::ECON, N::STACKS, Ad, 1, false),
     c("RISE", 0, N::SPELLS | N::TAKEDOWNS, Any, 0, false),
     c("Recoil", 0, N::SPELLS, Any, 0, false),
-    c("Salvation", S::ALLY_AID | S::CC, N::CLOSE | N::LOW_HEALTH, Any, 1, false),
+    c("Salvation", S::CC, N::CLOSE | N::LOW_HEALTH, Any, 1, false),
     c("SapMagic", S::ON_HIT | S::SELF_HEAL, N::AUTOS | N::SPELLS, Any, 1, false),
     c("ShrinkEngine", S::HASTE | S::MOVE, N::TAKEDOWNS | N::STACKS, Any, 1, false),
     c("SnapBack", 0, N::SPELLS | N::DASH, Any, 0, false),
@@ -322,7 +327,7 @@ pub const CARDS: &[CardFacts] = &[
     c("SurgeField", S::HASTE | S::MOVE, N::SUMMONER, Any, 1, false),
     c("SwiftAndSafe", S::SELF_SHIELD, N::DASH, Any, 0, false),
     c("TakeemDownDownDown", S::SELF_HEAL | S::PEN, 0, Any, 2, false),
-    c("Terraind", 0, N::SPELLS | N::DOT | N::CLOSE, Any, 0, false),
+    c("Terraind", 0, N::DOT | N::CLOSE | N::TERRAIN, Any, 0, false),
     c("TheBoomAndTheBass", S::ATTACK_SPEED | S::ON_HIT | S::MOVE, N::AUTOS | N::SPELLS, Any, 1, false),
     c("ThirdTimesTheHarm", S::PEN, N::AUTOS | N::STACKS, Any, 1, false),
     c("TickleMonster", S::AD | S::ATTACK_SPEED | S::ON_HIT, N::AUTOS, Ad, 1, false),

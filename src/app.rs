@@ -932,6 +932,10 @@ fn uses_key(t: coach::Trait) -> Key {
         T::Melee => Key::CoachUsesMelee,
         T::Ranged => Key::CoachUsesRanged,
         T::Burst => Key::CoachUsesBurst,
+        T::Terrain => Key::CoachUsesTerrain,
+        T::Channel => Key::CoachUsesChannel,
+        T::Spin => Key::CoachUsesSpin,
+        T::Slow => Key::CoachUsesSlow,
     }
 }
 
@@ -957,6 +961,10 @@ fn lacks_key(t: coach::Trait) -> Key {
         T::Melee => Key::CoachLacksMelee,
         T::Ranged => Key::CoachLacksRanged,
         T::Burst => Key::CoachLacksBurst,
+        T::Terrain => Key::CoachLacksTerrain,
+        T::Channel => Key::CoachLacksChannel,
+        T::Spin => Key::CoachLacksSpin,
+        T::Slow => Key::CoachLacksSlow,
     }
 }
 
@@ -11244,6 +11252,10 @@ mod tests {
             Trait::Melee,
             Trait::Ranged,
             Trait::Burst,
+            Trait::Terrain,
+            Trait::Channel,
+            Trait::Spin,
+            Trait::Slow,
         ];
         let stats = [
             Stat::Ap,

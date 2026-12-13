@@ -48,6 +48,14 @@ pub enum Trait {
     /// The champion attacks from range.
     Ranged,
     Burst,
+    /// The champion makes terrain (walls, pillars).
+    Terrain,
+    /// The champion channels or charges spells.
+    Channel,
+    /// The champion has spin abilities.
+    Spin,
+    /// The champion slows enemies.
+    Slow,
 }
 
 /// A stat that two cards share ("Pairs with your crit cards").
@@ -164,18 +172,20 @@ pub struct CoachInput<'a> {
 
 pub const MAX_REASONS: usize = 2;
 
-// Letters. S needs the best score of the screen and a lead.
+// Letters. S needs the best score of the screen and the lead of a clear best.
 const S_MIN: i32 = 12;
-const S_LEAD: i32 = 3;
 const A_MIN: i32 = 7;
 const B_MIN: i32 = 2;
-/// The best card is a clear best from this lead on.
+/// The best card is a clear best from this lead on. An S needs the same lead.
 const CLEAR_LEAD: i32 = 4;
 /// A reason needs this many points to show.
 const REASON_MIN: i32 = 2;
 
 // Base points.
 const POWER: [i32; 3] = [0, 1, 3];
+/// The most power points of a card when no fit point names a trait of your champion, so that
+/// power and general stats alone do not lift a card to A.
+const POWER_UNNAMED: i32 = 2;
 const RANDOM: i32 = 5;
 const GENERAL_ONLY: i32 = 3;
 
@@ -195,12 +205,17 @@ const NEED_HARD_CC: [i32; 4] = [-7, -1, 2, 3];
 const NEED_DOT: [i32; 4] = [-6, -1, 2, 4];
 const NEED_STACKS: [i32; 4] = [1, 2, 3, 5];
 const NEED_FAR: [i32; 4] = [-2, 0, 2, 4];
+const NEED_TERRAIN: [i32; 4] = [-7, -1, 2, 4];
+const NEED_CHANNEL: [i32; 4] = [-7, -1, 2, 4];
+const NEED_SPIN: [i32; 4] = [-7, -1, 2, 4];
+const NEED_SLOW: [i32; 4] = [-7, -1, 2, 4];
 const WRONG_REACH: i32 = -12;
 const CLOSE_MELEE: i32 = 2;
 const CLOSE_TANK: i32 = 3;
 const CLOSE_RANGED: i32 = -2;
 const CLOSE_POKE: i32 = -4;
-const FAR_MELEE: i32 = -6;
+/// FAR is often a soft scaling (more damage with distance), not a hard gate.
+const FAR_MELEE: i32 = -2;
 const DEATH: i32 = -2;
 const SUMMONER: i32 = 2;
 const LOW_HEALTH_OK: i32 = 1;
@@ -212,7 +227,8 @@ const KIND_WRONG: i32 = -10;
 const KIND_MIXED: i32 = 2;
 const STAT_RIGHT: i32 = 3;
 const STAT_WRONG: i32 = -2;
-const STAT_BOTH: i32 = 3;
+/// Less than one matching stat: a card for both types fits a champion of one type only a little.
+const STAT_BOTH: i32 = 1;
 
 // Build direction: gold of damage items, and a taken AP or AD card counts as this much gold.
 const BUILD_CARD_GOLD: f32 = 800.0;
@@ -223,7 +239,6 @@ const BUILD_OVERRIDE_GOLD: f32 = 2500.0;
 // Timing.
 const STACKS_EARLY: i32 = 2;
 const STACKS_LATE: [i32; 2] = [-3, -5];
-const TAKEDOWNS_LATE: [i32; 2] = [-1, -3];
 
 // Cards already taken.
 const PAIR: i32 = 2;
@@ -254,12 +269,13 @@ const ALLIES_KNOWN: usize = 3;
 const NO_FRONT: i32 = 3;
 
 /// The scales that make two cards a pair, with the stat that the reason names.
-const PAIRS: [(u32, Stat); 11] = [
+const PAIRS: [(u32, Stat); 12] = [
     (scale::CRIT, Stat::Crit),
     (scale::ON_HIT, Stat::OnHit),
     (scale::ATTACK_SPEED, Stat::AttackSpeed),
     (scale::HASTE, Stat::Haste),
     (scale::ALLY_AID, Stat::AllyAid),
+    (scale::HS_POWER, Stat::AllyAid),
     (scale::PEN, Stat::Pen),
     (scale::HEALTH, Stat::Health),
     (scale::SELF_HEAL, Stat::SelfHeal),
@@ -348,7 +364,7 @@ fn coach_with(input: &CoachInput, facts_of: &dyn Fn(&str) -> Option<CardFacts>) 
 }
 
 fn letter(points: i32, top: bool, lead: Option<i32>) -> Grade {
-    if top && points >= S_MIN && lead.is_none_or(|l| l >= S_LEAD) {
+    if top && points >= S_MIN && lead.is_none_or(|l| l >= CLEAR_LEAD) {
         Grade::S
     } else if points >= A_MIN {
         Grade::A
@@ -495,6 +511,11 @@ fn fallback(sd: &StaticData, champion: i64) -> Traits {
         stacker: 0,
         mana: 1,
         burst: 1,
+        terrain: 0,
+        channel: 0,
+        spin: 0,
+        // Most champions slow with some spell.
+        slow: 1,
     };
     let roles: &[String] = sd.roles.get(&champion).map_or(&[], Vec::as_slice);
     for (i, role) in roles.iter().enumerate() {
@@ -658,9 +679,18 @@ fn score(
         })
         .sum();
     let mut total = (quarters + 2) / 4 + bad;
+    // A fit point that names a trait of your champion: a trait that it has, or its damage type
+    // for a card of one type only.
+    let named = names_damage(f, me)
+        || fit
+            .iter()
+            .any(|(p, w)| *p > 0 && matches!(w, Some(Why::Uses(_))));
     why.extend(fit.into_iter().filter_map(|(p, w)| w.map(|w| (p, w))));
 
-    let power = POWER[usize::from(f.power.min(2))];
+    let mut power = POWER[usize::from(f.power.min(2))];
+    if !named {
+        power = power.min(POWER_UNNAMED);
+    }
     total += power;
     if f.power >= 2 {
         why.push((power, Why::Strong));
@@ -675,6 +705,20 @@ fn score(
     enemy(f, foes, &mut add);
     own_team(f, t, team, &mut add);
     (total, why)
+}
+
+/// True when the card serves one damage type only, and it is the type of your champion.
+fn names_damage(f: &CardFacts, me: &Me) -> bool {
+    let card = match f.dmg {
+        CardDmg::Ap => Some(Dmg::Ap),
+        CardDmg::Ad => Some(Dmg::Ad),
+        CardDmg::Any => match (f.scales & scale::AP != 0, f.scales & scale::AD != 0) {
+            (true, false) => Some(Dmg::Ap),
+            (false, true) => Some(Dmg::Ad),
+            _ => None,
+        },
+    };
+    card.is_some_and(|d| d == me.dmg)
 }
 
 fn damage_fit(f: &CardFacts, me: &Me, fit: &mut Vec<(i32, Option<Why>)>) {
@@ -702,8 +746,11 @@ fn damage_fit(f: &CardFacts, me: &Me, fit: &mut Vec<(i32, Option<Why>)>) {
     let ad = f.scales & scale::AD != 0;
     let stat = match (ap, ad) {
         (true, true) => {
-            let w = (me.dmg != Dmg::Mixed).then(|| right(me.dmg));
-            fit.push((STAT_BOTH, w));
+            // A champion with both damage types uses both stats.
+            match me.dmg {
+                Dmg::Mixed => fit.push((KIND_MIXED, None)),
+                own => fit.push((STAT_BOTH, Some(right(own)))),
+            }
             return;
         }
         (true, false) => Dmg::Ap,
@@ -768,6 +815,15 @@ fn scale_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
     }
     if has(scale::ALLY_AID) {
         fit.push(by_trait(&SPECIFIC, t.ally_aid, Trait::AllyAid));
+    }
+    if has(scale::HS_POWER) {
+        // Heal and shield power: worth as much as the larger of your heals and your help for allies.
+        let (v, tr) = if t.self_heal > t.ally_aid {
+            (t.self_heal, Trait::SelfHeal)
+        } else {
+            (t.ally_aid, Trait::AllyAid)
+        };
+        fit.push(by_trait(&SPECIFIC, v, tr));
     }
     if has(scale::RANGE) {
         // Range helps a ranged champion that attacks or pokes, and a melee one a little.
@@ -846,6 +902,18 @@ fn need_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
     if has(need::STACKS) {
         fit.push(by_trait(&NEED_STACKS, t.stacker, Trait::Stacker));
     }
+    if has(need::TERRAIN) {
+        fit.push(by_trait(&NEED_TERRAIN, t.terrain, Trait::Terrain));
+    }
+    if has(need::CHANNEL) {
+        fit.push(by_trait(&NEED_CHANNEL, t.channel, Trait::Channel));
+    }
+    if has(need::SPIN) {
+        fit.push(by_trait(&NEED_SPIN, t.spin, Trait::Spin));
+    }
+    if has(need::SLOW) {
+        fit.push(by_trait(&NEED_SLOW, t.slow, Trait::Slow));
+    }
     if has(need::MELEE_ONLY) && reach == Reach::Ranged {
         fit.push((WRONG_REACH, Some(Why::WrongReach(Reach::Melee))));
     }
@@ -886,16 +954,14 @@ fn timing(f: &CardFacts, screen: u8, add: &mut dyn FnMut(i32, Why)) {
         4 => Some(1),
         _ => None,
     };
+    // Only a card that grows over time cares about the screen. A takedown trigger that does not
+    // stack is worth the same late.
     if f.needs & need::STACKS != 0 {
         match (screen, late) {
             (1, _) => add(STACKS_EARLY, Why::Early),
             (_, Some(i)) => add(STACKS_LATE[i], Why::Late),
             _ => {}
         }
-    } else if f.needs & need::TAKEDOWNS != 0
-        && let Some(i) = late
-    {
-        add(TAKEDOWNS_LATE[i], Why::Late);
     }
 }
 
@@ -963,7 +1029,7 @@ fn enemy(f: &CardFacts, foes: &Foes, add: &mut dyn FnMut(i32, Why)) {
 }
 
 fn own_team(f: &CardFacts, t: &Traits, team: &Team, add: &mut dyn FnMut(i32, Why)) {
-    if f.scales & scale::ALLY_AID != 0
+    if f.scales & (scale::ALLY_AID | scale::HS_POWER) != 0
         && t.ally_aid >= 1
         && usize::from(team.carries) >= CARRIES_MIN
     {

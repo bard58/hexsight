@@ -662,6 +662,10 @@ table! {
     CoachUsesMelee = "Fits your close-range fights", "Yakın dövüşüne uyar";
     CoachUsesRanged = "Fits your range", "Menziline uyar";
     CoachUsesBurst = "Fits your burst damage", "Anlık hasarına uyar";
+    CoachUsesTerrain = "Fits your terrain spells", "Arazi yaratan yeteneklerine uyar";
+    CoachUsesChannel = "Fits your channeled spells", "Kanalize etmene uyar";
+    CoachUsesSpin = "Fits your spin abilities", "Dönme yeteneklerine uyar";
+    CoachUsesSlow = "Fits your slows", "Yavaşlatmalarına uyar";
     CoachLacksAutos = "You rarely basic attack", "Pek normal saldırı yapmıyorsun";
     CoachLacksSpells = "You rarely cast spells", "Pek yetenek kullanmıyorsun";
     CoachLacksOnHit = "You have no on-hit effects", "İsabet etkin yok";
@@ -680,6 +684,10 @@ table! {
     CoachLacksMelee = "You fight from range", "Uzaktan dövüşüyorsun";
     CoachLacksRanged = "You fight up close", "Yakından dövüşüyorsun";
     CoachLacksBurst = "You deal little burst", "Anlık hasarın az";
+    CoachLacksTerrain = "You make no terrain", "Arazi yaratmıyorsun";
+    CoachLacksChannel = "You rarely channel", "Pek kanalize etmiyorsun";
+    CoachLacksSpin = "You have no spin abilities", "Dönme yeteneğin yok";
+    CoachLacksSlow = "You rarely slow", "Pek yavaşlatma yapmıyorsun";
     CoachDamageAp = "Fits your AP damage", "AP hasarına uyar";
     CoachDamageAd = "Fits your AD damage", "AD hasarına uyar";
     CoachDamageMixed = "Fits your damage", "Hasarına uyar";

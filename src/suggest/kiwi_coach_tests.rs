@@ -320,6 +320,101 @@ fn rarity_alone_gives_nothing() {
     assert_eq!(a.cards[0].score, a.cards[1].score);
 }
 
+// Fixes from the judge test (COACH_JUDGE.md, F1 to F13).
+
+#[test]
+fn a_terrain_card_is_weak_on_a_champion_that_makes_no_terrain() {
+    let c = Case::new("Rumble", &["Terraind"]);
+    assert_eq!(c.grade("Terraind"), Grade::C);
+    assert!(c.reasons("Terraind").contains(&Why::Lacks(Trait::Terrain)));
+    assert!(alone("Ornn", "Terraind") > alone("Rumble", "Terraind"));
+}
+
+#[test]
+fn a_channel_card_is_weak_on_a_champion_that_does_not_channel() {
+    let c = Case::new("Syndra", &["DontChangeTheChannel"]);
+    assert_eq!(c.grade("DontChangeTheChannel"), Grade::C);
+    assert!(
+        c.reasons("DontChangeTheChannel")
+            .contains(&Why::Lacks(Trait::Channel))
+    );
+    assert!(alone("Karthus", "DontChangeTheChannel") > alone("Syndra", "DontChangeTheChannel"));
+}
+
+#[test]
+fn a_spin_card_is_weak_on_a_champion_without_spin_abilities() {
+    let c = Case::new("Morgana", &["ARAM_SpinToWin"]);
+    assert_eq!(c.grade("ARAM_SpinToWin"), Grade::C);
+    assert!(
+        c.reasons("ARAM_SpinToWin")
+            .contains(&Why::Lacks(Trait::Spin))
+    );
+    assert!(alone("Garen", "ARAM_SpinToWin") > alone("Morgana", "ARAM_SpinToWin"));
+}
+
+#[test]
+fn a_slow_card_needs_slows() {
+    assert!(alone("Ashe", "ARAM_IceCold") > alone("Ahri", "ARAM_IceCold"));
+    assert_eq!(grade_alone("Ahri", "ARAM_IceCold"), Grade::C);
+}
+
+#[test]
+fn heal_and_shield_power_is_not_a_shield_for_a_tank() {
+    assert!(grade_alone("Braum", "ARAM_FirstAidKit") > Grade::A);
+    beats("Soraka", "ARAM_FirstAidKit", "ARAM_BluntForce");
+    let why = Case::new("Soraka", &["ARAM_FirstAidKit"]).reasons("ARAM_FirstAidKit");
+    assert!(
+        why.iter()
+            .any(|w| matches!(w, Why::Uses(Trait::AllyAid | Trait::SelfHeal))),
+        "{why:?}"
+    );
+}
+
+#[test]
+fn a_mage_takes_an_ap_card_over_a_strong_card_for_both_types() {
+    for mage in ["Lux", "Syndra", "Annie"] {
+        let a = Case::new(mage, &["ARAM_Goliath", "ARAM_ADAPt"]).run();
+        assert!(a.cards[1].score > a.cards[0].score, "{mage}: {a:?}");
+        assert!(a.cards[0].grade > Some(Grade::A), "{mage}: {a:?}");
+    }
+    // The strong card still fits a champion with a trait that it names.
+    assert!(grade_alone("Malphite", "ARAM_Goliath") <= Grade::A);
+}
+
+#[test]
+fn an_s_card_is_always_the_clear_best_of_its_screen() {
+    let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
+    let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
+    let sd = sd_with(&apis, &names);
+    let n = apis.len() as i64;
+    let mut seen_s = 0;
+    for t in champs::CHAMPS {
+        for start in (1..=n).step_by(3) {
+            let offers = [start, (start + 81 - 1) % n + 1, (start + 162 - 1) % n + 1];
+            let a = coach(&CoachInput {
+                offers: &offers,
+                sd: &sd,
+                champion: t.id,
+                ctx: None,
+                items: &[],
+                taken: &[],
+                screen: 2,
+                allies: &[],
+            });
+            if let Some(c) = a.cards.iter().find(|c| c.grade == Some(Grade::S)) {
+                seen_s += 1;
+                assert_eq!(
+                    a.verdict,
+                    Some(Verdict::ClearBest(c.id)),
+                    "{} {a:?}",
+                    t.alias
+                );
+            }
+        }
+    }
+    assert!(seen_s > 0);
+}
+
 // Timing.
 
 #[test]
@@ -337,13 +432,13 @@ fn screen_four_lowers_a_stacks_card_against_screen_one() {
 }
 
 #[test]
-fn a_takedown_card_loses_value_late_and_a_plain_card_does_not() {
-    let mut c = Case::new("Ezreal", &["ArcaneAxiom", "ARAM_BreadAndButter"]);
+fn a_takedown_trigger_keeps_its_value_late_and_a_takedown_stacker_does_not() {
+    let mut c = Case::new("Ezreal", &["ArcaneAxiom", "ARAM_Upgrade_Collector"]);
     c.screen = 2;
-    let (axiom, bread) = (c.score("ArcaneAxiom"), c.score("ARAM_BreadAndButter"));
+    let (axiom, collector) = (c.score("ArcaneAxiom"), c.score("ARAM_Upgrade_Collector"));
     c.screen = 4;
-    assert!(c.score("ArcaneAxiom") < axiom);
-    assert_eq!(c.score("ARAM_BreadAndButter"), bread);
+    assert_eq!(c.score("ArcaneAxiom"), axiom);
+    assert!(c.score("ARAM_Upgrade_Collector") < collector);
 }
 
 // Enemy team.
@@ -834,6 +929,10 @@ fn trait_value(t: &Traits, tr: Trait) -> u8 {
         Trait::Melee => 3 * u8::from(t.reach == Reach::Melee),
         Trait::Ranged => 3 * u8::from(t.reach == Reach::Ranged),
         Trait::Burst => t.burst,
+        Trait::Terrain => t.terrain,
+        Trait::Channel => t.channel,
+        Trait::Spin => t.spin,
+        Trait::Slow => t.slow,
     }
 }
 

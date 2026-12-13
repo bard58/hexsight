@@ -11,7 +11,7 @@
   "haste": 2,
   "tank": 0,
   "self_heal": 0,
-  "ally_aid": 1,
+  "ally_aid": 2,
   "dash": 0,
   "hard_cc": 2,
   "dot": 0,
@@ -19,7 +19,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "FiddleSticks",
@@ -41,7 +45,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 3,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Teemo",
@@ -63,7 +71,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Morgana",
@@ -82,10 +94,14 @@
   "hard_cc": 2,
   "dot": 2,
   "poke": 1,
-  "ult": 1,
+  "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Rammus",
@@ -107,7 +123,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Gangplank",
@@ -129,7 +149,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Blitzcrank",
@@ -151,7 +175,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Orianna",
@@ -167,13 +195,17 @@
   "self_heal": 0,
   "ally_aid": 2,
   "dash": 0,
-  "hard_cc": 1,
+  "hard_cc": 2,
   "dot": 0,
   "poke": 2,
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Heimerdinger",
@@ -195,7 +227,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Mordekaiser",
@@ -217,7 +253,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Riven",
@@ -239,7 +279,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Fizz",
@@ -261,7 +305,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Ziggs",
@@ -283,7 +331,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Diana",
@@ -305,7 +357,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Seraphine",
@@ -327,7 +383,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Belveth",
@@ -349,7 +409,11 @@
   "ult": 1,
   "stacker": 3,
   "mana": 0,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 1,
+  "slow": 2
  },
  {
   "alias": "Viego",
@@ -371,7 +435,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Aatrox",
@@ -393,7 +461,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Ivern",
@@ -415,7 +487,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Aphelios",
@@ -437,7 +513,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Locke",
@@ -459,7 +539,11 @@
   "ult": 1,
   "stacker": 1,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Smolder",
@@ -481,7 +565,11 @@
   "ult": 1,
   "stacker": 3,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Olaf",
@@ -503,7 +591,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Kayle",
@@ -525,7 +617,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Tristana",
@@ -547,7 +643,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Zilean",
@@ -569,7 +669,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Anivia",
@@ -591,7 +695,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 2,
+  "channel": 0,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "Corki",
@@ -613,7 +721,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Malphite",
@@ -635,7 +747,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "MonkeyKing",
@@ -657,7 +773,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 2,
+  "slow": 0
  },
  {
   "alias": "Nasus",
@@ -679,7 +799,11 @@
   "ult": 2,
   "stacker": 3,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Yorick",
@@ -701,7 +825,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 2,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "KogMaw",
@@ -723,7 +851,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Volibear",
@@ -745,7 +877,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Lulu",
@@ -767,7 +903,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "Quinn",
@@ -789,7 +929,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Gnar",
@@ -811,7 +955,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "Braum",
@@ -833,7 +981,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Senna",
@@ -855,7 +1007,11 @@
   "ult": 1,
   "stacker": 3,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Nami",
@@ -877,7 +1033,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Kalista",
@@ -899,7 +1059,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Rell",
@@ -921,7 +1085,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Sett",
@@ -943,7 +1111,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Milio",
@@ -965,7 +1137,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Galio",
@@ -987,7 +1163,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "MasterYi",
@@ -1009,7 +1189,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Warwick",
@@ -1031,7 +1215,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Singed",
@@ -1053,7 +1241,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Shaco",
@@ -1075,7 +1267,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Karma",
@@ -1094,10 +1290,14 @@
   "hard_cc": 1,
   "dot": 0,
   "poke": 2,
-  "ult": 1,
+  "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Katarina",
@@ -1119,7 +1319,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 0,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 1,
+  "slow": 0
  },
  {
   "alias": "Brand",
@@ -1141,7 +1345,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Nidalee",
@@ -1163,7 +1371,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Akali",
@@ -1185,7 +1397,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Shen",
@@ -1207,7 +1423,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Rengar",
@@ -1229,7 +1449,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 0,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Draven",
@@ -1251,7 +1475,11 @@
   "ult": 1,
   "stacker": 1,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 1
  },
  {
   "alias": "Syndra",
@@ -1273,7 +1501,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 2,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Zac",
@@ -1295,7 +1527,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Jhin",
@@ -1317,7 +1553,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Lucian",
@@ -1339,7 +1579,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Azir",
@@ -1361,7 +1605,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 1,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Bard",
@@ -1383,7 +1631,11 @@
   "ult": 2,
   "stacker": 3,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Pyke",
@@ -1405,7 +1657,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Lillia",
@@ -1427,7 +1683,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 2,
+  "slow": 1
  },
  {
   "alias": "Zaahen",
@@ -1449,7 +1709,11 @@
   "ult": 1,
   "stacker": 2,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 0
  },
  {
   "alias": "TwistedFate",
@@ -1471,7 +1735,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Alistar",
@@ -1493,7 +1761,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Nunu",
@@ -1515,7 +1787,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Evelynn",
@@ -1537,7 +1813,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "DrMundo",
@@ -1559,7 +1839,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Taric",
@@ -1581,7 +1865,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Nocturne",
@@ -1603,7 +1891,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "LeeSin",
@@ -1625,7 +1917,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Udyr",
@@ -1647,7 +1943,11 @@
   "ult": 0,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Kennen",
@@ -1669,7 +1969,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Lux",
@@ -1691,7 +1995,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Varus",
@@ -1713,7 +2021,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Hecarim",
@@ -1735,7 +2047,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "AurelionSol",
@@ -1757,7 +2073,11 @@
   "ult": 2,
   "stacker": 3,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 3,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Yasuo",
@@ -1779,7 +2099,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Kindred",
@@ -1801,7 +2125,11 @@
   "ult": 1,
   "stacker": 3,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Zed",
@@ -1823,7 +2151,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Yuumi",
@@ -1845,7 +2177,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Rakan",
@@ -1867,7 +2203,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Vex",
@@ -1889,7 +2229,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Gwen",
@@ -1911,7 +2255,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Hwei",
@@ -1933,7 +2281,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "XinZhao",
@@ -1955,7 +2307,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Ryze",
@@ -1977,7 +2333,11 @@
   "ult": 0,
   "stacker": 1,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "MissFortune",
@@ -1999,7 +2359,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Twitch",
@@ -2021,7 +2385,11 @@
   "ult": 1,
   "stacker": 1,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Sona",
@@ -2043,7 +2411,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Veigar",
@@ -2065,7 +2437,11 @@
   "ult": 2,
   "stacker": 3,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Maokai",
@@ -2087,7 +2463,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Vayne",
@@ -2109,7 +2489,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Poppy",
@@ -2131,7 +2515,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Garen",
@@ -2153,7 +2541,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 3,
+  "slow": 0
  },
  {
   "alias": "Xerath",
@@ -2175,7 +2567,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Nautilus",
@@ -2197,7 +2593,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Khazix",
@@ -2219,7 +2619,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Kayn",
@@ -2241,7 +2645,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 1
  },
  {
   "alias": "Velkoz",
@@ -2263,7 +2671,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Zeri",
@@ -2285,7 +2697,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Kled",
@@ -2307,7 +2723,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Samira",
@@ -2329,7 +2749,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Xayah",
@@ -2351,7 +2775,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Yone",
@@ -2373,7 +2801,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Renata",
@@ -2395,7 +2827,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Naafiri",
@@ -2417,7 +2853,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Urgot",
@@ -2439,7 +2879,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Sion",
@@ -2461,7 +2905,11 @@
   "ult": 2,
   "stacker": 3,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "Ashe",
@@ -2483,7 +2931,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "Karthus",
@@ -2505,7 +2957,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 3,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Kassadin",
@@ -2527,7 +2983,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Trundle",
@@ -2549,7 +3009,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 2,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Renekton",
@@ -2571,7 +3035,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Rumble",
@@ -2593,7 +3061,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Gragas",
@@ -2615,7 +3087,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Leona",
@@ -2637,7 +3113,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Shyvana",
@@ -2659,7 +3139,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 0,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Viktor",
@@ -2681,7 +3165,11 @@
   "ult": 2,
   "stacker": 2,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Darius",
@@ -2703,7 +3191,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 2,
+  "slow": 2
  },
  {
   "alias": "Zoe",
@@ -2725,7 +3217,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Taliyah",
@@ -2747,7 +3243,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 2,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Jinx",
@@ -2769,7 +3269,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Ekko",
@@ -2791,7 +3295,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Thresh",
@@ -2813,7 +3321,11 @@
   "ult": 1,
   "stacker": 2,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Ornn",
@@ -2835,7 +3347,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 3,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Ambessa",
@@ -2857,7 +3373,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 1
  },
  {
   "alias": "Aurora",
@@ -2879,7 +3399,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Leblanc",
@@ -2901,7 +3425,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Sivir",
@@ -2923,7 +3451,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Tryndamere",
@@ -2945,14 +3477,18 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 2,
+  "slow": 1
  },
  {
   "alias": "Chogath",
   "id": 31,
   "dmg": "ap",
   "reach": "melee",
-  "autos": 1,
+  "autos": 2,
   "spells": 2,
   "on_hit": 0,
   "crit": 0,
@@ -2967,7 +3503,11 @@
   "ult": 3,
   "stacker": 3,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Irelia",
@@ -2989,7 +3529,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Swain",
@@ -3011,7 +3555,11 @@
   "ult": 3,
   "stacker": 2,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "JarvanIV",
@@ -3033,7 +3581,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 2,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Cassiopeia",
@@ -3055,7 +3607,11 @@
   "ult": 2,
   "stacker": 1,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Pantheon",
@@ -3077,7 +3633,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 2,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Malzahar",
@@ -3099,7 +3659,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 3,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Ahri",
@@ -3121,7 +3685,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Sejuani",
@@ -3143,7 +3711,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Jayce",
@@ -3165,7 +3737,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Zyra",
@@ -3187,7 +3763,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Camille",
@@ -3209,7 +3789,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "TahmKench",
@@ -3231,7 +3815,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Qiyana",
@@ -3253,7 +3841,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Illaoi",
@@ -3275,7 +3867,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Sylas",
@@ -3297,7 +3893,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 1
  },
  {
   "alias": "Mel",
@@ -3319,7 +3919,11 @@
   "ult": 2,
   "stacker": 2,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Nilah",
@@ -3341,7 +3945,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 0
  },
  {
   "alias": "Vladimir",
@@ -3363,7 +3971,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Soraka",
@@ -3385,7 +3997,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Jax",
@@ -3407,7 +4023,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Amumu",
@@ -3429,7 +4049,11 @@
   "ult": 3,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Janna",
@@ -3451,7 +4075,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Caitlyn",
@@ -3473,7 +4101,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Elise",
@@ -3495,7 +4127,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Skarner",
@@ -3517,7 +4153,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Ezreal",
@@ -3539,7 +4179,11 @@
   "ult": 1,
   "stacker": 1,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Talon",
@@ -3561,7 +4205,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 3
+  "burst": 3,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Graves",
@@ -3583,7 +4231,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Fiora",
@@ -3605,7 +4257,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 2
  },
  {
   "alias": "Lissandra",
@@ -3627,7 +4283,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 3
  },
  {
   "alias": "Kaisa",
@@ -3649,7 +4309,11 @@
   "ult": 1,
   "stacker": 1,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Akshan",
@@ -3671,7 +4335,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Briar",
@@ -3693,7 +4361,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  },
  {
   "alias": "Vi",
@@ -3715,7 +4387,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 2
+  "burst": 2,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "RekSai",
@@ -3737,7 +4413,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 0,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Neeko",
@@ -3759,7 +4439,11 @@
   "ult": 2,
   "stacker": 0,
   "mana": 2,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 0,
+  "slow": 0
  },
  {
   "alias": "Yunara",
@@ -3781,7 +4465,11 @@
   "ult": 1,
   "stacker": 0,
   "mana": 1,
-  "burst": 0
+  "burst": 0,
+  "terrain": 0,
+  "channel": 0,
+  "spin": 1,
+  "slow": 1
  },
  {
   "alias": "KSante",
@@ -3803,6 +4491,10 @@
   "ult": 2,
   "stacker": 0,
   "mana": 1,
-  "burst": 1
+  "burst": 1,
+  "terrain": 0,
+  "channel": 1,
+  "spin": 0,
+  "slow": 1
  }
 ]
