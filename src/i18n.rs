@@ -689,7 +689,7 @@ table! {
     CoachBuildAp = "Your build leans AP", "Build’in AP’ye dönük";
     CoachBuildAd = "Your build leans AD", "Build’in AD’ye dönük";
     CoachMeleeOnly = "Melee only, you are ranged", "Yakın dövüş kartı, sana uymaz";
-    CoachRangedOnly = "Ranged only, you are melee", "Menzilli kartı, sana uymaz";
+    CoachRangedOnly = "Ranged only, you are melee", "Menzilliler için, sana uymaz";
     CoachWrongReach = "Your range does not fit", "Menzilin uymuyor";
     CoachEarly = "Early: time to grow it", "Erken, büyütmeye vaktin var";
     CoachLate = "Late in the game for it", "Bunun için artık geç";
@@ -707,7 +707,7 @@ table! {
     CoachFeeds = "Works with your {0}", "{0} ile iyi gider";
     CoachFeedsShort = "Works with a card you took", "Aldığın bir kartla iyi gider";
     CoachVsTanks = "Good against their tanks", "Tanklara karşı etkili";
-    CoachVsHealers = "Cuts their healing", "Rakibin iyileşmesini keser";
+    CoachVsHealers = "Cuts their healing", "İyileştirmeye karşı etkili";
     CoachVsFed = "Keeps you alive against {0}", "{0} karşısında hayatta tutar";
     CoachVsFedShort = "Holds up against their fed carry", "Fed rakibe karşı korur";
     CoachVsAp = "Their damage is mostly AP", "Rakip çoğunlukla AP vuruyor";
