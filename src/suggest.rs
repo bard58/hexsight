@@ -24,6 +24,7 @@ use std::hash::{Hash, Hasher};
 pub mod kiwi_cards;
 pub mod kiwi_champs;
 pub mod kiwi_coach;
+pub mod kiwi_fit;
 pub mod kiwi_profile;
 mod path;
 pub mod recap;

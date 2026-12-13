@@ -936,6 +936,8 @@ fn uses_key(t: coach::Trait) -> Key {
         T::Channel => Key::CoachUsesChannel,
         T::Spin => Key::CoachUsesSpin,
         T::Slow => Key::CoachUsesSlow,
+        T::Summons => Key::CoachUsesSummons,
+        T::Area => Key::CoachUsesArea,
     }
 }
 
@@ -965,6 +967,8 @@ fn lacks_key(t: coach::Trait) -> Key {
         T::Channel => Key::CoachLacksChannel,
         T::Spin => Key::CoachLacksSpin,
         T::Slow => Key::CoachLacksSlow,
+        T::Summons => Key::CoachLacksSummons,
+        T::Area => Key::CoachLacksArea,
     }
 }
 
@@ -1037,6 +1041,8 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
         W::Random => t(Key::CoachRandom),
         W::Strong => t(Key::CoachStrong),
         W::General => t(Key::CoachGeneral),
+        W::Econ => t(Key::CoachEcon),
+        W::Hard => t(Key::CoachHard),
     }
 }
 
@@ -11256,6 +11262,8 @@ mod tests {
             Trait::Channel,
             Trait::Spin,
             Trait::Slow,
+            Trait::Summons,
+            Trait::Area,
         ];
         let stats = [
             Stat::Ap,
@@ -11298,6 +11306,8 @@ mod tests {
             Why::Random,
             Why::Strong,
             Why::General,
+            Why::Econ,
+            Why::Hard,
         ]);
         // A long card name and a long champion name, as the client writes them in Turkish too.
         let mut sd = grade_sd();

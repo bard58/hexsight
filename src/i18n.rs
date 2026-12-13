@@ -666,6 +666,8 @@ table! {
     CoachUsesChannel = "Fits your channeled spells", "Kanalize etmene uyar";
     CoachUsesSpin = "Fits your spin abilities", "Dönme yeteneklerine uyar";
     CoachUsesSlow = "Fits your slows", "Yavaşlatmalarına uyar";
+    CoachUsesSummons = "Fits your summoned units", "Çağırdığın birimlere uyar";
+    CoachUsesArea = "Fits your area damage", "Alan hasarına uyar";
     CoachLacksAutos = "You rarely basic attack", "Pek normal saldırı yapmıyorsun";
     CoachLacksSpells = "You rarely cast spells", "Pek yetenek kullanmıyorsun";
     CoachLacksOnHit = "You have no on-hit effects", "İsabet etkin yok";
@@ -688,6 +690,8 @@ table! {
     CoachLacksChannel = "You rarely channel", "Pek kanalize etmiyorsun";
     CoachLacksSpin = "You have no spin abilities", "Dönme yeteneğin yok";
     CoachLacksSlow = "You rarely slow", "Pek yavaşlatma yapmıyorsun";
+    CoachLacksSummons = "You have no summoned units", "Çağırdığın birim yok";
+    CoachLacksArea = "You deal little area damage", "Alan hasarın az";
     CoachDamageAp = "Fits your AP damage", "AP hasarına uyar";
     CoachDamageAd = "Fits your AD damage", "AD hasarına uyar";
     CoachDamageMixed = "Fits your damage", "Hasarına uyar";
@@ -727,6 +731,8 @@ table! {
     CoachRandom = "Random reward: a middling pick", "Rastgele ödül, ortalama seçim";
     CoachStrong = "Strong on almost anyone", "Hemen her şampiyonda güçlü";
     CoachGeneral = "Works on any champion", "Her şampiyona yarar";
+    CoachEcon = "Gives gold and item value", "Altın ve eşya değeri verir";
+    CoachHard = "Its condition is hard to meet", "Koşulunu zor sağlarsın";
     // ---- Card coach: one verdict line for the whole pick screen.
     VerdictClear = "Take {0}: clear best", "{0} açık ara en iyisi";
     VerdictClearAt = "Take the {0} card: clear best", "Açık ara en iyisi {0} kart";

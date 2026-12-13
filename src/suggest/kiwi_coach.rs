@@ -12,6 +12,7 @@
 use super::GameContext;
 use super::kiwi_cards::{self as cards, CardDmg, CardFacts, need, scale};
 use super::kiwi_champs::{self as champs, Traits};
+use super::kiwi_fit::{self, FitWhy};
 use super::kiwi_profile::{Dmg, Profile, Reach};
 use crate::model::{StaticData, cat};
 
@@ -56,6 +57,10 @@ pub enum Trait {
     Spin,
     /// The champion slows enemies.
     Slow,
+    /// The champion has summoned units (pets, turrets, clones).
+    Summons,
+    /// The champion deals area damage.
+    Area,
 }
 
 /// A stat that two cards share ("Pairs with your crit cards").
@@ -117,6 +122,10 @@ pub enum Why {
     Strong,
     /// Useful for any champion (gold, items or plain stats).
     General,
+    /// The card gives gold and item value.
+    Econ,
+    /// The card has a condition that is hard to meet.
+    Hard,
 }
 
 /// The coach line of one card.
@@ -188,6 +197,13 @@ const POWER: [i32; 3] = [0, 1, 3];
 /// stats alone do not make an A.
 const POWER_UNNAMED: i32 = 1;
 const RANDOM: i32 = 5;
+
+// Base points of a letter of the fit table. The thresholds below turn them back into the same
+// letter when no context adds points.
+const FIT_S: i32 = 14;
+const FIT_A: i32 = 9;
+const FIT_B: i32 = 4;
+const FIT_C: i32 = -2;
 const GENERAL_ONLY: i32 = 3;
 
 // Fit of a scale with a trait of 0 to 3. A specific scale is worth little without the trait. A
@@ -218,7 +234,8 @@ const CLOSE_POKE: i32 = -4;
 /// FAR is often a soft scaling (more damage with distance), not a hard gate.
 const FAR_MELEE: i32 = -2;
 const DEATH: i32 = -2;
-const SUMMONER: i32 = 2;
+/// Summoner spells are a cost for most cards, not a fit.
+const SUMMONER: i32 = -2;
 const LOW_HEALTH_OK: i32 = 1;
 const LOW_HEALTH_BAD: i32 = -1;
 
@@ -296,15 +313,23 @@ const FEEDS: [(u32, u32); 6] = [
 ];
 
 /// The score of a card and its reasons with their points.
-type Scored = (i32, Vec<(i32, Why)>);
+type Scored = (i32, Option<Why>, Vec<(i32, Why)>);
 
 /// Grades the offered cards. The card order of the result is the order of `offers`.
 pub fn coach(input: &CoachInput) -> Coaching {
-    coach_with(input, &|api| cards::card(api).copied())
+    coach_with(input, &|api| cards::card(api).copied(), &kiwi_fit::fit)
 }
 
-/// `coach` with a given fact lookup, so a test can use a card that the table does not hold.
-fn coach_with(input: &CoachInput, facts_of: &dyn Fn(&str) -> Option<CardFacts>) -> Coaching {
+/// The lookup of the fit table: your champion (alias) and a card (api).
+type FitOf<'a> = &'a dyn Fn(&str, &str) -> Option<(Grade, FitWhy)>;
+
+/// `coach` with given lookups, so a test can use a card that the tables do not hold, or the
+/// path of a pair that the fit table does not hold.
+fn coach_with(
+    input: &CoachInput,
+    facts_of: &dyn Fn(&str) -> Option<CardFacts>,
+    fit_of: FitOf,
+) -> Coaching {
     let sd = input.sd;
     let facts = |id: i64| sd.augments.get(&id).and_then(|a| facts_of(&a.api));
     let taken: Vec<(i64, CardFacts)> = input
@@ -320,9 +345,13 @@ fn coach_with(input: &CoachInput, facts_of: &dyn Fn(&str) -> Option<CardFacts>) 
         .offers
         .iter()
         .map(|&id| {
+            let fit = sd
+                .augments
+                .get(&id)
+                .and_then(|a| fit_of(me.t.alias, &a.api));
             (
                 id,
-                facts(id).map(|f| score(&f, &me, &taken, input.screen, &team, &foes)),
+                facts(id).map(|f| score(&f, &me, &taken, input.screen, &team, &foes, fit)),
             )
         })
         .collect();
@@ -343,7 +372,7 @@ fn coach_with(input: &CoachInput, facts_of: &dyn Fn(&str) -> Option<CardFacts>) 
         .iter()
         .enumerate()
         .map(|(i, (id, s))| {
-            let Some((points, why)) = s else {
+            let Some((points, first, why)) = s else {
                 return CardCoach {
                     id: *id,
                     grade: None,
@@ -355,7 +384,7 @@ fn coach_with(input: &CoachInput, facts_of: &dyn Fn(&str) -> Option<CardFacts>) 
             CardCoach {
                 id: *id,
                 grade: Some(grade),
-                reasons: pick_reasons(why, grade),
+                reasons: pick_reasons(*first, why, grade),
                 score: *points,
             }
         })
@@ -389,9 +418,9 @@ fn verdict(cards: &[CardCoach], order: &[usize], lead: Option<i32>) -> Option<Ve
     }
 }
 
-/// Up to two reasons, merged by kind. A good letter shows its good reasons first, a C its bad
+/// Up to two reasons, merged by kind. The reason of the fit table (`lead`) comes first. A good letter shows its good reasons first, a C its bad
 /// ones first, and a B the strongest first.
-fn pick_reasons(why: &[(i32, Why)], grade: Grade) -> Vec<Why> {
+fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why> {
     let mut merged: Vec<(i32, Why)> = Vec::new();
     for &(p, w) in why {
         match merged.iter_mut().find(|(_, m)| *m == w) {
@@ -406,10 +435,15 @@ fn pick_reasons(why: &[(i32, Why)], grade: Grade) -> Vec<Why> {
         Grade::C => merged.sort_by_key(|&(p, _)| (p > 0, -p.abs())),
         Grade::B => merged.sort_by_key(|&(p, _)| -p.abs()),
     }
-    merged
-        .into_iter()
+    // The reason of the table always comes first.
+    lead.into_iter()
+        .chain(
+            merged
+                .into_iter()
+                .map(|(_, w)| w)
+                .filter(|w| Some(*w) != lead),
+        )
         .take(MAX_REASONS)
-        .map(|(_, w)| w)
         .collect()
 }
 
@@ -420,6 +454,8 @@ struct Me {
     dmg: Dmg,
     /// True when the items or cards decided `dmg`.
     by_build: bool,
+    /// The points that your crit items add to a crit card over the crit of your champion.
+    crit_gain: i32,
 }
 
 impl Me {
@@ -433,12 +469,19 @@ impl Me {
         };
         // Critical strike items make crit cards a fit, also on a champion that rarely builds them.
         let crits = owned(input.sd, input.items, cat::CRIT);
+        let own_crit = t.crit;
         t.crit = t.crit.max(match crits {
             0 => 0,
             1 => 2,
             _ => 3,
         });
-        Me { t, dmg, by_build }
+        let crit_gain = SPECIFIC[usize::from(t.crit)] - SPECIFIC[usize::from(own_crit)];
+        Me {
+            t,
+            dmg,
+            by_build,
+            crit_gain,
+        }
     }
 }
 
@@ -649,11 +692,15 @@ fn score(
     screen: u8,
     team: &Team,
     foes: &Foes,
+    fit: Option<(Grade, FitWhy)>,
 ) -> Scored {
+    if let Some((grade, why)) = fit {
+        return score_fit(f, me, taken, screen, team, foes, grade, why);
+    }
     let mut why: Vec<(i32, Why)> = Vec::new();
     if f.random {
         why.push((RANDOM, Why::Random));
-        return (RANDOM, why);
+        return (RANDOM, None, why);
     }
     let t = &me.t;
     // The fit of the card with the champion. Good points shrink after the second one, so a card
@@ -708,7 +755,72 @@ fn score(
     synergy(f, taken, &mut add);
     enemy(f, foes, &mut add);
     own_team(f, t, team, &mut add);
-    (total, why)
+    (total, None, why)
+}
+
+/// The score of a card that the fit table has: the letter of the table sets the base points and
+/// the first reason. The fit of the card with your champion (scales, needs, power) is not used
+/// here, because the table already holds it. The context goes on top: your items, the timing,
+/// the cards you took, the enemy team and your team.
+#[allow(clippy::too_many_arguments)]
+fn score_fit(
+    f: &CardFacts,
+    me: &Me,
+    taken: &[(i64, CardFacts)],
+    screen: u8,
+    team: &Team,
+    foes: &Foes,
+    grade: Grade,
+    lead: FitWhy,
+) -> Scored {
+    let base = match grade {
+        Grade::S => FIT_S,
+        Grade::A => FIT_A,
+        Grade::B => FIT_B,
+        Grade::C => FIT_C,
+    };
+    let mut total = base;
+    let mut why: Vec<(i32, Why)> = Vec::new();
+    // The build direction: your items and cards lean to a damage type that your champion does
+    // not have on its own.
+    if me.by_build {
+        let mut fit: Vec<(i32, Option<Why>)> = Vec::new();
+        damage_fit(f, me, &mut fit);
+        for (p, w) in fit {
+            total += p;
+            why.extend(w.map(|w| (p, w)));
+        }
+    }
+    let mut add = |p: i32, w: Why| {
+        total += p;
+        why.push((p, w));
+    };
+    // Crit items make a crit card a fit, also on a champion that rarely builds them.
+    if f.scales & scale::CRIT != 0 && me.crit_gain > 0 {
+        add(me.crit_gain, Why::Uses(Trait::Crit));
+    }
+    timing(f, screen, &mut add);
+    synergy(f, taken, &mut add);
+    enemy(f, foes, &mut add);
+    own_team(f, &me.t, team, &mut add);
+    (total, Some(lead.into()), why)
+}
+
+impl From<FitWhy> for Why {
+    fn from(w: FitWhy) -> Why {
+        match w {
+            FitWhy::Uses(t) => Why::Uses(t),
+            FitWhy::Lacks(t) => Why::Lacks(t),
+            FitWhy::Dmg(d) => Why::Damage(d),
+            FitWhy::WrongDmg(d) => Why::WrongDamage(d),
+            FitWhy::WrongReach(r) => Why::WrongReach(r),
+            FitWhy::Cond => Why::Hard,
+            FitWhy::Strong => Why::Strong,
+            FitWhy::General => Why::General,
+            FitWhy::Random => Why::Random,
+            FitWhy::Econ => Why::Econ,
+        }
+    }
 }
 
 /// True when the card serves one damage type only, and it is the type of your champion.
@@ -940,7 +1052,7 @@ fn need_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
         }
     }
     if has(need::SUMMONER) {
-        // Every champion has summoner spells.
+        // Every champion has summoner spells: a card that needs them costs a little.
         fit.push((SUMMONER, None));
     }
     if has(need::DEATH) && t.tank < 2 {
