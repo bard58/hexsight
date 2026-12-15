@@ -1477,17 +1477,6 @@ fn best_swap(
         .map(|(id, _)| id)
 }
 
-/// The bench in the order of the bench card: the best tier first, and the higher
-/// win rate first inside a tier. A champion without stats goes last.
-fn bench_order(a: Option<ChampRow>, b: Option<ChampRow>) -> std::cmp::Ordering {
-    match (a, b) {
-        (Some(a), Some(b)) => a.tier.cmp(&b.tier).then(b.win_rate.total_cmp(&a.win_rate)),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    }
-}
-
 /// The magic share of your own champion from its details, the only share that Hexsight has
 /// in champ select. The mates and the bench get their damage type from their roles.
 fn mix_shares(v: &View) -> std::collections::HashMap<i64, f32> {
@@ -1554,14 +1543,13 @@ struct BenchCell {
     best: bool,
 }
 
-/// The cells of the bench grid in the order of `bench_order`. The champion of
+/// The cells of the bench grid in the order of the bench in the game. The champion of
 /// `best_swap` against your stats (`mine`) is marked.
 fn bench_cells(
-    mut bench: Vec<(i64, Option<ChampRow>)>,
+    bench: Vec<(i64, Option<ChampRow>)>,
     mine: Option<ChampRow>,
     min_games: u32,
 ) -> Vec<BenchCell> {
-    bench.sort_by(|a, b| bench_order(a.1, b.1));
     let best = best_swap(mine, &bench, min_games);
     bench
         .into_iter()
@@ -5543,7 +5531,7 @@ impl App {
     }
 
     /// The bench of an ARAM champ select as a grid of icons, `BENCH_COLS` in a row, in
-    /// the order of `bench_order`. A badge on the corner of each icon shows the tier,
+    /// the order of the bench in the game. A badge on the corner of each icon shows the tier,
     /// or "—" without stats. The bench champion that beats yours (`best_swap`) has the
     /// green glow, and a button under the grid names it ("Swap to Yasuo (S)"). A click
     /// on the button asks for that swap, as a click on its icon does. The tooltip of the
@@ -11972,29 +11960,6 @@ mod tests {
         assert_eq!(best_swap(mine, &[], 300), None);
     }
 
-    #[test]
-    fn the_bench_shows_the_best_tier_first_and_the_unknown_last() {
-        let row = |tier: u8, win_rate: f32| {
-            Some(ChampRow {
-                win_rate,
-                games: 5_000,
-                tier,
-            })
-        };
-        let mut bench = [
-            (1, None),
-            (2, row(3, 0.50)),
-            (3, row(1, 0.55)),
-            (4, row(3, 0.52)),
-            (5, row(0, 0.58)),
-        ];
-        bench.sort_by(|a, b| bench_order(a.1, b.1));
-        assert_eq!(
-            bench.iter().map(|b| b.0).collect::<Vec<_>>(),
-            vec![5, 3, 4, 2, 1]
-        );
-    }
-
     // ---- After the game.
 
     fn game(id: i64, win: bool, secs: u32, augments: usize) -> Game {
@@ -13717,7 +13682,7 @@ mod tests {
         assert_eq!(bench_grid(width, 5).last().map(|r| r.top()), Some(0.0));
         assert!(bench_grid(width, 6)[5].top() > 0.0);
 
-        // The cells keep the order of `bench_order`, and only the champion of `best_swap` is marked.
+        // The cells keep the order of the bench in the game, and only the champion of `best_swap` is marked.
         let row = |tier: u8, win_rate: f32, games: u32| {
             Some(ChampRow {
                 win_rate,
@@ -13739,17 +13704,16 @@ mod tests {
         ];
         let mine = row(4, 0.50, 5_000);
         let cells = bench_cells(bench.clone(), mine, 300);
-        let mut sorted = bench.clone();
-        sorted.sort_by(|a, b| bench_order(a.1, b.1));
         assert_eq!(
             cells.iter().map(|c| c.id).collect::<Vec<_>>(),
-            sorted.iter().map(|b| b.0).collect::<Vec<_>>()
+            bench.iter().map(|b| b.0).collect::<Vec<_>>()
         );
         let marked: Vec<i64> = cells.iter().filter(|c| c.best).map(|c| c.id).collect();
         assert_eq!(marked, vec![14]);
-        assert_eq!(best_swap(mine, &sorted, 300), Some(14));
-        // The S+ champion with 120 games comes first, but a small sample is no swap.
-        assert_eq!(cells[0].id, 13);
+        assert_eq!(best_swap(mine, &bench, 300), Some(14));
+        // The S+ champion with 120 games stays in its place, and a small sample is no swap.
+        assert_eq!(cells[0].id, 10);
+        assert!(!cells[3].best);
         // Without your stats, or without a better tier, nothing is marked.
         assert!(
             bench_cells(bench.clone(), None, 300)
@@ -13897,7 +13861,7 @@ mod tests {
                     "{lang:?} {tier}: {texts:?}"
                 );
             }
-            // The icons (grey tiles: the test has no image) in the order of the bench: Lux (S) first.
+            // The icons (grey tiles: the test has no image) in the order of the bench in the game: Teemo first, Lux (S) last.
             let icons = rects_where(&out.shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - BENCH_ICON).abs() < 0.01
             });
@@ -13908,16 +13872,16 @@ mod tests {
             let first = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(0.6));
             assert_eq!(first.len(), 1, "{lang:?}: {first:?}");
             assert!(
-                (first[0].shrink(1.0).min - icons[0].min).length() < 0.01,
+                (first[0].shrink(1.0).min - icons[5].min).length() < 0.01,
                 "{lang:?}: {first:?} {icons:?}"
             );
             for (i, f) in factors.into_iter().enumerate() {
                 let ring = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(f));
                 assert_eq!(ring.len(), 1, "{lang:?} ring {i}: {ring:?}");
                 assert!(
-                    (ring[0].shrink(i as f32 + 1.0).min - icons[0].min).length() < 0.01,
+                    (ring[0].shrink(i as f32 + 1.0).min - icons[5].min).length() < 0.01,
                     "{lang:?} ring {i}: {ring:?} {:?}",
-                    icons[0]
+                    icons[5]
                 );
             }
             // The button is as wide as the card and 32 points high, with the green fill at 0.18.
