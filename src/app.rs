@@ -116,7 +116,7 @@ impl Default for Settings {
             overlay_pos: None,
             overlay_scale: 1,
             overlay_in_captures: false,
-            card_badges: false,
+            card_badges: true,
             top_highlight: false,
             pair_hints: false,
             fit_marks: false,
@@ -12970,7 +12970,7 @@ mod tests {
         assert!(
             !s.scan_always
                 && !s.overlay_in_captures
-                && !s.card_badges
+                && s.card_badges
                 && s.auto_overlay
                 && s.item_sets
         );

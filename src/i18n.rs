@@ -349,7 +349,7 @@ table! {
     GroupAdvanced = "Advanced", "Gelişmiş";
     GroupAbout = "About", "Hakkında";
     SetAutoOverlay = "Show overlay when a game starts", "Oyun başlayınca paneli göster";
-    // The marks of the cards (the top tier, the pairs, the fit and the badges) are off by default. The title of their group says it.
+    // The marks of the cards (the top tier, the pairs and the fit) are off by default. The badges are on. The title of their group says it.
     SetTopHighlight = "Highlight top-tier cards", "En üst kademeyi vurgula";
     SetPairHints = "Show pair hints", "Eşleşme ipuçlarını göster";
     // The English texts say "overlay" (the Turkish ones say "panel").
