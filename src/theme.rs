@@ -27,9 +27,14 @@ pub const RARITY_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
 /// The dot of a prismatic card: the violet of PRISM.
 pub const RARITY_PRISM: Color32 = PRISM;
 
-/// The letter colors of the Hexsight card grade: S sky blue, A green, B indigo, C a dim red.
-/// None of them is the gold, silver or violet of a rarity dot, so a letter is never read as a rarity.
-pub const GRADE_S: Color32 = TEAL;
+/// The gold of the top letters: S+ and S of the tier ramp, and S of the card grade. It is the
+/// strong gold that the S letter had first (c902933). `kit` also draws these letters larger.
+pub const TOP_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
+
+/// The letter colors of the Hexsight card grade: S gold (`TOP_GOLD`), A green, B indigo, C a dim
+/// red. A, B and C have none of the gold, silver or violet of a rarity dot. S has the gold of the
+/// gold dot (the owner's choice): it is a large letter on a plate, never a small dot.
+pub const GRADE_S: Color32 = TOP_GOLD;
 pub const GRADE_A: Color32 = GREEN;
 pub const GRADE_B: Color32 = Color32::from_rgb(140, 150, 255);
 pub const GRADE_C: Color32 = Color32::from_rgb(196, 92, 86);
@@ -199,8 +204,9 @@ pub fn setup(ctx: &egui::Context) {
 
 // The tier ramp. It has no green and no orange: green means take or gain, red
 // means loss, and orange means warning. Each tier has one color on every tab.
-pub const TIER_S_PLUS: Color32 = Color32::from_rgb(165, 132, 255);
-pub const TIER_S: Color32 = Color32::from_rgb(236, 192, 80);
+// S+ and S share the top gold, and `kit` draws both larger than A to D.
+pub const TIER_S_PLUS: Color32 = TOP_GOLD;
+pub const TIER_S: Color32 = TOP_GOLD;
 pub const TIER_A: Color32 = Color32::from_rgb(120, 186, 255);
 pub const TIER_B: Color32 = Color32::from_rgb(128, 142, 170);
 pub const TIER_C: Color32 = Color32::from_rgb(160, 160, 166);
@@ -279,8 +285,9 @@ mod tests {
     #[test]
     fn tiers_have_their_own_ramp_without_green_or_orange() {
         let ramp: Vec<Color32> = (0..6).map(tier_color).collect();
-        // Six different colors.
-        for (i, a) in ramp.iter().enumerate() {
+        // S+ and S share the top gold. S to D are five different colors.
+        assert_eq!(ramp[0], ramp[1]);
+        for (i, a) in ramp.iter().enumerate().skip(1) {
             for b in &ramp[i + 1..] {
                 assert_ne!(a, b);
             }
@@ -293,9 +300,17 @@ mod tests {
             // No tier color is green: its green channel never leads.
             assert!(c.g() < c.r().max(c.b()), "tier {tier} looks green: {c:?}");
         }
-        // The ramp from the owner: S+ violet, S gold, A light blue, B slate, C grey, D muted red.
-        assert!(ramp[0].b() > ramp[0].g() && ramp[0].r() > ramp[0].g());
-        assert!(ramp[1].r() > ramp[1].g() && ramp[1].g() > ramp[1].b());
+        // The ramp from the owner: S+ and S a strong, bright gold, A light blue, B slate, C grey,
+        // D muted red. The card grade S has the same gold.
+        for top in [ramp[0], ramp[1], GRADE_S] {
+            assert_eq!(top, TOP_GOLD);
+        }
+        let gold = ramp[1];
+        assert!(
+            gold.r() == 255 && gold.g() >= 190 && gold.b() <= 80,
+            "{gold:?}"
+        );
+        assert!(luminance(gold) > luminance(ramp[2]));
         assert!(ramp[2].b() > ramp[2].g() && ramp[2].g() > ramp[2].r());
         assert!(ramp[3].b() > ramp[3].g() && ramp[3].g() > ramp[3].r());
         assert!(ramp[4].r().abs_diff(ramp[4].g()) < 8);

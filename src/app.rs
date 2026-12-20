@@ -11046,11 +11046,14 @@ mod tests {
     }
 
     #[test]
-    fn a_grade_letter_never_has_the_color_of_a_rarity_dot() {
+    fn a_grade_letter_below_s_never_has_the_color_of_a_rarity_dot() {
         let rarity = [RARITY_SILVER, RARITY_GOLD, RARITY_PRISM];
-        for g in [GRADE_S, GRADE_A, GRADE_B, GRADE_C] {
+        for g in [GRADE_A, GRADE_B, GRADE_C] {
             assert!(!rarity.contains(&g));
         }
+        // S is gold by the owner's choice: the gold of the S+ and S tiers. It is a large letter on
+        // a plate, so it does not read as the small round dot of a gold card.
+        assert_eq!(GRADE_S, TOP_GOLD);
     }
 
     #[test]

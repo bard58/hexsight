@@ -238,24 +238,28 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 /// the whole badge in `LABEL_3`, a grey as light as the B tier, so a thin S looked
 /// like a B or a C.
 pub fn tier_badge(ui: &mut Ui, tier: u8, size: f32, dim: bool) -> Response {
-    badge(
-        ui,
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_badge(
+        ui.painter(),
+        rect,
         crate::model::TIER_NAMES[tier.min(5) as usize],
-        size,
         theme::tier_color(tier),
         dim,
-    )
+        top_tier_letter(Some(tier)),
+    );
+    resp
 }
 
 /// Dim badge with a question mark. The augment has no stats.
 pub fn unknown_badge(ui: &mut Ui, size: f32) -> Response {
-    badge(ui, "?", size, LABEL_3, false)
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    paint_badge(ui.painter(), rect, "?", LABEL_3, false, false);
+    resp
 }
 
-fn badge(ui: &mut Ui, text: &str, size: f32, c: Color32, dashed: bool) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    paint_badge(ui.painter(), rect, text, c, dashed);
-    resp
+/// The tier is S+ or S: its letter is gold and larger (`paint_badge`).
+pub fn top_tier_letter(tier: Option<u8>) -> bool {
+    tier.is_some_and(|t| t <= 1)
 }
 
 /// The ink of a tier mark over the game: the full tier color, never dimmed. A
@@ -269,12 +273,12 @@ pub fn tier_ink(tier: Option<u8>) -> Color32 {
 /// and the bench icons use it. `tier` is a tier index, or `None` for the "?".
 pub fn paint_tier(p: &egui::Painter, rect: Rect, tier: Option<u8>) {
     let text = tier.map_or("?", |t| crate::model::TIER_NAMES[t.min(5) as usize]);
-    paint_badge(p, rect, text, tier_ink(tier), false);
+    paint_badge(p, rect, text, tier_ink(tier), false, top_tier_letter(tier));
 }
 
 /// Paint the muted badge of a champion without stats: a dash, not a tier.
 pub fn paint_no_stats(p: &egui::Painter, rect: Rect) {
-    paint_badge(p, rect, "—", LABEL_2, false);
+    paint_badge(p, rect, "—", LABEL_2, false, false);
 }
 
 /// The letter of a Hexsight card grade in a rounded square. A card without a grade gets a dash.
@@ -288,7 +292,14 @@ pub fn grade_badge(ui: &mut Ui, grade: Option<Grade>, size: f32) -> Response {
 /// the game use it.
 pub fn paint_grade(p: &egui::Painter, rect: Rect, grade: Option<Grade>) {
     match grade {
-        Some(g) => paint_badge(p, rect, grade_letter(g), theme::grade_color(g), false),
+        Some(g) => paint_badge(
+            p,
+            rect,
+            grade_letter(g),
+            theme::grade_color(g),
+            false,
+            g == Grade::S,
+        ),
         None => paint_no_stats(p, rect),
     }
 }
@@ -313,11 +324,14 @@ const BADGE_GAP: f32 = 0.12;
 /// text in the same color with a dark shadow. Before, the fill had 18 % of the
 /// color on a see-through plate, the edge 45 %, and the text no shadow. With
 /// `dashed`, the edge is a dashed line (`paint_dashed_rounded`) in the same color.
-fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, dashed: bool) {
+/// With `top` (S+ and S), the letter is larger (`TOP_LETTER` of the size, not half),
+/// the plate has more of the color, and the edge is a little wider.
+fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, dashed: bool, top: bool) {
     let size = rect.width();
     let radius = (size * 0.28) as u8;
-    let stroke = Stroke::new((size * 0.05).max(1.25), c);
-    p.rect_filled(rect, CornerRadius::same(radius), lerp_color(PLATE, c, 0.26));
+    let (tint, edge) = if top { (0.34, 0.065) } else { (0.26, 0.05) };
+    let stroke = Stroke::new((size * edge).max(1.25), c);
+    p.rect_filled(rect, CornerRadius::same(radius), lerp_color(PLATE, c, tint));
     if dashed {
         paint_dashed_rounded(
             p,
@@ -335,10 +349,37 @@ fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, dashed: bo
         rect.center(),
         egui::Align2::CENTER_CENTER,
         text,
-        egui::FontId::new(size * 0.5, bold()),
+        egui::FontId::new(letter_size(p, text, size, top), bold()),
         c,
         size * 0.04,
     );
+}
+
+/// The letter of a top badge (S+, S) is this part of the badge size. The others are half.
+pub const TOP_LETTER: f32 = 0.66;
+
+/// The widest a letter may be, as a part of the badge size: it stays inside the edge.
+const LETTER_MAX_W: f32 = 0.8;
+
+/// The font size of the letter in a badge of `size`: half the size, or `TOP_LETTER` of it for a
+/// top letter. A top letter that is too wide for the badge ("S+") gets smaller until it fits,
+/// but never smaller than the normal half.
+fn letter_size(p: &egui::Painter, text: &str, size: f32, top: bool) -> f32 {
+    let normal = size * 0.5;
+    if !top {
+        return normal;
+    }
+    let big = size * TOP_LETTER;
+    let w = p
+        .layout_no_wrap(text.to_string(), egui::FontId::new(big, bold()), LABEL)
+        .size()
+        .x;
+    let room = size * LETTER_MAX_W;
+    if w > room {
+        (big * room / w).max(normal)
+    } else {
+        big
+    }
 }
 
 /// Paint a laid-out text with a dark shadow `off` points down and right.
@@ -945,6 +986,82 @@ mod tests {
                 "tier {tier}"
             );
         }
+    }
+
+    /// The font size, the color and the box of each letter, with the dark shadow left out.
+    fn letters(shapes: &[egui::Shape]) -> Vec<(f32, Color32, Rect)> {
+        shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => {
+                    let c = t
+                        .override_text_color
+                        .unwrap_or_else(|| t.galley.job.sections[0].format.color);
+                    let size = t.galley.job.sections[0].format.font_id.size;
+                    Some((size, c, Rect::from_min_size(t.pos, t.galley.size())))
+                }
+                _ => None,
+            })
+            .filter(|l| l.1 != Color32::from_black_alpha(SHADOW_A))
+            .collect()
+    }
+
+    #[test]
+    fn s_plus_and_s_are_gold_bold_and_larger_than_the_other_letters() {
+        use crate::suggest::kiwi_coach::Grade;
+        // The pick card and the overlay use 28 and 30 points, the game badges 36 at scale 1.
+        for size in [24.0, 28.0, 30.0, 36.0] {
+            let one = |add: &mut dyn FnMut(&mut Ui)| {
+                let shapes = shapes_of(|ui| add(ui));
+                let l = letters(&shapes);
+                assert_eq!(l.len(), 1, "{size}: {l:?}");
+                (l[0], fills(&shapes))
+            };
+            let ((a, a_ink, _), a_plate) = one(&mut |ui| {
+                tier_badge(ui, 2, size, false);
+            });
+            assert_eq!(a, size * 0.5, "A keeps half the size");
+            let grade_a = one(&mut |ui| {
+                grade_badge(ui, Some(Grade::A), size);
+            });
+            assert_eq!(grade_a.0.0, size * 0.5);
+            let tops = [
+                one(&mut |ui| {
+                    tier_badge(ui, 0, size, false);
+                }),
+                one(&mut |ui| {
+                    tier_badge(ui, 1, size, false);
+                }),
+                one(&mut |ui| {
+                    grade_badge(ui, Some(Grade::S), size);
+                }),
+            ];
+            for ((font, ink, rect), plate) in &tops {
+                let (font, ink, rect) = (*font, *ink, *rect);
+                // Gold, in the bold face, at least a fifth larger than A, and inside the badge.
+                assert_eq!(ink, TOP_GOLD, "{size}");
+                assert_ne!(ink, a_ink);
+                assert!(font >= a * 1.2, "{size}: {font} vs {a}");
+                assert!(font <= size * TOP_LETTER);
+                assert!(
+                    rect.width() <= size * LETTER_MAX_W + 0.5 && rect.height() <= size,
+                    "{size}: {rect:?}"
+                );
+                // The plate has more of the gold than the plate of A has of its blue.
+                assert_ne!(*plate, a_plate);
+            }
+            // S alone gets the full top size; "S+" may be a little smaller to fit.
+            assert_eq!(tops[1].0.0, size * TOP_LETTER);
+            assert_eq!(tops[2].0.0, size * TOP_LETTER);
+        }
+        let s = shapes_of(|ui| {
+            tier_badge(ui, 1, 30.0, false);
+        });
+        let bold_face = s.iter().any(|x| {
+            matches!(x, egui::Shape::Text(t)
+                if t.galley.job.sections[0].format.font_id.family == bold())
+        });
+        assert!(bold_face);
     }
 
     #[test]

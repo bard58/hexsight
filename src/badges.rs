@@ -197,7 +197,8 @@ fn fit_in(rect: Rect, area: Rect) -> Vec2 {
 // Painting
 
 /// The font of the game count: semibold, 14 points at scale 1 (before: bold 18.5). The
-/// tier letter (18 points) is the bigger mark: the player reads the tier first.
+/// tier letter (18 points, about 24 for S+ and S) is the bigger mark: the player reads the
+/// tier first.
 fn text_font(k: f32) -> FontId {
     FontId::new(14.0 * k, semibold())
 }
@@ -636,7 +637,8 @@ mod tests {
             near(tier.top() - pill.top(), 4.0) && near(pill.bottom() - tier.bottom(), 4.0),
             "{pill:?} {tier:?}"
         );
-        // The tier letter is half the square: 18 points. The count is smaller, semibold, and grey.
+        // The tier letter is half the square: 18 points (S+ and S are larger, see `kit::TOP_LETTER`).
+        // The count is smaller, semibold, and grey.
         let f = text_font(1.0);
         assert!(near(f.size, 14.0) && f.family == semibold(), "{f:?}");
         assert!(
