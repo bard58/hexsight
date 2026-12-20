@@ -52,16 +52,18 @@ pub struct Settings {
     /// tier badge and the game count above each offered card. With `top_highlight`
     /// on, every top-tier card also gets a green edge.
     pub card_badges: bool,
-    /// "Highlight top-tier cards". Off by default: Riot's rules for third-party
-    /// apps. It turns on the green frame, the "top" label and the top-tier line in
-    /// the pick header (overlay strip, pick card and badges).
+    /// "Highlight top-tier cards". On by default, by the owner's decision. Riot's list of
+    /// unapproved use cases names apps that dictate player decisions, so it keeps its own
+    /// switch. It turns on the green frame, the "top" label and the top-tier line in the
+    /// pick header (overlay strip, pick card and badges). With the card letter (`Rules`),
+    /// the frame follows the letter S and the header line does not show.
     pub top_highlight: bool,
-    /// "Show pair hints". Off by default, for the same reason. It turns on the
-    /// pairs line of the pick card and the pairs mark of the overlay strip.
+    /// "Show pair hints". On by default, for the same reason and with its own switch. It
+    /// turns on the pairs line of the pick card and the pairs mark of the overlay strip.
     pub pair_hints: bool,
-    /// "Mark augments that fit your build". Off by default, for the same reason. It adds the
-    /// chip "fits" and a line to a card of the pick card when the data ties the augment to an
-    /// item of your build.
+    /// "Mark augments that fit your build". On by default, for the same reason and with its
+    /// own switch. It adds the chip "fits" and a line to a card of the pick card when the data
+    /// ties the augment to an item of your build.
     pub fit_marks: bool,
     /// "Show my past picks on the cards". On by default: it is your own history, with counts only.
     pub own_counts: bool,
@@ -117,9 +119,11 @@ impl Default for Settings {
             overlay_scale: 1,
             overlay_in_captures: false,
             card_badges: true,
-            top_highlight: false,
-            pair_hints: false,
-            fit_marks: false,
+            // The three marks are on by default (the owner's decision). Set them to false here
+            // to start with them off. A settings file that sets one keeps its choice.
+            top_highlight: true,
+            pair_hints: true,
+            fit_marks: true,
             own_counts: true,
             card_grade: CardGradeMode::Rules,
             suggest_items: true,
@@ -803,10 +807,10 @@ impl Confidence {
     }
 }
 
-/// Which marks the pick views draw. All are off by default, because Riot's rules
-/// for third-party apps bar apps that draw conclusions during play. The player
-/// turns each one on in Settings. Tier badges, game counts and the confidence
-/// bars do not depend on them.
+/// Which marks the pick views draw. All are on by default, by the owner's decision, as in
+/// `Settings::default`. Riot's list of unapproved use cases names apps that dictate player
+/// decisions, so the player can turn each one off in Settings. No mark shows a number. Tier
+/// badges, game counts and the confidence bars do not depend on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marks {
     /// The green frame, the "top" label and the top-tier line in the header.
@@ -815,17 +819,16 @@ pub struct Marks {
     pub pairs: bool,
     /// The chip "fits" and the line "Fits your build" on the pick card.
     pub fit: bool,
-    /// The line with your own past picks of the card. Unlike the others it is on by default: it is
-    /// your own history, not a conclusion.
+    /// The line with your own past picks of the card: your own history, not a conclusion.
     pub own: bool,
 }
 
 impl Default for Marks {
     fn default() -> Self {
         Self {
-            top: false,
-            pairs: false,
-            fit: false,
+            top: true,
+            pairs: true,
+            fit: true,
             own: true,
         }
     }
@@ -5963,8 +5966,8 @@ impl App {
 
     /// A pick screen in the main window (second monitor): the offered cards in screen
     /// order. A row shows the name, where the card sits and its games, the confidence
-    /// in three bars, and the tier. The header shows the level. Two marks are off by
-    /// default and the player turns each one on in Settings. "Highlight top-tier
+    /// in three bars, and the tier. The header shows the level. Two marks are on by
+    /// default and the player can turn each one off in Settings. "Highlight top-tier
     /// cards" gives every top-tier card the green frame and adds a header line that
     /// says how many are in the top tier, or that the tiers are equal. "Show pair
     /// hints" adds a line that says a card pairs well with an earlier card *if* the
@@ -7347,7 +7350,7 @@ impl App {
 
     /// Settings: a warning when the card reader cannot work, General (language, start with
     /// Windows, the update check), the overlay (its switches, its keys, its size and place), the
-    /// card marks (all off by default), the build and the tips, and one group with the folded
+    /// card marks (on by default, each with its own switch), the build and the tips, and one group with the folded
     /// Advanced tools, the folded About text, and the buttons "Send feedback" and "Quit Hexsight".
     /// A note that explains one switch is the tip of its row, so the page stays short.
     fn settings_ui(&mut self, ui: &mut Ui, v: &View) {
@@ -7471,7 +7474,8 @@ impl App {
                     }
                 });
 
-                // The marks of the cards are off by default (Riot's rules for third-party apps). The title says it.
+                // The marks of the cards are on by default (the owner's decision). Each has its own switch,
+                // because Riot's list of unapproved use cases names apps that dictate player decisions.
                 kit::section(ui, &lang.upper(lang.t(Key::GroupMarks)));
                 kit::group(ui, |ui| {
                     changed |= kit::toggle(
@@ -8029,7 +8033,7 @@ impl App {
     /// The strip of a pick screen, 340 points wide: "Hexsight  Level 7", then one cell
     /// for each card (Left, Middle, Right). A cell shows the tier badge of its card, the
     /// games behind the stats, and the confidence in three bars (and a word when the
-    /// sample is small). Two marks are off by default: with "Highlight
+    /// sample is small). Two marks are on by default (each has an off switch): with "Highlight
     /// top-tier cards" on, the header gets the top-tier line and a cell gets "top" and
     /// the green frame when the card is in the top tier (`top_tier`). With "Show pair
     /// hints" on, a cell gets a small mark when the card pairs well with an earlier one.
@@ -10693,7 +10697,16 @@ mod tests {
         }
     }
 
-    /// Both marks on, as a player who turned both settings on sees the views.
+    /// The three marks off, as a player who turned them off sees the views. Only the own picks
+    /// stay.
+    const PLAIN: Marks = Marks {
+        top: false,
+        pairs: false,
+        fit: false,
+        own: true,
+    };
+
+    /// The top and pairs marks on, without the fit mark.
     const BOTH: Marks = Marks {
         top: true,
         pairs: true,
@@ -10754,13 +10767,7 @@ mod tests {
             ..Default::default()
         };
         let bars = |screen| {
-            let (cells, _) = pick_cells(
-                Some(&cs),
-                &offer_on(screen, [1, 2, 3]),
-                &[],
-                300,
-                Marks::default(),
-            );
+            let (cells, _) = pick_cells(Some(&cs), &offer_on(screen, [1, 2, 3]), &[], 300, PLAIN);
             cells
                 .iter()
                 .map(|c| c.confidence().map(Confidence::bars))
@@ -10821,10 +10828,14 @@ mod tests {
         }
     }
 
-    /// The settings of a player who chose the data tier: the view of 0.1.6.
+    /// The settings of a player who chose the data tier: the view of 0.1.6, where the three marks
+    /// were off by default.
     fn stats_mode() -> Settings {
         Settings {
             card_grade: CardGradeMode::Stats,
+            top_highlight: false,
+            pair_hints: false,
+            fit_marks: false,
             ..Settings::default()
         }
     }
@@ -10846,7 +10857,7 @@ mod tests {
         use suggest::kiwi_profile::Dmg;
         let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
+        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
         assert!(cells.iter().all(|c| c.tier.is_some() && c.games.is_some()));
         let coaching = lux_coach(&offer).unwrap();
         grade_cells(
@@ -10978,7 +10989,7 @@ mod tests {
         // No champion, no static data: no coaching at all.
         assert!(card_coach(Some(&sd), None, None, &team, &offer).is_none());
         assert!(card_coach(None, Some(LUX), None, &team, &offer).is_none());
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, Marks::default());
+        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
         grade_cells(&mut cells, &mut line, None, CardGradeMode::Rules, false);
         assert!(cells.iter().all(|c| c.grade
             == Some(CellGrade {
@@ -11097,7 +11108,7 @@ mod tests {
                 .collect()
         };
         let mut cache = None;
-        let marks = Marks::default();
+        let marks = PLAIN;
         let cell = || vec![own_cell(None)];
         let own_count = |c: &[PickCell]| c[0].own.map_or(0, |m| m.champ_picks);
         let mut cells = cell();
@@ -11407,44 +11418,58 @@ mod tests {
     }
 
     #[test]
-    fn both_marks_are_off_by_default() {
+    fn every_mark_is_on_by_default_and_a_saved_choice_stays() {
+        // The owner's decision: the three marks start on, as do the badges and the own picks.
         let s = Settings::default();
-        assert!(!s.top_highlight && !s.pair_hints);
-        assert_eq!(
-            s.marks(),
-            Marks {
-                top: false,
-                pairs: false,
-                fit: false,
-                own: true,
-            }
-        );
-        assert_eq!(Marks::default(), s.marks());
-        // An old settings.json has neither key: both stay off.
-        let s: Settings =
-            serde_json::from_str(r#"{"tiers_only": true, "card_badges": true}"#).unwrap();
-        assert_eq!(s.marks(), Marks::default());
-        // Each setting turns on its own mark and nothing else.
-        let s: Settings = serde_json::from_str(r#"{"top_highlight": true}"#).unwrap();
+        assert!(s.top_highlight && s.pair_hints && s.fit_marks && s.own_counts && s.card_badges);
         assert_eq!(
             s.marks(),
             Marks {
                 top: true,
-                pairs: false,
-                fit: false,
+                pairs: true,
+                fit: true,
                 own: true,
             }
         );
-        let s: Settings = serde_json::from_str(r#"{"pair_hints": true}"#).unwrap();
+        assert_eq!(Marks::default(), s.marks());
+        // An old settings.json has none of the keys: the marks load on.
+        let s: Settings =
+            serde_json::from_str(r#"{"tiers_only": true, "card_badges": true}"#).unwrap();
+        assert_eq!(s.marks(), Marks::default());
+        // A file that turned one off keeps it off, and nothing else changes.
+        let s: Settings = serde_json::from_str(r#"{"top_highlight": false}"#).unwrap();
         assert_eq!(
             s.marks(),
             Marks {
                 top: false,
-                pairs: true,
-                fit: false,
-                own: true,
+                ..Marks::default()
             }
         );
+        let s: Settings = serde_json::from_str(r#"{"pair_hints": false}"#).unwrap();
+        assert_eq!(
+            s.marks(),
+            Marks {
+                pairs: false,
+                ..Marks::default()
+            }
+        );
+        let s: Settings = serde_json::from_str(r#"{"fit_marks": false}"#).unwrap();
+        assert_eq!(
+            s.marks(),
+            Marks {
+                fit: false,
+                ..Marks::default()
+            }
+        );
+        // All three off, saved and loaded again, stay off.
+        let off = Settings {
+            top_highlight: false,
+            pair_hints: false,
+            fit_marks: false,
+            ..Settings::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert_eq!(back.marks(), PLAIN);
     }
 
     #[test]
@@ -11459,13 +11484,7 @@ mod tests {
             combos: vec![combo(&[3, 7], 0.7, 900)],
             ..Default::default()
         };
-        let (cells, line) = pick_cells(
-            Some(&cs),
-            &offer_on(2, [3, 1, 2]),
-            &[5, 6, 7],
-            300,
-            Marks::default(),
-        );
+        let (cells, line) = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, PLAIN);
         assert!(cells.iter().all(|c| !c.top && c.pair.is_none()));
         // The tiers, the games and the confidence stay.
         assert_eq!(
@@ -11517,7 +11536,7 @@ mod tests {
         );
         assert_eq!(line, None);
         // Equal tiers and missing stats say nothing in the header either, with the highlight off.
-        let (_, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, Marks::default());
+        let (_, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PLAIN);
         assert_eq!(line, None);
     }
 
@@ -13003,7 +13022,7 @@ mod tests {
                 r#"{{"augment_rates": {value}, "tiers_only": true, "min_games": 800, "language": "tr"}}"#
             );
             let s: Settings = serde_json::from_str(&json).unwrap();
-            assert!(s.tiers_only && !s.top_highlight && !s.pair_hints);
+            assert!(s.tiers_only && s.top_highlight && s.pair_hints && s.fit_marks);
             assert_eq!((s.min_games, s.language), (800, LangPref::Turkish));
         }
         // Saving writes no such key back.
@@ -13154,10 +13173,11 @@ mod tests {
     fn the_pick_views_show_no_win_rate_with_any_settings() {
         for lang in [Lang::En, Lang::Tr] {
             for (top, pairs) in [(false, false), (true, false), (false, true), (true, true)] {
-                for tiers_only in [false, true] {
+                for (tiers_only, fit) in [(false, false), (true, true), (false, true)] {
                     let settings = Settings {
                         top_highlight: top,
                         pair_hints: pairs,
+                        fit_marks: fit,
                         tiers_only,
                         ..Settings::default()
                     };
@@ -13167,11 +13187,16 @@ mod tests {
                         for t in texts {
                             assert!(
                                 !looks_like_a_rate(t),
-                                "{lang:?} top {top} pairs {pairs} tiers_only {tiers_only}: {view} paints {t:?}"
+                                "{lang:?} top {top} pairs {pairs} fit {fit} tiers_only {tiers_only}: {view} paints {t:?}"
                             );
                         }
                     }
                 }
+            }
+            // The defaults (the card letter and every mark on) show no rate either.
+            let (card, strip) = pick_view_texts(Settings::default(), lang);
+            for t in card.iter().chain(&strip) {
+                assert!(!looks_like_a_rate(t), "{lang:?}: the defaults paint {t:?}");
             }
         }
     }
@@ -15233,6 +15258,7 @@ mod tests {
             overlay_key: 0x70,
             last_locale: "tr_TR".into(),
             top_highlight: true,
+            pair_hints: false,
             ..Settings::default()
         };
         let f = feedback_of(&settings, Place::Local, 26200);
@@ -15815,10 +15841,10 @@ mod tests {
     }
 
     #[test]
-    fn the_suggestion_settings_default_to_items_and_summary_on_and_the_fit_mark_off() {
+    fn the_suggestion_settings_and_the_fit_mark_default_to_on() {
         let s = Settings::default();
-        assert!(s.suggest_items && s.suggest_context && !s.fit_marks);
-        assert!(!s.marks().fit);
+        assert!(s.suggest_items && s.suggest_context && s.fit_marks);
+        assert!(s.marks().fit);
         // Any one of the three keeps the player list on. With all off, the poll thread reads nothing.
         assert!(s.suggests());
         let off = Settings {
@@ -15863,8 +15889,9 @@ mod tests {
     fn an_old_settings_file_loads_with_the_new_defaults() {
         let old = r#"{"overlay_key":119,"scan_key":120,"top_highlight":true,"pair_hints":false,"min_games":300,"language":"tr"}"#;
         let s: Settings = serde_json::from_str(old).unwrap();
-        assert!(s.suggest_items && s.suggest_context && !s.fit_marks);
-        assert!(s.top_highlight && s.language == LangPref::Turkish);
+        assert!(s.suggest_items && s.suggest_context && s.fit_marks);
+        // The file keeps its own choice of the two older marks.
+        assert!(s.top_highlight && !s.pair_hints && s.language == LangPref::Turkish);
         // Saved again, the file holds the three keys, and they load as they were.
         let text = serde_json::to_string(&s).unwrap();
         for key in ["suggest_items", "suggest_context", "fit_marks"] {
@@ -15873,12 +15900,12 @@ mod tests {
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(
             (back.suggest_items, back.suggest_context, back.fit_marks),
-            (true, true, false)
+            (true, true, true)
         );
         // A file that turned them off or on keeps its choice, and a key that is missing keeps the default.
         let own: Settings =
-            serde_json::from_str(r#"{"suggest_items":false,"fit_marks":true}"#).unwrap();
-        assert!(!own.suggest_items && own.suggest_context && own.fit_marks);
+            serde_json::from_str(r#"{"suggest_items":false,"fit_marks":false}"#).unwrap();
+        assert!(!own.suggest_items && own.suggest_context && !own.fit_marks);
     }
 
     #[test]
@@ -15923,7 +15950,7 @@ mod tests {
         let mut cells = vec![own_cell(None)];
         let off = Marks {
             own: false,
-            ..Marks::default()
+            ..PLAIN
         };
         own_cells(&mut cells, &[], Some(10), off, &mut None);
         assert!(cells[0].own.is_none());
@@ -18231,7 +18258,7 @@ mod tests {
         let on = Marks {
             fit: true,
             own: true,
-            ..Marks::default()
+            ..PLAIN
         };
         // Augment 1 is tied to Stormsurge, which the build still wants. Augment 2 has a weak link, augment 3 none.
         let cells = build(on, v.advice.as_deref());
@@ -18241,7 +18268,7 @@ mod tests {
         );
         // Off: no cell has a fit. No advice or no stats: none either.
         assert!(
-            build(Marks::default(), v.advice.as_deref())
+            build(PLAIN, v.advice.as_deref())
                 .iter()
                 .all(|c| c.fit.is_none())
         );
@@ -18255,7 +18282,7 @@ mod tests {
         };
         assert!(build(on, Some(&owned)).iter().all(|c| c.fit.is_none()));
         // The mark changes neither the order nor the highlight nor the tier.
-        let plain = build(Marks::default(), v.advice.as_deref());
+        let plain = build(PLAIN, v.advice.as_deref());
         let marked = build(on, v.advice.as_deref());
         assert_eq!(
             plain
@@ -18270,15 +18297,18 @@ mod tests {
     }
 
     #[test]
-    fn the_fit_mark_is_off_by_default_and_shows_no_frame_and_no_number() {
+    fn the_fit_mark_is_on_by_default_and_shows_no_frame_and_no_number() {
         let v = fit_view(Some(game_advice()));
         for lang in [Lang::En, Lang::Tr] {
             let card = |settings: Settings| {
                 let app = test_app(settings, lang);
                 part_texts(&app, |app, ui| app.pick_card(ui, &v))
             };
-            // Off by default: the card shows no chip and no line.
-            let off = card(Settings::default());
+            // The player turned it off: the card shows no chip and no line.
+            let off = card(Settings {
+                fit_marks: false,
+                ..Settings::default()
+            });
             let (mark, line) = (
                 lang.t(Key::FitMark).to_string(),
                 lang.fmt(Key::FitLine, &[&"Stormsurge"]),
@@ -18287,13 +18317,16 @@ mod tests {
                 !off.contains(&mark) && !off.contains(&line),
                 "{lang:?}: {off:?}"
             );
-            // On: the chip and the line with the name of the item.
+            // On by default: the chip and the line with the name of the item.
+            assert!(card(Settings::default()).contains(&mark));
             let on = card(Settings {
                 fit_marks: true,
+                top_highlight: false,
+                pair_hints: false,
                 ..Settings::default()
             });
             assert!(on.contains(&mark) && on.contains(&line), "{lang:?}: {on:?}");
-            // No number comes with it, and the other marks stay off: no "top" line, no green frame.
+            // No number comes with it, and with the other marks off: no "top" line, no green frame.
             for t in &on {
                 assert!(!looks_like_a_rate(t), "{lang:?}: {t:?}");
             }

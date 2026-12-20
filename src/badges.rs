@@ -1,8 +1,8 @@
 //! Badges on the game cards (beta). While an offer shows in a Mayhem game, a
 //! second window that covers the game draws a tier badge and the game count above
-//! each offered card. The badge shows no win rate. When the player turns on
-//! "Highlight top-tier cards" (off by default), every top-tier card also gets a
-//! green edge (`top_tier`).
+//! each offered card. The badge shows no win rate. With "Highlight top-tier cards"
+//! on (the default; the player can turn it off), every top card also gets a green
+//! edge: the cards with the letter S, or the top tier (`top_tier`) in the data mode.
 //!
 //! The window is transparent and lets every mouse click pass. It never takes the
 //! focus. It is hidden from screen captures, so the card reader never reads it.
@@ -923,7 +923,7 @@ mod tests {
 
     #[test]
     fn the_green_edge_needs_the_highlight_setting() {
-        // Off (the default of the setting): no card is on top. The tiers and the game counts stay.
+        // Off (the player turned the setting off): no card is on top. The tiers and the game counts stay.
         let l = layer(
             Lang::En,
             Some(&stats()),

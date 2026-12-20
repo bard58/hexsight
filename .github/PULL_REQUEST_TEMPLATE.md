@@ -20,6 +20,6 @@
 - [ ] This change does not read or write game memory, inject code, or send input to the game
 - [ ] This change does not tell the player which augment to pick
 - [ ] This change shows no augment win rate and no number derived from one
-- [ ] This change keeps the top-tier highlight and the pairs hint off by default
+- [ ] This change keeps an off switch of its own for the top-tier highlight, the pairs hint, and the fit mark
 - [ ] This change adds no new network host (or I opened an issue about it first)
 - [ ] This change adds no Riot art or logo and no private data (player names, Riot IDs, game screenshots)

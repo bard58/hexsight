@@ -9,7 +9,7 @@ Hexsight stays inside the rules for tools that help during a game. We close a pu
 1. **No game memory access.** Do not read or write the memory of the game. Do not open the game process.
 2. **No code injection.** No DLL injection and no hooks into the game.
 3. **No input automation.** Do not press keys or click in the game for the player. A write call to the League Client must follow a click of the user.
-4. **No pick advice.** Do not write "pick this" and do not rank the offered cards for the player. Show facts. The optional top-tier highlight is the limit. It stays a setting that is off by default. The same holds for the pairs hint.
+4. **No pick advice.** Do not write "pick this" and do not rank the offered cards for the player. Show facts. The top-tier highlight is the limit. It is on by default by the maintainer's decision, and it keeps a switch of its own in Settings so that a player can turn it off. The same holds for the pairs hint and the fit mark.
 5. **No augment win rates.** Not as a default, not in a setting, and not as a number derived from one (deltas against the average, pair gains, personal augment rates). Riot lists them as not approved for apps and overlays ([Riot developer docs](https://developer.riotgames.com/docs/lol), checked 2026-10-24).
 6. **No new network host without a discussion.** Open an issue first. The data source must allow this use in writing.
 7. **No Riot art or logos in the repository.** The only exception is the small test images that already sit in `tests\fixtures`.

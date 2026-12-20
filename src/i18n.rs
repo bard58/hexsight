@@ -343,13 +343,13 @@ table! {
     SettingsTitle = "Settings", "Ayarlar";
     GroupGeneral = "General", "Genel";
     GroupOverlay = "Overlay", "Panel";
-    // One group for the build and the tips. The marks of the cards have a group of their own, off by default.
+    // One group for the build and the tips. The marks of the cards have a group of their own.
     GroupBuildTips = "Build and tips", "Dizilim ve öneriler";
-    GroupMarks = "Card marks (all off by default)", "Kart işaretleri (varsayılan kapalı)";
+    GroupMarks = "Card marks", "Kart işaretleri";
     GroupAdvanced = "Advanced", "Gelişmiş";
     GroupAbout = "About", "Hakkında";
     SetAutoOverlay = "Show overlay when a game starts", "Oyun başlayınca paneli göster";
-    // The marks of the cards (the top tier, the pairs and the fit) are off by default. The badges are on. The title of their group says it.
+    // The marks of the cards (the top tier, the pairs and the fit) and the badges are on by default. Each has its own switch.
     SetTopHighlight = "Highlight top-tier cards", "En üst kademeyi vurgula";
     SetPairHints = "Show pair hints", "Eşleşme ipuçlarını göster";
     // The English texts say "overlay" (the Turkish ones say "panel").
