@@ -11,6 +11,9 @@ All notable changes to this project are in this file. The format follows [Keep a
 - The coach reads your items and your allies from the same player list as the item tips. With every suggestion setting off, Hexsight does not read that list, and the letter then uses your champion, the cards and the pick screen only.
 - The card letters now come from a table of fit letters for every champion and card, read from the game texts. No rate goes in.
 
+### Added
+- Developer tool: the fit table keeps a hash of each card text and each champion text that its letters come from. `tools/coach_fit.py --stale` lists the cards and champions whose text changed after a patch, so only those are read again. `tools/coach/fit_overrides.json` holds single corrections from real games, which the tool applies on top of the table (empty for now).
+
 ## [0.1.7] - 2026-12-12
 
 ### Added

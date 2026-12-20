@@ -551,6 +551,49 @@ mod tests {
     use crate::suggest::{kiwi_cards, kiwi_champs};
 
     const JSON: &str = include_str!("../../tools/coach/fit.json");
+    const OVERRIDES: &str = include_str!("../../tools/coach/fit_overrides.json");
+
+    /// The overrides as (alias, api, letter, reason code or none), after the checks of the tool.
+    fn overrides() -> Vec<(String, String, char, Option<String>)> {
+        let j: serde_json::Value = serde_json::from_str(OVERRIDES).unwrap();
+        let obj = j.as_object().expect("an object");
+        assert_eq!(obj.len(), 1, "only the key overrides");
+        let list = obj["overrides"].as_array().expect("a list");
+        let codes: Vec<String> = REASONS.iter().map(|&w| code(w)).collect();
+        let mut out: Vec<(String, String, char, Option<String>)> = Vec::new();
+        for o in list {
+            let o = o.as_object().expect("an override is an object");
+            for k in o.keys() {
+                assert!(
+                    ["champion", "card", "letter", "reason", "note"].contains(&k.as_str()),
+                    "unknown key {k}"
+                );
+            }
+            let alias = o["champion"].as_str().unwrap().to_string();
+            let api = o["card"].as_str().unwrap().to_string();
+            assert!(
+                ROWS.iter().any(|(a, _)| *a == alias),
+                "unknown champion {alias}"
+            );
+            assert!(APIS.contains(&api.as_str()), "unknown card {api}");
+            let letter = o["letter"].as_str().unwrap();
+            assert!(
+                ["S", "A", "B", "C"].contains(&letter),
+                "bad letter {letter}"
+            );
+            let reason = o.get("reason").map(|r| r.as_str().unwrap().to_string());
+            if let Some(r) = &reason {
+                assert!(codes.contains(r), "unknown reason {r}");
+            }
+            assert!(!o["note"].as_str().unwrap().trim().is_empty(), "no note");
+            assert!(
+                !out.iter().any(|(a, c, ..)| *a == alias && *c == api),
+                "{alias} {api} twice"
+            );
+            out.push((alias, api, letter.chars().next().unwrap(), reason));
+        }
+        out
+    }
 
     /// The code of a reason, as `fit.json` writes it.
     fn code(w: FitWhy) -> String {
@@ -639,8 +682,65 @@ mod tests {
         assert_eq!(reasons, ours);
         let champs = j["champs"].as_object().unwrap();
         assert_eq!(champs.len(), ROWS.len());
+        // The table is fit.json with the overrides on top.
+        let overrides = overrides();
         for (alias, row) in ROWS {
-            assert_eq!(champs[*alias].as_str(), Some(*row), "{alias}");
+            let mut want: Vec<u8> = champs[*alias].as_str().unwrap().as_bytes().to_vec();
+            for (a, api, letter, reason) in &overrides {
+                if a != alias {
+                    continue;
+                }
+                let i = APIS.binary_search(&api.as_str()).unwrap();
+                want[2 * i] = *letter as u8;
+                if let Some(r) = reason {
+                    let k = reasons.iter().position(|c| c == r).unwrap();
+                    want[2 * i + 1] = 48 + k as u8;
+                }
+            }
+            assert_eq!(row.as_bytes(), want.as_slice(), "{alias}");
+        }
+    }
+
+    #[test]
+    fn every_override_shows_in_the_table() {
+        for (alias, api, letter, reason) in overrides() {
+            let (grade, why) = fit(&alias, &api).unwrap();
+            assert_eq!(format!("{grade:?}"), letter.to_string(), "{alias} {api}");
+            if let Some(r) = reason {
+                assert_eq!(code(why), r, "{alias} {api}");
+            }
+        }
+    }
+
+    #[test]
+    fn fit_json_has_a_text_hash_for_every_card_and_champion() {
+        let j: serde_json::Value = serde_json::from_str(JSON).unwrap();
+        let cards: Vec<&str> = j["texts"]["cards"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(cards, APIS);
+        let champs: Vec<&str> = j["texts"]["champs"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let rows: Vec<&str> = ROWS.iter().map(|(a, _)| *a).collect();
+        assert_eq!(champs, rows);
+        for h in j["texts"]["cards"]
+            .as_object()
+            .unwrap()
+            .values()
+            .chain(j["texts"]["champs"].as_object().unwrap().values())
+        {
+            let h = h.as_str().unwrap();
+            assert!(
+                h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{h}"
+            );
         }
     }
 }
