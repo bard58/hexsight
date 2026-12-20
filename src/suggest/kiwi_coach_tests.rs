@@ -1185,3 +1185,97 @@ fn a_whole_screen_with_no_context_shows_the_table_letters() {
         [Grade::S, Grade::B, Grade::B]
     );
 }
+
+// The check of the table by the gates of the cards.
+
+fn gate_facts(api: &str) -> Option<CardFacts> {
+    let row = |scales, needs| CardFacts {
+        api: "x",
+        scales,
+        needs,
+        dmg: CardDmg::Any,
+        power: 1,
+        random: false,
+    };
+    match api {
+        "terrain" => Some(row(scale::AP, need::TERRAIN)),
+        "spin" => Some(row(scale::AP, need::SPIN)),
+        "ap" => Some(row(scale::AP, 0)),
+        _ => None,
+    }
+}
+
+/// The coach line of the first card, with this letter and reason of the table for every card.
+fn run_gate(champion: &str, cards: &[&str], taken: usize, fit: (Grade, FitWhy)) -> CardCoach {
+    let mut all = cards.to_vec();
+    all.extend(std::iter::repeat_n("ap", taken));
+    let sd = sd_with(&all, &[champion]);
+    let offers: Vec<i64> = (1..=cards.len() as i64).collect();
+    let taken: Vec<i64> = (cards.len() as i64 + 1..=all.len() as i64).collect();
+    coach_with(
+        &CoachInput {
+            offers: &offers,
+            sd: &sd,
+            champion: id_of(champion),
+            ctx: None,
+            items: &[],
+            taken: &taken,
+            screen: 0,
+            allies: &[],
+        },
+        &gate_facts,
+        &|_, _| Some(fit),
+    )
+    .cards[0]
+        .clone()
+}
+
+#[test]
+fn a_table_s_for_a_card_whose_gate_the_champion_lacks_is_at_most_b() {
+    // Jinx makes no terrain: the table letter is cut, and the missing gate shows first.
+    let jinx = run_gate(
+        "Jinx",
+        &["terrain"],
+        0,
+        (Grade::S, FitWhy::Uses(Trait::Spells)),
+    );
+    assert_eq!(jinx.grade, Some(Grade::B));
+    assert_eq!(jinx.reasons[0], Why::Lacks(Trait::Terrain));
+    // Ornn makes terrain: the table letter stays.
+    let ornn = run_gate(
+        "Ornn",
+        &["terrain"],
+        0,
+        (Grade::S, FitWhy::Uses(Trait::Spells)),
+    );
+    assert_eq!(ornn.grade, Some(Grade::S));
+    assert_eq!(ornn.reasons[0], Why::Uses(Trait::Spells));
+    // A letter of B or C stays as it is.
+    let c = run_gate(
+        "Jinx",
+        &["terrain"],
+        0,
+        (Grade::C, FitWhy::Lacks(Trait::Terrain)),
+    );
+    assert_eq!(c.grade, Some(Grade::C));
+}
+
+#[test]
+fn a_table_reason_that_names_the_gate_wins_over_the_trait() {
+    // The reader saw spin abilities in the texts of the champion, so the letter stays.
+    let a = run_gate("Jinx", &["spin"], 0, (Grade::S, FitWhy::Uses(Trait::Spin)));
+    assert_eq!(a.grade, Some(Grade::S));
+    assert_eq!(a.reasons[0], Why::Uses(Trait::Spin));
+}
+
+#[test]
+fn the_context_does_not_lift_a_card_with_a_missing_gate_to_a() {
+    // Three taken AP cards add pair points, but the card stays below A.
+    let a = run_gate("Jinx", &["terrain"], 3, (Grade::A, FitWhy::Dmg(Dmg::Ap)));
+    assert_eq!(a.grade, Some(Grade::B));
+    assert_eq!(a.score, A_MIN - 1);
+    assert_eq!(a.reasons[0], Why::Lacks(Trait::Terrain));
+    // Without the gate the same pairs lift it above B.
+    let b = run_gate("Jinx", &["ap"], 3, (Grade::A, FitWhy::Dmg(Dmg::Ap)));
+    assert!(b.score >= A_MIN, "{b:?}");
+}

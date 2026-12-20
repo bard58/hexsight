@@ -773,11 +773,21 @@ fn score_fit(
     grade: Grade,
     lead: FitWhy,
 ) -> Scored {
-    let base = match grade {
+    let mut base = match grade {
         Grade::S => FIT_S,
         Grade::A => FIT_A,
         Grade::B => FIT_B,
         Grade::C => FIT_C,
+    };
+    // The check of the table: a card whose gate your champion lacks gets no good letter, and the
+    // missing gate is the reason that shows first.
+    let gate = missing_gate(f, &me.t, lead);
+    let lead = match gate {
+        Some(tr) => {
+            base = base.min(FIT_B);
+            FitWhy::Lacks(tr)
+        }
+        None => lead,
     };
     let mut total = base;
     let mut why: Vec<(i32, Why)> = Vec::new();
@@ -803,7 +813,36 @@ fn score_fit(
     synergy(f, taken, &mut add);
     enemy(f, foes, &mut add);
     own_team(f, &me.t, team, &mut add);
+    if gate.is_some() {
+        total = total.min(A_MIN - 1);
+    }
     (total, Some(lead.into()), why)
+}
+
+/// The needs that a card cannot work without, with the trait of the champion that meets each.
+const GATES: [(u32, Trait); 5] = [
+    (need::TERRAIN, Trait::Terrain),
+    (need::CHANNEL, Trait::Channel),
+    (need::SPIN, Trait::Spin),
+    (need::SLOW, Trait::Slow),
+    (need::HARD_CC, Trait::HardCc),
+];
+
+/// The first gate of the card that your champion lacks fully (trait 0). A table reason that names
+/// the same trait wins: the reader saw that trait in the texts of the champion.
+fn missing_gate(f: &CardFacts, t: &Traits, lead: FitWhy) -> Option<Trait> {
+    let level = |tr: Trait| match tr {
+        Trait::Terrain => t.terrain,
+        Trait::Channel => t.channel,
+        Trait::Spin => t.spin,
+        Trait::Slow => t.slow,
+        Trait::HardCc => t.hard_cc,
+        _ => 1,
+    };
+    GATES
+        .iter()
+        .find(|&&(bit, tr)| f.needs & bit != 0 && level(tr) == 0 && lead != FitWhy::Uses(tr))
+        .map(|&(_, tr)| tr)
 }
 
 impl From<FitWhy> for Why {
