@@ -15,8 +15,12 @@ become transparent too: use a transparent PNG for such a logo.
 
 Writes to the output folder:
     icon-16.png ... icon-256.png  the app icon at 7 sizes. The exe also uses icon-64.png
-                                  for the window icon and the title mark.
+                                  for the window icon.
     icon.ico                      the 7 sizes in one file (Explorer, taskbar, Start menu)
+
+The script does not write logo-mark.png (the mark in the title bar and the overlay),
+and it scales one image to every size. The current icon.ico has 17 sizes with drawn
+small sizes (see assets/brand/README.md): use this script only for a new logo.
     social-preview.png            1280 x 640, for the GitHub repository card
 
 Then build again: cargo build --release

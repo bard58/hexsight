@@ -325,13 +325,15 @@ const BADGE_GAP: f32 = 0.12;
 /// color on a see-through plate, the edge 45 %, and the text no shadow. With
 /// `dashed`, the edge is a dashed line (`paint_dashed_rounded`) in the same color.
 /// With `top` (S+ and S), the letter is larger (`TOP_LETTER` of the size, not half),
-/// the plate has more of the color, and the edge is a little wider.
+/// and the edge is a little wider.
 fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, dashed: bool, top: bool) {
     let size = rect.width();
     let radius = (size * 0.28) as u8;
-    let (tint, edge) = if top { (0.34, 0.065) } else { (0.26, 0.05) };
+    // The plate keeps 26 % of the color for every letter, so the gold letter keeps about 6.9:1
+    // on it (34 % gave 5.4:1).
+    let edge = if top { 0.065 } else { 0.05 };
     let stroke = Stroke::new((size * edge).max(1.25), c);
-    p.rect_filled(rect, CornerRadius::same(radius), lerp_color(PLATE, c, tint));
+    p.rect_filled(rect, CornerRadius::same(radius), lerp_color(PLATE, c, 0.26));
     if dashed {
         paint_dashed_rounded(
             p,
@@ -1047,8 +1049,12 @@ mod tests {
                     rect.width() <= size * LETTER_MAX_W + 0.5 && rect.height() <= size,
                     "{size}: {rect:?}"
                 );
-                // The plate has more of the gold than the plate of A has of its blue.
-                assert_ne!(*plate, a_plate);
+                // The plate is tinted with the gold, as much as the plate of A with its blue.
+                assert!(
+                    plate.contains(&lerp_color(PLATE, TOP_GOLD, 0.26)),
+                    "{plate:?}"
+                );
+                assert!(a_plate.contains(&lerp_color(PLATE, theme::tier_color(2), 0.26)));
             }
             // S alone gets the full top size; "S+" may be a little smaller to fit.
             assert_eq!(tops[1].0.0, size * TOP_LETTER);
