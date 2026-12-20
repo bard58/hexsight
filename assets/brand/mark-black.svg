@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Hexsight">
+<title>Hexsight</title>
+<path fill="#000000" d="M128 12 230 71 236 120C200 93 161 72 128 72S56 93 20 120L26 71Z"/>
+<g transform="rotate(180 128 128)"><path fill="#000000" d="M128 12 230 71 236 120C200 93 161 72 128 72S56 93 20 120L26 71Z"/></g>
+<path fill="#000000" fill-rule="evenodd" d="M128 80Q132 102 141 115Q153 125 171 128Q153 131 141 141Q132 154 128 176Q124 154 115 141Q103 131 85 128Q103 125 115 115Q124 102 128 80ZM128 115 138 128 128 141 118 128Z"/>
+</svg>

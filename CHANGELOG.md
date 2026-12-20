@@ -11,6 +11,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 - The coach reads your items and your allies from the same player list as the item tips. With every suggestion setting off, Hexsight does not read that list, and the letter then uses your champion, the cards and the pick screen only.
 - The card letters now come from a table of fit letters for every champion and card, read from the game texts. No rate goes in.
 - The facts of the cards check the fit table: a card that needs terrain, a channel, a spin, a slow or hard crowd control gets at most a B on a champion without it, and that need is its first reason.
+- New logo: a hexagon with an eye and a gold star. The exe icon, the window icon, the mark in the title bar and the overlay, and the icon of the project page use it. The small icon sizes are drawn on their own, so they stay sharp. The SVG files, the light versions and the palette are in `assets/brand`.
 
 ### Added
 - A new verdict line on the pick card: when exactly one card is good (S or A) and every other card is weak (C), it says "Keep X, reroll the others" ("X kalsın, gerisini yenile"). It says nothing about the odds of a reroll or if one is left.

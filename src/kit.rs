@@ -660,15 +660,16 @@ pub fn text_button(ui: &mut Ui, text: &str) -> Response {
     resp
 }
 
-/// The app mark in the title bar and the overlay: the 64 px app icon, drawn small.
-/// Mipmaps keep it smooth at 18 to 30 px. A new logo needs only new icon files
-/// (tools\logo.py), no code change.
+/// The app mark in the title bar and the overlay: the 64 px logo mark for dark
+/// backgrounds (`assets/logo-mark.png`), drawn small. Its eye is transparent, so the
+/// panel shows through. Mipmaps keep it smooth at 18 to 30 px. The window icon is a
+/// different file (`icon-64.png`, with a dark eye).
 pub fn app_mark(ui: &Ui, rect: Rect) {
     let opts = egui::TextureOptions {
         mipmap_mode: Some(egui::TextureFilter::Linear),
         ..egui::TextureOptions::LINEAR
     };
-    egui::Image::new(egui::include_image!("../assets/icon-64.png"))
+    egui::Image::new(egui::include_image!("../assets/logo-mark.png"))
         .texture_options(opts)
         .paint_at(ui, rect);
 }

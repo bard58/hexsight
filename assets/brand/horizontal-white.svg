@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="256" viewBox="0 0 1280 256" role="img" aria-label="Hexsight">
+<title>Hexsight</title>
+<g transform="translate(12 0) scale(1)"><path fill="#FFFFFF" d="M128 12 230 71 236 120C200 93 161 72 128 72S56 93 20 120L26 71Z"/>
+<g transform="rotate(180 128 128)"><path fill="#FFFFFF" d="M128 12 230 71 236 120C200 93 161 72 128 72S56 93 20 120L26 71Z"/></g>
+<path fill="#FFFFFF" fill-rule="evenodd" d="M128 80Q132 102 141 115Q153 125 171 128Q153 131 141 141Q132 154 128 176Q124 154 115 141Q103 131 85 128Q103 125 115 115Q124 102 128 80ZM128 115 138 128 128 141 118 128Z"/></g><g transform="translate(297 78) scale(1)"><g fill="#FFFFFF">
+<path transform="translate(0 0)" d="M0 0H26V39H86V0H112V100H86V61H26V100H0Z"/>
+<path transform="translate(133 0)" d="M0 18 18 0H108L90 22H26V39H98L81 60H26V78H108L90 100H0Z"/>
+<path transform="translate(253 0)" d="M-1 0H33L65 32 97 0H131L81 50 131 100H97L65 68 33 100H-1L49 50Z"/>
+<path transform="translate(396 0)" d="M0 18 18 0H112L94 22H31Q26 22 26 27V34Q26 39 31 39H94L112 57V82L94 100H-2L16 78H81Q86 78 86 73V66Q86 61 81 61H18L0 43Z"/>
+<path transform="translate(529 0)" d="M0 0H26V100H0Z"/>
+<path transform="translate(576 0)" d="M0 19 19 0H114L96 22H33Q26 22 26 29V71Q26 78 33 78H84Q90 78 90 72V61H52L70 39H116V81L97 100H19L0 81Z"/>
+<path transform="translate(713 0)" d="M0 0H26V39H86V0H112V100H86V61H26V100H0Z"/>
+<path transform="translate(835 0)" d="M0 22 18 0H116L98 22H70V100H44V22Z"/>
+</g></g>
+</svg>

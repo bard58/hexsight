@@ -603,22 +603,21 @@ By default, Cargo writes the build output to the `target` folder in the source f
 
 The release profile builds a small exe: `opt-level = "s"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true`. The exe is 6.06 MB.
 
-The script `build.rs` adds `assets\icon.ico`, the product name, and the file description to the exe with the `winresource` crate. If this step fails, the build still works and Cargo prints a warning. The compiler also includes `assets\icon-64.png` in the exe. It is the window icon and the app mark in the title bar and the overlay.
+The script `build.rs` adds `assets\icon.ico`, the product name, and the file description to the exe with the `winresource` crate. If this step fails, the build still works and Cargo prints a warning. The compiler also includes two PNG files in the exe: `assets\icon-64.png` is the window icon, and `assets\logo-mark.png` (the logo mark for dark backgrounds, 64 px) is the app mark in the title bar and the overlay.
 
-To make the icon files from a logo image, use `tools\logo.py` (needs Python with Pillow and numpy). It writes `icon-16.png` to `icon-256.png`, `icon.ico`, and `social-preview.png` (the GitHub repository card) to `assets`. A transparent PNG of 512 px or more works best. On an image without transparency, the script makes the color of the four corners transparent. Then build again.
+The icon files come from a drawn logo set. `icon.ico` has 17 sizes from 16 to 256 px, and the small sizes are drawn on their own (at 32 px and less, the center of the star is filled). `icon-16.png` to `icon-256.png` are frames of `icon.ico`, and `docs\icon.png` (the project page) is a copy of `icon-128.png`. The SVG files, the light variants and the palette are in `assets\brand` (see `assets\brand\README.md`). To write the PNG frames again from the ico (needs Python with Pillow):
+
+```powershell
+py -3 -c "from PIL import Image; im=Image.open('assets/icon.ico'); [(setattr(im,'size',(s,s)), im.copy().save(f'assets/icon-{s}.png')) for s in (16,24,32,48,64,128,256)]"
+```
+
+`tools\logo.py` makes all icon files from one logo image (needs Python with Pillow and numpy). It writes `icon-16.png` to `icon-256.png`, `icon.ico`, and `social-preview.png` (the GitHub repository card) to `assets`. It scales one image to every size, so it replaces the drawn small sizes of the current icon: use it only for a new logo. The options: `--small` gives a simpler logo for 16 and 24 px, `--keep-bg` keeps the background, and `--preview` writes a sheet with all sizes on dark and light backgrounds.
 
 ```powershell
 py -3 tools\logo.py logo.png --preview logo-preview.png
 ```
 
-The options: `--small` gives a simpler logo for 16 and 24 px, `--keep-bg` keeps the background, and `--preview` writes a sheet with all sizes on dark and light backgrounds.
-
-The temporary icon (a gradient tile with a white H) comes from `tools\make_icon.ps1` and `tools\pack_ico.mjs`:
-
-```powershell
-powershell -File tools\make_icon.ps1 assets
-node tools\pack_ico.mjs assets assets\icon.ico
-```
+`tools\make_icon.ps1` and `tools\pack_ico.mjs` made the first temporary icon (a gradient tile with a white H). The current icon does not use them.
 
 To run the unit tests, use `cargo test`. The tests are in `src\app.rs`, `src\badges.rs`, `src\cache.rs`, `src\data.rs`, `src\history.rs`, `src\i18n.rs`, `src\itemset.rs`, `src\kit.rs`, `src\lcu.rs`, `src\main.rs`, `src\ocr.rs`, `src\suggest.rs` (and its child modules in `src\suggest\`), `src\theme.rs`, `src\update.rs`, `src\win.rs`, and `src\worker.rs`. There are 976 tests. Six of them are ignored and run only with `--ignored` and real frames or files. One of them is the baseline of the card coach: it grades every champion with every card and needs the data folder in `HEXSIGHT_COACH_DATA`. Another one grades the screens of the judge test in `HEXSIGHT_COACH_SCREENS` and writes `engine.json` next to them, or to the path in `HEXSIGHT_COACH_OUT`. The match history parser has a test game in the shape of the League Client. The parser of the champ select session has a test session with all five trade states, with a trade that Hexsight drops, and without `trades`. A test checks that a trade call tries the `trades` route first and the `champion-swaps` route second. Other tests cover the screen for each game phase, the next pick level, the window height (each main page screen at the heights 680 and 520, with a bench of 1 to 10 and up to two trade requests), the item set cleanup (also with a locked file), the pick cells with their confidence, and the queue of short messages. The bench tests check the grid (five in a row, a bench of 10 in two rows), the order, the green glow on the best swap only, the line under the grid, and that the badge takes the click of its icon and stays clear of the glow of the next icon. The tests of the strip "Teammates" check that a click on an AVAILABLE teammate sends one call ask, that a click on a SENT teammate sends cancel, that BUSY, INVALID, and a teammate without a trade send nothing, that a SENT teammate shows dim with the clock, and that the worker prefetches the champions of the team. A test checks that a frame that egui cannot lay out again asks for the next frame at once. The tests of a failed client call check that the message names the reason and never the raw error. The coordinate mapping of the badges has tests for the scales 1.0 to 3.0, for a game on a second monitor, and for the sizes of the pills. The fit table of the coach (`src\suggest\kiwi_fit.rs`) has tests that check it against `tools\coach\fit.json` with the overrides of `tools\coach\fit_overrides.json`, against the card list and against the champion list, and that `fit.json` has a text hash for each card and champion.
 
