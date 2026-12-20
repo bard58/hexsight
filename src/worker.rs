@@ -4126,9 +4126,10 @@ mod tests {
         s.failed.insert(74, (ago(STATS_RETRY), NoStats::Transient));
         assert!(s.wants_fetch(74));
         assert_eq!(s.no_stats(74), Some(NoStats::Transient));
-        // A missing champion stays missing until the next stats index.
-        s.failed
-            .insert(74, (ago(Duration::from_secs(3600)), NoStats::Missing));
+        // A missing champion stays missing until the next stats index. The age is the pause
+        // and not an hour: a PC that started less than an hour ago has no such instant.
+        s.failed.insert(74, (ago(STATS_RETRY), NoStats::Missing));
+        assert!(!s.wants_fetch(74));
         assert_eq!(s.no_stats(74), Some(NoStats::Missing));
         // Old details from before a refresh still show, so nothing is missing.
         s.old_details.insert(74, Arc::new(ChampStats::default()));
