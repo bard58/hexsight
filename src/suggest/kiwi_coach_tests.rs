@@ -489,9 +489,10 @@ fn an_s_card_is_always_the_clear_best_of_its_screen() {
             });
             if let Some(c) = a.cards.iter().find(|c| c.grade == Some(Grade::S)) {
                 seen_s += 1;
-                assert_eq!(
-                    a.verdict,
-                    Some(Verdict::ClearBest(c.id)),
+                // With only weak cards beside it, the verdict keeps it and rerolls the others.
+                assert!(
+                    a.verdict == Some(Verdict::ClearBest(c.id))
+                        || a.verdict == Some(Verdict::KeepOne(c.id)),
                     "{} {a:?}",
                     t.alias
                 );
@@ -871,8 +872,33 @@ fn a_strong_fit_that_leads_is_s_and_the_same_card_twice_is_not() {
 
 #[test]
 fn the_verdict_names_a_clear_best() {
-    let a = Case::new("Jinx", &["ARAM_WitchfulThinking", "BigShot", "LichBrain"]).run();
+    let a = Case::new("Jinx", &["ARAM_WitchfulThinking", "BigShot", "Fortified"]).run();
+    assert_eq!(a.cards[2].grade, Some(Grade::B));
     assert_eq!(a.verdict, Some(Verdict::ClearBest(2)));
+}
+
+#[test]
+fn one_good_card_and_only_weak_others_give_the_keep_verdict() {
+    // An S beside two C cards: keep it, reroll the others.
+    let a = Case::new("Jinx", &["ARAM_WitchfulThinking", "BigShot", "LichBrain"]).run();
+    let grades: Vec<Option<Grade>> = a.cards.iter().map(|c| c.grade).collect();
+    assert_eq!(grades, [Some(Grade::C), Some(Grade::S), Some(Grade::C)]);
+    assert_eq!(a.verdict, Some(Verdict::KeepOne(2)));
+    // An A beside C cards too.
+    let b = Case::new(
+        "Lux",
+        &["ARAM_BluntForce", "ARAM_WitchfulThinking", "ARAM_Deft"],
+    )
+    .run();
+    assert_eq!(b.cards[1].grade, Some(Grade::A));
+    assert_eq!(b.verdict, Some(Verdict::KeepOne(2)));
+    // Two good cards are no keep verdict.
+    let c = Case::new("Jinx", &["ARAM_Zealot", "BigShot", "LichBrain"]).run();
+    assert_eq!(c.cards[0].grade, Some(Grade::A));
+    assert!(!matches!(c.verdict, Some(Verdict::KeepOne(_))), "{c:?}");
+    // One card alone is no keep verdict either.
+    let one = Case::new("Jinx", &["BigShot"]).run();
+    assert_eq!(one.verdict, Some(Verdict::ClearBest(1)));
 }
 
 #[test]

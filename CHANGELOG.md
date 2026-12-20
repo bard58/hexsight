@@ -13,6 +13,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 - The facts of the cards check the fit table: a card that needs terrain, a channel, a spin, a slow or hard crowd control gets at most a B on a champion without it, and that need is its first reason.
 
 ### Added
+- A new verdict line on the pick card: when exactly one card is good (S or A) and every other card is weak (C), it says "Keep X, reroll the others" ("X kalsın, gerisini yenile"). It says nothing about the odds of a reroll or if one is left.
 - Developer tool: the fit table keeps a hash of each card text and each champion text that its letters come from. `tools/coach_fit.py --stale` lists the cards and champions whose text changed after a patch, so only those are read again. `tools/coach/fit_overrides.json` holds single corrections from real games, which the tool applies on top of the table (empty for now).
 
 ## [0.1.7] - 2026-12-12

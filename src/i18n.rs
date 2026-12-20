@@ -737,6 +737,10 @@ table! {
     VerdictClear = "Take {0}: clear best", "{0} açık ara en iyisi";
     VerdictClearAt = "Take the {0} card: clear best", "Açık ara en iyisi {0} kart";
     VerdictClearShort = "One card is the clear best", "Bir kart açık ara önde";
+    // One good card and weak others. No text says that a reroll is left or how likely it helps.
+    VerdictKeep = "Keep {0}, reroll the others", "{0} kalsın, gerisini yenile";
+    VerdictKeepAt = "Keep the {0} card, reroll the others", "Yalnız {0} kalsın, gerisini yenile";
+    VerdictKeepShort = "Keep the good card, reroll the others", "İyi kart kalsın, gerisini yenile";
     VerdictClose = "{0} or {1}: close call", "{0} ile {1} başa baş";
     VerdictCloseAt = "Close call: {0} or {1} card", "Ya {0} ya {1}, başa baş";
     VerdictCloseShort = "The top two are a close call", "İlk iki kart başa baş";

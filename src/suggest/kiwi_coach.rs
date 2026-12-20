@@ -145,6 +145,9 @@ pub struct CardCoach {
 pub enum Verdict {
     /// One card is well ahead of the others.
     ClearBest(i64),
+    /// Only this card is good (S or A), and every other card with a letter is weak (C): keep it,
+    /// reroll the others. It says nothing about the odds of a reroll or if one is left.
+    KeepOne(i64),
     /// The two best cards are close: the first one is a little ahead.
     CloseCall(i64, i64),
     /// Every card with a letter is a C: a reroll may be worth it.
@@ -409,6 +412,15 @@ fn verdict(cards: &[CardCoach], order: &[usize], lead: Option<i32>) -> Option<Ve
     let &first = order.first()?;
     if order.iter().all(|&i| cards[i].grade == Some(Grade::C)) {
         return Some(Verdict::AllWeak);
+    }
+    // One good card and only weak cards beside it. The good card is first: an A has more points
+    // than any C.
+    let good = |i: usize| matches!(cards[i].grade, Some(Grade::S | Grade::A));
+    if order.len() >= 2
+        && good(first)
+        && order[1..].iter().all(|&i| cards[i].grade == Some(Grade::C))
+    {
+        return Some(Verdict::KeepOne(cards[first].id));
     }
     match (order.get(1), lead) {
         (Some(&second), Some(l)) if l < CLEAR_LEAD => {

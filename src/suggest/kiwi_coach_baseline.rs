@@ -148,8 +148,8 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
     let mut all_c = 0;
     let mut has_s = 0;
     let mut all_equal = 0;
-    // ClearBest, CloseCall, AllWeak, None.
-    let mut verdicts = [0usize; 4];
+    // ClearBest, CloseCall, AllWeak, None, KeepOne.
+    let mut verdicts = [0usize; 5];
     for _ in 0..OFFERS {
         let ch = champions[rng.next(champions.len())];
         let mut offer: Vec<i64> = Vec::new();
@@ -170,6 +170,7 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
             Some(Verdict::CloseCall(..)) => 1,
             Some(Verdict::AllWeak) => 2,
             None => 3,
+            Some(Verdict::KeepOne(_)) => 4,
         }] += 1;
         for g in &gs {
             offer_letters[idx(*g)] += 1;
@@ -193,8 +194,9 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
         share(all_equal)
     );
     println!(
-        "verdicts: ClearBest {:.1}%  CloseCall {:.1}%  AllWeak {:.1}%  None {:.1}%",
+        "verdicts: ClearBest {:.1}%  KeepOne {:.1}%  CloseCall {:.1}%  AllWeak {:.1}%  None {:.1}%",
         share(verdicts[0]),
+        share(verdicts[4]),
         share(verdicts[1]),
         share(verdicts[2]),
         share(verdicts[3])

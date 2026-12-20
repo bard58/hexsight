@@ -1075,6 +1075,11 @@ fn verdict_texts(
             out.extend(place(a).map(|p| lang.fmt(Key::VerdictClearAt, &[&p])));
             out.push(lang.t(Key::VerdictClearShort).to_string());
         }
+        coach::Verdict::KeepOne(a) => {
+            out.extend(name(a).map(|n| lang.fmt(Key::VerdictKeep, &[&n])));
+            out.extend(place(a).map(|p| lang.fmt(Key::VerdictKeepAt, &[&p])));
+            out.push(lang.t(Key::VerdictKeepShort).to_string());
+        }
         coach::Verdict::CloseCall(a, b) => {
             out.extend(
                 name(a)
@@ -11322,9 +11327,11 @@ mod tests {
             assert!(fits(named, room), "{lang:?} {named:?}");
             for v in [
                 Verdict::ClearBest(1),
+                Verdict::KeepOne(1),
                 Verdict::CloseCall(1, 2),
                 Verdict::AllWeak,
                 Verdict::ClearBest(77),
+                Verdict::KeepOne(77),
             ] {
                 // The places of the cards fit, and so does the text without names or places.
                 let x_of = |id: i64| {
@@ -11345,7 +11352,11 @@ mod tests {
             let mut common = grade_sd();
             common.augments.get_mut(&2).unwrap().name = "Blunt Force".into();
             common.augments.get_mut(&3).unwrap().name = "Draw Your Sword".into();
-            for v in [Verdict::ClearBest(2), Verdict::CloseCall(2, 3)] {
+            for v in [
+                Verdict::ClearBest(2),
+                Verdict::KeepOne(2),
+                Verdict::CloseCall(2, 3),
+            ] {
                 let line = &verdict_texts(lang, &common, v, |_| None)[0];
                 assert!(fits(line, verdict_room), "{lang:?} {line:?}");
             }
