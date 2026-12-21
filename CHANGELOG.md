@@ -4,16 +4,18 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-21
+
 ### Changed
-- The badges on the game cards are on by default, so that the coach letter shows on each card in the game. A settings file that turns them off keeps them off.
+- The badges on the game cards are on by default, so that the coach letter shows on each card in the game. This applies to a new install. An update keeps your saved settings, and 0.1.7 saved this switch as off: turn it on in Settings > Card marks.
 - The bench grid in champ select shows the champions in the same order as the bench in the game. It no longer sorts them by tier. The best swap keeps its green glow.
 - The card letter (S, A, B or C) now comes from a coach engine with reviewed facts for all 244 Mayhem cards and reviewed traits for every champion. It reads your champion, the facts of each card, your items, your allies, the pick screen and, in a game, the enemy team (tanks, healers, a fed enemy, the damage mix, poke). The pick card shows the letter, the strongest reason as the second line, and one line for the whole screen: the clear best card, a close call between two cards, or "All weak: a reroll is worth it". No win rate, pick rate or placement goes in, and no card shows a number.
 - The coach reads your items and your allies from the same player list as the item tips. With every suggestion setting off, Hexsight does not read that list, and the letter then uses your champion, the cards and the pick screen only.
 - The card letters now come from a table of fit letters for every champion and card, read from the game texts. No rate goes in.
 - The facts of the cards check the fit table: a card that needs terrain, a channel, a spin, a slow or hard crowd control gets at most a B on a champion without it, and that need is its first reason.
 - The top letters are gold, bold and larger: S+ and S of the tiers and the S of the card letter use one strong gold, and their letter is about a third larger than A, B, C and D, on the pick card, the overlay strip, the game badges and the champ select badges. Before, S+ was violet, the S of the card letter was sky blue, and every letter had the same size. A, B, C and D do not change.
-- Every card mark is on by default: "Highlight top-tier cards" (the green frame and "top" on the S cards), "Show pair hints", and "Mark augments that fit your build", next to the badges and your own past picks. None of them shows a number. Each one keeps its own switch in Settings > Card marks, and a settings file that turned one off keeps it off. The group title is now just "Card marks" ("Kart işaretleri").
-- New logo: a hexagon with an eye and a gold star. The exe icon, the window icon, the mark in the title bar and the overlay, and the icon of the project page use it. The small icon sizes are drawn on their own, so they stay sharp. The SVG files, the light versions and the palette are in `assets/brand`.
+- Every card mark is on by default: "Highlight top-tier cards" (the green frame and "top" on the S cards), "Show pair hints", and "Mark augments that fit your build", next to the badges and your own past picks. None of them shows a number. Each one keeps its own switch in Settings > Card marks, and an update from 0.1.7 keeps the saved state, which is off if you never changed it. The group title is now just "Card marks" ("Kart işaretleri").
+- New logo: a hexagon with an eye and a gold star. The exe icon, the window icon, the mark in the title bar and the overlay, and the icon of the project page use it. The small icon sizes are drawn on their own, so they stay sharp. The SVG files, the light versions and the palette are in `assets/brand`. In the icon sizes of 32 pixels and larger, the mark fills the frame.
 
 ### Added
 - A new verdict line on the pick card: when exactly one card is good (S or A) and every other card is weak (C), it says "Keep X, reroll the others" ("X kalsın, gerisini yenile"). It says nothing about the odds of a reroll or if one is left.
