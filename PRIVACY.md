@@ -24,6 +24,7 @@ Hexsight is a free, open source project. The maintainer is listed on the GitHub 
 |---|---|---|
 | Settings, data cache | `%LOCALAPPDATA%\Hexsight\settings.json` and `%LOCALAPPDATA%\Hexsight\cache` | Delete the folder `%LOCALAPPDATA%\Hexsight` |
 | Your saved games (500 at most) | `%LOCALAPPDATA%\Hexsight\history.json` | Delete the file |
+| A copy of a settings or games file that Hexsight could not read | `%LOCALAPPDATA%\Hexsight\settings.bad.json` and `history.bad.json` | Delete the files |
 | The last scan, only when you press "Save the last scan" | `%LOCALAPPDATA%\Hexsight\last-scan.png` and `last-scan.txt` | Delete the files |
 | A crash note, only when Hexsight crashes | `%LOCALAPPDATA%\Hexsight\crash.log`: one line for each crash with the time, the Hexsight version, the thread, the Windows build, and the error text. It stays on your PC | Delete the file |
 | A data log of failed downloads | `%LOCALAPPDATA%\Hexsight\hexsight.log` and `hexsight.log.1`: one line for each data file that did not download or did not parse, with the time, the host and path of the URL, the reason (an HTTP status or an error kind), and the bytes that came. It holds no Riot ID, no player ID, and no folder path of your PC. Each file holds 256 KB at most. It stays on your PC | Delete the files |
@@ -94,6 +95,7 @@ Hexsight ücretsiz ve açık kaynaklı bir proje. Geliştiriciyi bu deponun GitH
 |---|---|---|
 | Ayarlar, veri önbelleği | `%LOCALAPPDATA%\Hexsight\settings.json` ve `%LOCALAPPDATA%\Hexsight\cache` | `%LOCALAPPDATA%\Hexsight` klasörünü sil |
 | Kayıtlı maçların (en fazla 500) | `%LOCALAPPDATA%\Hexsight\history.json` | Dosyayı sil |
+| Hexsight'ın okuyamadığı ayar ya da maç dosyasının kopyası | `%LOCALAPPDATA%\Hexsight\settings.bad.json` ve `history.bad.json` | Dosyaları sil |
 | Son tarama, yalnızca "Son taramayı kaydet"e basarsan | `%LOCALAPPDATA%\Hexsight\last-scan.png` ve `last-scan.txt` | Dosyaları sil |
 | Çökme notu, yalnızca Hexsight çökerse | `%LOCALAPPDATA%\Hexsight\crash.log`: her çökme için saat, Hexsight sürümü, iş parçacığı, Windows derlemesi ve hata metniyle tek satır. Bilgisayarından çıkmaz | Dosyayı sil |
 | Veri indirme ve okuma hatalarının kaydı | `%LOCALAPPDATA%\Hexsight\hexsight.log` ve `hexsight.log.1`: indirilemeyen ya da okunamayan her veri dosyası için saat, sunucu adı, dosya yolu, hata nedeni (HTTP durum kodu ya da hata türü) ve gelen bayt sayısıyla tek satır. Riot ID'ni, oyuncu kimliğini ve bilgisayarındaki klasör yollarını içermez. Her dosya en fazla 256 KB olur. Bilgisayarından çıkmaz | Dosyaları sil |

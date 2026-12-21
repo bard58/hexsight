@@ -354,7 +354,7 @@ How Hexsight saves a game:
 1. In a game of a Mayhem queue, the poll thread reads the game ID from the gameflow session of the League Client.
 2. When the game ends, the history thread asks the match history of the League Client for that game. The game can show up late, so Hexsight tries 5 times: 4, 14, 34, 64, and 124 seconds after the end of the game.
 3. Hexsight finds you in the game by your player ID (`puuid`). It adds one record to `history.json`: the game ID, the date (UTC), the queue, your champion, your augments in pick order, the result, and your kills, deaths, and assists. A remake (a game under 5 minutes, or an early surrender in the first 10 minutes) is not a game and Hexsight does not save it. Hexsight saves Mayhem games only.
-4. Hexsight keeps the 500 newest games. It writes the file through a temp file and renames it, so a cut write never breaks the file. A file that does not parse moves to `history.bad.json`.
+4. Hexsight keeps the 500 newest games. It writes the file through a temp file and renames it, so a cut write never breaks the file. A file that does not parse moves to `history.bad.json`. When the file is there but cannot be read (another program holds it), Hexsight writes nothing over it: the new games stay in memory, Hexsight reads the file again every 15 seconds and before each save, and then writes the old and the new games together (`reread_history` in `src/worker.rs`).
 
 At the first start, when `history.json` does not exist, Hexsight reads the newest 20 games from the match list of the League Client once. It saves the Mayhem games of them, so the page is not empty. If the client is not signed in yet, Hexsight tries again every 30 seconds, up to 10 times. A start with no Mayhem game in the list still writes an empty file, so the import runs only once. Delete `history.json` to import again. Hexsight does not save the games that you play while it is closed.
 
@@ -548,7 +548,7 @@ Hexsight sends plain GET requests for public data files to the hosts in section 
 ### What Hexsight writes to your PC
 
 - In portable mode, the files below go to `Hexsight-data` next to the exe, not to `%LOCALAPPDATA%\Hexsight` (section 2, "Portable mode").
-- `%LOCALAPPDATA%\Hexsight\settings.json` and `%LOCALAPPDATA%\Hexsight\cache`. They hold the settings and the downloaded files.
+- `%LOCALAPPDATA%\Hexsight\settings.json` and `%LOCALAPPDATA%\Hexsight\cache`. They hold the settings and the downloaded files. When the settings file cannot be read or does not parse, Hexsight starts with the defaults and copies the old file to `settings.bad.json` before it writes.
 - `%LOCALAPPDATA%\Hexsight\history.json`. It holds your saved Mayhem games, 500 at most, one line for each game. Delete it to clear your games.
 - `%LOCALAPPDATA%\Hexsight\last-scan.png` and `%LOCALAPPDATA%\Hexsight\last-scan.txt`. Hexsight writes them only when you press "Save the last scan". They can show a part of your game screen.
 - `%LOCALAPPDATA%\Hexsight\crash.log`. Hexsight writes one line to it only when it crashes. The file stays on your PC.

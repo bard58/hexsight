@@ -109,6 +109,10 @@ pub struct Settings {
     pub last_locale: String,
     /// Language of the interface: Auto follows the client language.
     pub language: LangPref,
+    /// `settings.json` is there, but this run could not read it. `save` then keeps a copy of it
+    /// before it writes.
+    #[serde(skip)]
+    unread: bool,
 }
 
 impl Default for Settings {
@@ -142,6 +146,7 @@ impl Default for Settings {
             autostart_asked: false,
             last_locale: String::new(),
             language: LangPref::Auto,
+            unread: false,
         }
     }
 }
@@ -156,10 +161,19 @@ impl Settings {
         crate::cache::app_dir().join("settings.json")
     }
     pub fn load() -> Self {
-        let s: Self = std::fs::read(Self::path())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        Self::load_from(&Self::path())
+    }
+    fn load_from(path: &std::path::Path) -> Self {
+        let read = match std::fs::read(path) {
+            Ok(b) => serde_json::from_slice(&b).ok(),
+            // The first start.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Self::default()),
+            Err(_) => None,
+        };
+        let s = read.unwrap_or_else(|| Self {
+            unread: true,
+            ..Self::default()
+        });
         s.sanitized()
     }
     /// The settings with the values that a hand edit or an old file could break put right.
@@ -170,11 +184,23 @@ impl Settings {
         self.card_grade = CardGradeMode::Rules;
         self
     }
-    fn save(&self) {
+    fn save(&mut self) {
+        self.save_to(&Self::path());
+    }
+    /// A file that this run could not read goes to `settings.bad.json` first. When that fails (another
+    /// program still holds it), nothing is written: the next save tries again.
+    fn save_to(&mut self, path: &std::path::Path) {
+        if self.unread {
+            match std::fs::copy(path, path.with_extension("bad.json")) {
+                Ok(_) => self.unread = false,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.unread = false,
+                Err(_) => return,
+            }
+        }
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let tmp = Self::path().with_extension("tmp");
+            let tmp = path.with_extension("tmp");
             if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(&tmp, Self::path());
+                let _ = std::fs::rename(&tmp, path);
             }
         }
     }
@@ -11132,6 +11158,51 @@ mod tests {
             let framed: Vec<i64> = cells.iter().filter(|c| c.top).map(|c| c.id).collect();
             assert_eq!(framed, if want { vec![2] } else { vec![] });
         }
+    }
+
+    #[test]
+    fn a_settings_file_that_does_not_load_is_kept_before_the_defaults_are_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("hexsight-test-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let bad = dir.join("settings.bad.json");
+        // No file, the first start: the defaults are written, and there is nothing to keep.
+        let mut s = Settings::load_from(&path);
+        s.min_games = 500;
+        s.save_to(&path);
+        assert_eq!(Settings::load_from(&path).min_games, 500);
+        assert!(!bad.exists());
+        // Another program holds the file at the start and at the first save: nothing is written.
+        let mine = std::fs::read(&path).unwrap();
+        let hold = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let mut s = Settings::load_from(&path);
+        assert_eq!(s.min_games, Settings::default().min_games);
+        s.save_to(&path);
+        drop(hold);
+        assert_eq!(std::fs::read(&path).unwrap(), mine);
+        assert!(!bad.exists());
+        // The file is free: the old settings are kept, then the new ones are written.
+        s.save_to(&path);
+        assert_eq!(std::fs::read(&bad).unwrap(), mine);
+        assert_ne!(std::fs::read(&path).unwrap(), mine);
+        // Broken JSON is kept too. A later save of the same run does not touch the copy.
+        std::fs::write(&path, "{ not json").unwrap();
+        let mut s = Settings::load_from(&path);
+        s.save_to(&path);
+        s.save_to(&path);
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
+        assert_eq!(
+            Settings::load_from(&path).min_games,
+            Settings::default().min_games
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
