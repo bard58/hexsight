@@ -101,8 +101,8 @@ pub struct Settings {
     pub tiers_only: bool,
     /// The first-run checklist asked "Start with Windows?" once. It never asks again.
     pub autostart_asked: bool,
-    /// Ask GitHub once a day for the latest version, and show a link when a newer
-    /// one exists. Off sends no request at all.
+    /// Ask GitHub once a day for the latest version (sooner after a failed request), and
+    /// show a link when a newer one exists. Off sends no request at all.
     pub check_updates: bool,
     /// Client language seen last time. Skips an English load at start. The
     /// language of the interface (Auto) also uses it until the client answers.

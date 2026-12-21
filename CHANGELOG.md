@@ -17,6 +17,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 - The reason under a card now always agrees with its letter. When your items, the pick screen or the enemy team move the letter, the line says what moved it ("Late in the game for it", "Good against their tanks"). Before, a B could still say "Wants AD, you deal AP", and a C "Fits your ultimate". A few cards have only a reason that does not match their letter: they show the place of the card ("Left") instead.
 - When Hexsight has read only two of the three cards, or a card is too new for the coach, the pick card gives letters to the cards that it knows, but no verdict line and no S. Before, it could tell you to reroll a card that it had not read.
 - A cheap part such as Cloak of Agility no longer raises the letter of crit cards. Only finished crit items count, one letter at most, and Hexsight no longer counts the same item for crit and again for your build. Two finished crit items still make crit cards a real fit.
+- When the check for a new version gets no answer from GitHub, Hexsight tries again after 5 minutes, and then with longer pauses up to an hour. Before, it waited 24 hours, and an old saved answer could hide the failure.
 
 ## [0.1.8] - 2026-12-21
 

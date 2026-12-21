@@ -819,8 +819,9 @@ fn data_loop(
     let mut loaded_loc: Option<String> = None;
     let mut static_retry = Instant::now();
     let mut next_stats = Instant::now();
-    // The next update request. One per day, and none while the setting is off.
+    // The next update request. One per day, sooner after a failure, and none while the setting is off.
     let mut next_update = Instant::now();
+    let mut update_failures = 0;
     let mut refresh = Refresh::default();
     let mut first = true;
     let mut warmed: HashSet<String> = HashSet::new();
@@ -902,16 +903,16 @@ fn data_loop(
             && update::repo_ready(update::REPO)
             && shared.lock().unwrap().update_check
         {
-            next_update = now + update::CHECK_EVERY;
             // A plain GET of the public release data. Nothing else leaves the PC. The cache file also keeps a restart from asking again within the day.
-            let release = cache::get_json(
+            let release = cache::get_answer(
                 &web,
                 &update::api_url(update::REPO),
                 update::check_cache_age(),
-                false,
+                update::is_release,
             );
             // A failed request is no answer: it must not clear a known update.
             let answer = update::check_answer(release.as_ref(), &update::current_version());
+            next_update = Instant::now() + update::next_check(&answer, &mut update_failures);
             let writable =
                 !matches!(answer, update::CheckAnswer::Newer(_)) || exe_folder_writable();
             store_found_update(&shared, answer, writable);

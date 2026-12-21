@@ -55,7 +55,7 @@ Hexsight is built to stay within the rules for tools that help during a game.
 - **It does not pick for you.** The letters, the reasons and the line above the cards are advice from Hexsight's rules. They can be wrong. Hexsight clicks no card, and you decide.
 - **It shows no augment win rates.** There is no setting for them and no hidden mode. Riot's developer policy lists augment win rates as not approved for apps and overlays ([Riot developer docs](https://developer.riotgames.com/docs/lol), checked 2026-10-24). A pick screen shows Hexsight's own letters with a reason. The only win rate in the app is your own, on the My games page.
 - **Your data stays on your PC.** `history.json` never leaves your computer. There is no account, no telemetry, and no crash report.
-- **It sends only plain requests for public data.** These are stats, names, and images, and at most once a day the number of the latest version from GitHub. A switch in Settings turns the version check off. The requests carry no account data. See [PRIVACY.md](PRIVACY.md) for the full list of hosts, files, and registry entries.
+- **It sends only plain requests for public data.** These are stats, names, and images, and once a day the number of the latest version from GitHub (after a failed request, Hexsight tries again sooner). A switch in Settings turns the version check off. The requests carry no account data. See [PRIVACY.md](PRIVACY.md) for the full list of hosts, files, and registry entries.
 
 Riot has not reviewed or approved Hexsight. No third-party tool can promise that using it carries no risk of a ban. You use it at your own risk.
 

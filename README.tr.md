@@ -55,7 +55,7 @@ Hexsight, oyun sırasında yardım eden araçlara yönelik kurallara uyacak şek
 - **Senin yerine seçmez.** Harfler, gerekçeler ve kartların üstündeki satır, Hexsight'ın kurallarından çıkan tavsiyelerdir ve yanılabilir. Hexsight hiçbir karta tıklamaz, kararı sen verirsin.
 - **Eklenti kazanma oranı göstermez.** Bunun için bir ayar da gizli bir mod da yok. Riot'un geliştirici politikası, eklenti kazanma oranlarını uygulamalar ve paneller için onaylanmayan kullanımlar arasında sayıyor ([Riot geliştirici belgeleri](https://developer.riotgames.com/docs/lol), 2026-10-24'te okundu). Seçim ekranında gördüğün harfler ve gerekçeler Hexsight'ın kendi kurallarından gelir. Uygulamadaki tek kazanma oranı senin kendi oranın, Maçlarım sayfasında.
 - **Verin bilgisayarında kalır.** `history.json` bilgisayarından çıkmaz. Hesap yok, telemetri yok, çökme raporu yok.
-- **Yalnızca herkese açık verileri ister.** Bunlar istatistikler, isimler ve görseller, bir de en fazla günde bir kez GitHub'dan son sürümün numarası. Ayarlar'daki bir anahtar sürüm kontrolünü kapatır. İsteklerde hesap bilgisi yoktur. Sunucuların, dosyaların ve kayıt defteri girdilerinin tam listesi [PRIVACY.md](PRIVACY.md) dosyasında.
+- **Yalnızca herkese açık verileri ister.** Bunlar istatistikler, isimler ve görseller, bir de günde bir kez GitHub'dan son sürümün numarası (yanıt gelmezse Hexsight biraz sonra yeniden dener). Ayarlar'daki bir anahtar sürüm kontrolünü kapatır. İsteklerde hesap bilgisi yoktur. Sunucuların, dosyaların ve kayıt defteri girdilerinin tam listesi [PRIVACY.md](PRIVACY.md) dosyasında.
 
 Riot, Hexsight'ı incelemedi ve onaylamadı. Üçüncü taraf araçların ban riski taşımadığı garanti edilemez. Kullanım riski sana ait.
 

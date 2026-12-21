@@ -496,6 +496,36 @@ pub fn get_json_why(
     })
 }
 
+/// Like `get_json`, for a question that needs a real answer: `None` when the download failed, also
+/// when an old file is there. A body that `ok` refuses is no answer. It is not stored, and a stored
+/// one does not count.
+pub fn get_answer(
+    agent: &ureq::Agent,
+    url: &str,
+    max_age: Duration,
+    ok: impl Fn(&serde_json::Value) -> bool,
+) -> Option<serde_json::Value> {
+    answer_in(&dir(), agent, url, max_age, ok)
+}
+
+/// `get_answer` with the cache folder as an argument.
+fn answer_in(
+    folder: &Path,
+    agent: &ureq::Agent,
+    url: &str,
+    max_age: Duration,
+    ok: impl Fn(&serde_json::Value) -> bool,
+) -> Option<serde_json::Value> {
+    let got = get_in(folder, agent, url, max_age, false, |b| {
+        serde_json::from_slice(b).is_ok_and(|v| ok(&v))
+    });
+    if let Some(f) = &got.failed {
+        log_failure(url, f);
+        return None;
+    }
+    serde_json::from_slice(&got.bytes?).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -915,6 +945,36 @@ mod tests {
                 .as_deref(),
             Some(DETAILS)
         );
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn an_old_answer_never_hides_a_failed_check() {
+        let folder = temp_base("answer-stale");
+        let ask = |url: &str| {
+            answer_in(
+                &folder,
+                &web_agent(),
+                url,
+                STATS_AGE,
+                crate::update::is_release,
+            )
+        };
+        let url = offline_url();
+        std::fs::write(folder.join(key(&url)), br#"{"tag_name":"v0.1.0"}"#).unwrap();
+        // The answer of today needs no request.
+        assert_eq!(ask(&url).unwrap()["tag_name"], "v0.1.0");
+        // An older one does not stand in for the request that failed.
+        make_stale(&folder, &url);
+        assert_eq!(ask(&url), None);
+        // JSON that is no release is no answer, and it does not stay as the answer of today.
+        let url = serve_once(br#"{"message":"API rate limit exceeded"}"#);
+        assert_eq!(ask(&url), None);
+        assert!(!folder.join(key(&url)).exists());
+        // A real answer is stored.
+        let url = serve_once(br#"{"tag_name":"v9.0.0"}"#);
+        assert_eq!(ask(&url).unwrap()["tag_name"], "v9.0.0");
+        assert_eq!(ask(&url).unwrap()["tag_name"], "v9.0.0");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

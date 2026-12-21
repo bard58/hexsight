@@ -480,8 +480,8 @@ table! {
     // {0} is the path of the old exe, which the update could not put back.
     UpdateFailRollback = "the old file is saved as {0}. Rename it back", "eski dosya şu adla kaldı: {0}. Adını geri değiştir";
     SetUpdateCheck = "Check for new versions", "Yeni sürüm var mı diye bak";
-    SetUpdateCheckNote = "At most once a day, Hexsight asks GitHub for the latest version number and sends nothing else. Update now downloads that version.",
-        "Hexsight en fazla günde bir kez GitHub’dan son sürüm numarasını sorar, başka bir şey göndermez. Şimdi güncelle o sürümü indirir.";
+    SetUpdateCheckNote = "Once a day, or sooner after a failure, Hexsight asks GitHub only for the latest version number. Update now downloads that version.",
+        "Hexsight günde bir kez, yanıt alamazsa daha sık, GitHub’a yalnızca son sürüm numarasını sorar. Şimdi güncelle onu indirir.";
     SendFeedback = "Send feedback", "Geri bildirim";
     SendFeedbackNote = "Opens a new GitHub page. Your Hexsight version, Windows version and main settings fill in the text. It holds no Riot ID and no file paths.",
         "GitHub’da yeni bir sayfa açar. Hexsight sürümün, Windows sürümün ve ana ayarların metne yazılır. Riot kimliğin ve dosya yolların yazılmaz.";
