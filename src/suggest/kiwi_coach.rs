@@ -191,7 +191,7 @@ pub enum Verdict {
 pub struct Coaching {
     /// In the order of the offers.
     pub cards: Vec<CardCoach>,
-    /// `None` when no card has a letter.
+    /// `None` until every card of the screen is read and has a letter.
     pub verdict: Option<Verdict>,
 }
 
@@ -200,6 +200,9 @@ pub struct Coaching {
 pub struct CoachInput<'a> {
     /// The offered card ids (`StaticData::augments`).
     pub offers: &'a [i64],
+    /// How many cards the screen has. With fewer offers, or with a card that has no row in the
+    /// table, the best card may be the missing one: then no card is an S and there is no verdict.
+    pub cards: usize,
     pub sd: &'a StaticData,
     /// Your champion id.
     pub champion: i64,
@@ -393,6 +396,9 @@ fn coach_with(
         })
         .collect();
 
+    let complete =
+        input.offers.len() >= input.cards && scored.iter().all(|(_, score)| score.is_some());
+
     // The first card with the best score: ties keep the offer order.
     let mut order: Vec<usize> = (0..scored.len())
         .filter(|&i| scored[i].1.is_some())
@@ -417,7 +423,7 @@ fn coach_with(
                     score: 0,
                 };
             };
-            let grade = letter(*points, Some(i) == top, lead);
+            let grade = letter(*points, complete && Some(i) == top, lead);
             CardCoach {
                 id: *id,
                 grade: Some(grade),
@@ -426,7 +432,11 @@ fn coach_with(
             }
         })
         .collect();
-    let verdict = verdict(&cards, &order, lead);
+    let verdict = if complete {
+        verdict(&cards, &order, lead)
+    } else {
+        None
+    };
     Coaching { cards, verdict }
 }
 

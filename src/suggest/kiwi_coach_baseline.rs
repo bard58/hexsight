@@ -70,6 +70,7 @@ type Grader<'a> = dyn Fn(&StaticData, i64, &[i64], u8) -> Coaching + 'a;
 fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Coaching {
     coach(&CoachInput {
         offers,
+        cards: offers.len(),
         sd,
         champion,
         ctx: None,
@@ -345,6 +346,7 @@ fn judge_screens() {
         let screen = s["screen"].as_u64().unwrap() as u8;
         let coaching = coach(&CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion,
             ctx: Some(&ctx),

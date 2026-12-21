@@ -90,6 +90,7 @@ impl<'a> Case<'a> {
         let allies: Vec<i64> = self.allies.iter().map(|a| id_of(a)).collect();
         let input = CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion: id_of(self.champion),
             ctx: self.ctx.as_ref(),
@@ -348,6 +349,7 @@ fn rarity_alone_gives_nothing() {
     sd.augments.get_mut(&2).unwrap().rarity = Rarity::Prismatic;
     let a = coach(&CoachInput {
         offers: &[1, 2],
+        cards: 2,
         sd: &sd,
         champion: id_of("Jinx"),
         ctx: None,
@@ -451,6 +453,7 @@ fn power_and_general_stats_alone_never_make_an_a() {
             // Screen 2: no timing points. The first screen may still lift a card that grows.
             let a = coach_old(&CoachInput {
                 offers: &[i as i64 + 1],
+                cards: 1,
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
@@ -479,6 +482,7 @@ fn an_s_card_is_always_the_clear_best_of_its_screen() {
             let offers = [start, (start + 81 - 1) % n + 1, (start + 162 - 1) % n + 1];
             let a = coach(&CoachInput {
                 offers: &offers,
+                cards: offers.len(),
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
@@ -726,6 +730,7 @@ fn run_synthetic(champion: &str, cards: &[&str], ctx: Option<&GameContext>) -> C
     coach_with(
         &CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion: id_of(champion),
             ctx,
@@ -786,6 +791,7 @@ fn an_unknown_champion_gets_letters_from_its_roles() {
     sd.roles.insert(990_001, vec!["marksman".into()]);
     let a = coach(&CoachInput {
         offers: &[1, 2],
+        cards: 2,
         sd: &sd,
         champion: 990_001,
         ctx: None,
@@ -799,6 +805,7 @@ fn an_unknown_champion_gets_letters_from_its_roles() {
     // A champion with no row and no role still gets letters.
     let b = coach(&CoachInput {
         offers: &[1, 2],
+        cards: 2,
         sd: &sd,
         champion: 990_002,
         ctx: None,
@@ -815,6 +822,7 @@ fn a_champion_is_found_by_id_when_the_alias_is_missing() {
     let sd = sd_with(&["ARAM_Deft"], &[]);
     let a = coach(&CoachInput {
         offers: &[1],
+        cards: 1,
         sd: &sd,
         champion: id_of("Veigar"),
         ctx: None,
@@ -827,11 +835,12 @@ fn a_champion_is_found_by_id_when_the_alias_is_missing() {
 }
 
 #[test]
-fn a_card_without_a_row_has_no_letter_and_stays_out_of_the_verdict() {
+fn a_card_without_a_row_has_no_letter_and_stops_the_verdict() {
     let mut sd = sd_with(&["ARAM_Zealot", "NotACard"], &["Jinx"]);
     sd.augments.remove(&3);
     let a = coach(&CoachInput {
         offers: &[1, 2, 999],
+        cards: 3,
         sd: &sd,
         champion: id_of("Jinx"),
         ctx: None,
@@ -845,7 +854,8 @@ fn a_card_without_a_row_has_no_letter_and_stays_out_of_the_verdict() {
     assert_eq!(a.cards[1].grade, None);
     assert!(a.cards[1].reasons.is_empty());
     assert_eq!(a.cards[2].grade, None);
-    assert_eq!(a.verdict, Some(Verdict::ClearBest(1)));
+    // The card without a letter may be the best one.
+    assert_eq!(a.verdict, None);
 }
 
 // Letters and verdicts.
@@ -857,6 +867,7 @@ fn a_strong_fit_that_leads_is_s_and_the_same_card_twice_is_not() {
     let twice = sd_with(&["BigShot"], &["Jinx"]);
     let a = coach(&CoachInput {
         offers: &[1, 1],
+        cards: 2,
         sd: &twice,
         champion: id_of("Jinx"),
         ctx: None,
@@ -868,6 +879,45 @@ fn a_strong_fit_that_leads_is_s_and_the_same_card_twice_is_not() {
     assert_eq!(a.cards[0].grade, Some(Grade::A));
     assert_eq!(a.cards[1].grade, Some(Grade::A));
     assert_eq!(a.verdict, Some(Verdict::CloseCall(1, 1)));
+}
+
+#[test]
+fn a_partly_read_screen_has_letters_but_no_s_and_no_verdict() {
+    let sd = sd_with(
+        &["BigShot", "LichBrain", "ARAM_WitchfulThinking", "NotACard"],
+        &["Jinx"],
+    );
+    let run = |offers: &[i64]| {
+        coach(&CoachInput {
+            offers,
+            cards: 3,
+            sd: &sd,
+            champion: id_of("Jinx"),
+            ctx: None,
+            items: &[],
+            taken: &[],
+            screen: 0,
+            allies: &[],
+        })
+    };
+    let letters = |a: &Coaching| a.cards.iter().map(|c| c.grade).collect::<Vec<_>>();
+    // Two of three cards: BigShot would be an S and the one to keep.
+    let part = run(&[1, 2]);
+    assert_eq!(letters(&part), [Some(Grade::A), Some(Grade::C)]);
+    assert_eq!(part.verdict, None);
+    // Two weak cards say nothing about the third.
+    assert_eq!(run(&[2, 3]).verdict, None);
+    // The third card is read, but it has no row.
+    let unknown = run(&[1, 2, 4]);
+    assert_eq!(letters(&unknown), [Some(Grade::A), Some(Grade::C), None]);
+    assert_eq!(unknown.verdict, None);
+    // The last card is read: all is back.
+    let whole = run(&[1, 2, 3]);
+    assert_eq!(
+        letters(&whole),
+        [Some(Grade::S), Some(Grade::C), Some(Grade::C)]
+    );
+    assert_eq!(whole.verdict, Some(Verdict::KeepOne(1)));
 }
 
 #[test]
@@ -963,6 +1013,7 @@ fn every_table_champion_gets_a_letter_for_every_card() {
         for &id in &offers {
             let a = coach(&CoachInput {
                 offers: &[id],
+                cards: 1,
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
@@ -1065,6 +1116,7 @@ fn a_reason_names_only_a_trait_that_the_champion_has_or_lacks() {
         for id in 1..=apis.len() as i64 {
             let a = coach_old(&CoachInput {
                 offers: &[id],
+                cards: 1,
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
@@ -1241,6 +1293,7 @@ fn run_gate(champion: &str, cards: &[&str], taken: usize, fit: (Grade, FitWhy)) 
     coach_with(
         &CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion: id_of(champion),
             ctx: None,
@@ -1375,6 +1428,7 @@ fn the_first_reason_never_argues_against_the_letter() {
     let run = |champion: i64, card: i64, c: &Context| {
         coach(&CoachInput {
             offers: &[card],
+            cards: 1,
             sd: &sd,
             champion,
             ctx: c.0.as_ref(),

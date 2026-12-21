@@ -1118,6 +1118,7 @@ fn card_coach(
     let offers: Vec<i64> = offer.cards.iter().map(|c| c.id).collect();
     Some(coach::coach(&coach::CoachInput {
         offers: &offers,
+        cards: crate::ocr::OFFER_CARDS,
         sd,
         champion,
         ctx,
@@ -10904,6 +10905,7 @@ mod tests {
         let with = card_coach(Some(&sd), Some(LUX), None, &team, &offer).unwrap();
         let input = coach::coach(&coach::CoachInput {
             offers: &[1, 2, 3],
+            cards: 3,
             sd: &sd,
             champion: LUX,
             ctx: None,
@@ -10918,6 +10920,7 @@ mod tests {
         let unknown = coach::coach(&coach::CoachInput {
             screen: 0,
             offers: &[1, 2, 3],
+            cards: 3,
             sd: &sd,
             champion: LUX,
             ctx: None,
@@ -10979,6 +10982,47 @@ mod tests {
         assert_eq!(line, plain_line);
         assert_eq!(line, line_before);
         assert!(cells.iter().all(|c| c.grade.is_none() && c.tier.is_some()));
+    }
+
+    #[test]
+    fn a_partly_read_offer_has_letters_and_no_verdict_until_the_last_card_is_read() {
+        let whole = offer_on(1, [1, 2, 3]);
+        let mut part = whole.clone();
+        part.cards.truncate(2);
+        let a = lux_coach(&part).unwrap();
+        assert!(a.cards.iter().all(|c| c.grade.is_some()), "{a:?}");
+        assert_eq!(a.verdict, None);
+        // The next scan reads the third card.
+        assert!(lux_coach(&whole).unwrap().verdict.is_some());
+        // The window shows the letters and no verdict line.
+        for lang in [Lang::En, Lang::Tr] {
+            let app = test_app(Settings::default(), lang);
+            let lines = |offer: &Offer| {
+                let v = View {
+                    sd: Some(Arc::new(grade_sd())),
+                    mine: Some(LUX),
+                    offer: Some(offer.clone()),
+                    ..pick_view()
+                };
+                part_texts(&app, |app, ui| app.pick_card(ui, &v))
+            };
+            let verdict = lux_coach(&whole).unwrap().verdict.unwrap();
+            let line = &verdict_texts(lang, &grade_sd(), verdict, |_| None)[0];
+            assert!(lines(&whole).contains(line));
+            let texts = lines(&part);
+            for v in [
+                coach::Verdict::ClearBest(1),
+                coach::Verdict::KeepOne(1),
+                coach::Verdict::CloseCall(1, 2),
+                coach::Verdict::AllWeak,
+            ] {
+                for t in verdict_texts(lang, &grade_sd(), v, |_| None) {
+                    assert!(!texts.contains(&t), "{lang:?}: {texts:?}");
+                }
+            }
+            let letter = kit::grade_letter(a.cards[0].grade.unwrap());
+            assert!(texts.iter().any(|t| t == letter), "{lang:?}: {texts:?}");
+        }
     }
 
     #[test]
