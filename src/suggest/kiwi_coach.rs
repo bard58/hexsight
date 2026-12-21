@@ -128,13 +128,46 @@ pub enum Why {
     Hard,
 }
 
+impl Why {
+    /// What the reason says about the card: 1 for it, -1 against it, 0 neither.
+    fn tone(self) -> i32 {
+        match self {
+            Why::Lacks(_) | Why::WrongDamage(_) | Why::WrongReach(_) | Why::Hard | Why::Late => -1,
+            Why::General | Why::Random | Why::Econ => 0,
+            Why::Uses(_)
+            | Why::Damage(_)
+            | Why::Build(_)
+            | Why::Early
+            | Why::PairsWith(_)
+            | Why::Feeds(_)
+            | Why::VsTanks(_)
+            | Why::VsHealers(_)
+            | Why::VsFed(_)
+            | Why::VsOneSided(_)
+            | Why::VsPoke(_)
+            | Why::AidCarries(_)
+            | Why::NoFront
+            | Why::Strong => 1,
+        }
+    }
+
+    /// The reason speaks against this letter: a bad one on an S or A, a good one on a C.
+    fn contradicts(self, grade: Grade) -> bool {
+        match grade {
+            Grade::S | Grade::A => self.tone() < 0,
+            Grade::B => false,
+            Grade::C => self.tone() > 0,
+        }
+    }
+}
+
 /// The coach line of one card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardCoach {
     pub id: i64,
     /// `None` when the card has no row in the table.
     pub grade: Option<Grade>,
-    /// At most `MAX_REASONS`, the strongest first.
+    /// At most `MAX_REASONS`. The first one never speaks against the letter, so the list can be empty.
     pub reasons: Vec<Why>,
     /// The points behind the letter. They order the cards. The screen never shows them.
     pub(crate) score: i32,
@@ -315,8 +348,9 @@ const FEEDS: [(u32, u32); 6] = [
     (need::FAR, scale::RANGE),
 ];
 
-/// The score of a card and its reasons with their points.
-type Scored = (i32, Option<Why>, Vec<(i32, Why)>);
+/// The score of a card, the base points and the reason of the fit table (when it has the pair),
+/// and the other reasons with their points.
+type Scored = (i32, Option<(i32, Why)>, Vec<(i32, Why)>);
 
 /// Grades the offered cards. The card order of the result is the order of `offers`.
 pub fn coach(input: &CoachInput) -> Coaching {
@@ -375,7 +409,7 @@ fn coach_with(
         .iter()
         .enumerate()
         .map(|(i, (id, s))| {
-            let Some((points, first, why)) = s else {
+            let Some((points, table, why)) = s else {
                 return CardCoach {
                     id: *id,
                     grade: None,
@@ -387,7 +421,7 @@ fn coach_with(
             CardCoach {
                 id: *id,
                 grade: Some(grade),
-                reasons: pick_reasons(*first, why, grade),
+                reasons: pick_reasons(*table, why, *points, grade),
                 score: *points,
             }
         })
@@ -430,9 +464,17 @@ fn verdict(cards: &[CardCoach], order: &[usize], lead: Option<i32>) -> Option<Ve
     }
 }
 
-/// Up to two reasons, merged by kind. The reason of the fit table (`lead`) comes first. A good letter shows its good reasons first, a C its bad
-/// ones first, and a B the strongest first.
-fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why> {
+/// Up to two reasons, merged by kind. The reason of the fit table (`table`, with its base points)
+/// comes first. When the context moved the card to another letter than that of the table, the
+/// strongest reason that moved it goes before. Else a good letter shows its good reasons first, a C
+/// its bad ones first, and a B the strongest first. The screen shows only the first reason, so a
+/// reason that speaks against the letter never comes first: the next one takes its place.
+fn pick_reasons(
+    table: Option<(i32, Why)>,
+    why: &[(i32, Why)],
+    points: i32,
+    grade: Grade,
+) -> Vec<Why> {
     let mut merged: Vec<(i32, Why)> = Vec::new();
     for &(p, w) in why {
         match merged.iter_mut().find(|(_, m)| *m == w) {
@@ -440,6 +482,22 @@ fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why>
             None => merged.push((p, w)),
         }
     }
+    // The way the context moved the letter: 1 up, -1 down, 0 not at all. A table S that only lacks
+    // the lead shows as A, and no context moved it.
+    let way = table.map_or(0, |(base, _)| {
+        let from = letter(base, true, None);
+        match (points - base).signum() {
+            1 if grade < from => 1,
+            -1 if grade > from => -1,
+            _ => 0,
+        }
+    });
+    // The strongest reason of that way, also a weak one: many small ones can move a letter.
+    let mover = merged
+        .iter()
+        .filter(|(p, _)| way != 0 && p.signum() == way)
+        .min_by_key(|(p, _)| -p.abs())
+        .map(|&(_, w)| w);
     merged.retain(|(p, w)| p.abs() >= REASON_MIN || matches!(w, Why::Random | Why::General));
     // A stable sort keeps the first reason of equal strength first.
     match grade {
@@ -447,16 +505,20 @@ fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why>
         Grade::C => merged.sort_by_key(|&(p, _)| (p > 0, -p.abs())),
         Grade::B => merged.sort_by_key(|&(p, _)| -p.abs()),
     }
-    // The reason of the table always comes first.
-    lead.into_iter()
-        .chain(
-            merged
-                .into_iter()
-                .map(|(_, w)| w)
-                .filter(|w| Some(*w) != lead),
-        )
-        .take(MAX_REASONS)
-        .collect()
+    let mut out: Vec<Why> = Vec::new();
+    for w in mover
+        .into_iter()
+        .chain(table.map(|(_, w)| w))
+        .chain(merged.iter().map(|&(_, w)| w))
+    {
+        // Points can come without a reason, so the way counts here too.
+        let against = w.contradicts(grade) || (way != 0 && w.tone() == -way);
+        if !(out.is_empty() && against || out.contains(&w)) {
+            out.push(w);
+        }
+    }
+    out.truncate(MAX_REASONS);
+    out
 }
 
 /// Your champion as the coach sees it.
@@ -828,7 +890,7 @@ fn score_fit(
     if gate.is_some() {
         total = total.min(A_MIN - 1);
     }
-    (total, Some(lead.into()), why)
+    (total, Some((base, lead.into())), why)
 }
 
 /// The needs that a card cannot work without, with the trait of the champion that meets each.

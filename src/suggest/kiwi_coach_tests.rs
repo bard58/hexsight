@@ -1305,3 +1305,149 @@ fn the_context_does_not_lift_a_card_with_a_missing_gate_to_a() {
     let b = run_gate("Jinx", &["ap"], 3, (Grade::A, FitWhy::Dmg(Dmg::Ap)));
     assert!(b.score >= A_MIN, "{b:?}");
 }
+
+// The first reason and the letter.
+
+/// 1 for a reason that speaks for a card, -1 for one that speaks against it, 0 for a neutral one.
+fn tone_of(w: Why) -> i32 {
+    match w {
+        Why::Lacks(_) | Why::WrongDamage(_) | Why::WrongReach(_) | Why::Hard | Why::Late => -1,
+        Why::General | Why::Random | Why::Econ => 0,
+        _ => 1,
+    }
+}
+
+#[test]
+fn the_first_reason_never_argues_against_the_letter() {
+    let tanks = ctx_with(|g| {
+        g.tanks = vec![201, 202, 203];
+        g.healers = vec![101, 102];
+    });
+    let fed = ctx_with(|g| {
+        g.fed = Some(Fed {
+            champion: 238,
+            kills: 9,
+            deaths: 1,
+            assists: 2,
+            level: 12,
+        })
+    });
+    let one_sided = ctx_with(|g| g.ap_pct = Some(85));
+    let poke = ctx_with(|g| {
+        g.foes = ["Xerath", "Ziggs", "Lux"]
+            .map(|a| Foe {
+                champion: id_of(a),
+                ..Foe::default()
+            })
+            .to_vec()
+    });
+    let squishy = [id_of("Lux"), id_of("Zed"), id_of("Ezreal"), id_of("Jinx")];
+    let card_of = |api: &str| kiwi_fit::APIS.binary_search(&api).unwrap() as i64 + 1;
+    let taken = ["ARAM_BluntForce", "ARAM_DoubleTap", "ARAM_Firebrand"].map(card_of);
+    // The enemies, the items, the screen, the allies, the cards already taken, and if this context moves letters.
+    type Context<'a> = (
+        &'a Option<GameContext>,
+        &'a [i64],
+        u8,
+        &'a [i64],
+        &'a [i64],
+        bool,
+    );
+    let none = None;
+    let contexts: [Context; 12] = [
+        (&none, &[], 1, &[], &[], false),
+        (&none, &[], 3, &[], &[], true),
+        (&none, &[], 4, &[], &[], true),
+        (&tanks, &[], 2, &[], &[], true),
+        (&fed, &[], 2, &[], &[], true),
+        (&one_sided, &[], 2, &[], &[], false),
+        (&poke, &[], 2, &[], &[], false),
+        (&none, &[1018], 2, &[], &[], false),
+        (&none, &AD_ITEMS, 2, &[], &[], true),
+        (&none, &AP_ITEMS, 2, &[], &[], true),
+        (&none, &[], 2, &[], &taken, true),
+        (&tanks, &AD_ITEMS, 4, &squishy, &taken, true),
+    ];
+    let sd = sd_with(
+        kiwi_fit::APIS,
+        &champs::CHAMPS.iter().map(|c| c.alias).collect::<Vec<_>>(),
+    );
+    let run = |champion: i64, card: i64, c: &Context| {
+        coach(&CoachInput {
+            offers: &[card],
+            sd: &sd,
+            champion,
+            ctx: c.0.as_ref(),
+            items: c.1,
+            taken: c.4,
+            screen: c.2,
+            allies: c.3,
+        })
+        .cards
+        .remove(0)
+    };
+    let mut moved = [0; 12];
+    let mut wrong = Vec::new();
+    for t in champs::CHAMPS {
+        for (i, api) in kiwi_fit::APIS.iter().enumerate() {
+            let card = i as i64 + 1;
+            // Screen 2 with nothing around it: the letter of the table.
+            let calm = run(t.id, card, &(&none, &[], 2, &[], &[], false));
+            let (table, first) = (calm.grade.unwrap(), calm.reasons.first().copied());
+            let mut check = |n: usize, c: &CardCoach| {
+                let (g, why) = (c.grade.unwrap(), c.reasons.first().copied());
+                let tone = why.map_or(0, tone_of);
+                let ok = match g {
+                    Grade::S | Grade::A => tone >= 0,
+                    Grade::B => true,
+                    Grade::C => tone <= 0,
+                } && if g < table {
+                    // The context raised the letter: a good reason.
+                    tone > 0
+                } else if g > table && g > Grade::A {
+                    tone < 0
+                } else {
+                    g != table || first.is_none() || why == first
+                };
+                if !ok {
+                    wrong.push(format!(
+                        "{n}: {} {api} {table:?} to {g:?}: {why:?}",
+                        t.alias
+                    ));
+                }
+                g != table
+            };
+            check(99, &calm);
+            for (n, c) in contexts.iter().enumerate() {
+                moved[n] += usize::from(check(n, &run(t.id, card, c)));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} lines, for example {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(12)]
+    );
+    for (n, c) in contexts.iter().enumerate() {
+        assert!(
+            !c.5 || moved[n] > 0,
+            "context {n} moved no letter: {moved:?}"
+        );
+    }
+}
+
+#[test]
+fn small_reasons_that_move_the_letter_go_before_the_table_reason() {
+    let weak = [(1, Why::PairsWith(Stat::Haste)), (1, Why::NoFront)];
+    let against = Why::WrongDamage(Dmg::Ad);
+    // A C that small points raise to a B.
+    let up = pick_reasons(Some((1, against)), &weak, 3, Grade::B);
+    assert_eq!(up[0], weak[0].1, "{up:?}");
+    // The points came without a reason: the row shows no reason and not the one of the C.
+    let none = pick_reasons(Some((1, against)), &[], 3, Grade::B);
+    assert_eq!(none, []);
+    // The same card as a B of the table keeps its reason.
+    let same = pick_reasons(Some((4, against)), &[], 4, Grade::B);
+    assert_eq!(same, [against]);
+}

@@ -4,6 +4,10 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+### Fixed
+
+- The reason under a card now always agrees with its letter. When your items, the pick screen or the enemy team move the letter, the line says what moved it ("Late in the game for it", "Good against their tanks"). Before, a B could still say "Wants AD, you deal AP", and a C "Fits your ultimate". A few cards have only a reason that does not match their letter: they show the place of the card ("Left") instead.
+
 ## [0.1.8] - 2026-12-21
 
 ### Changed
