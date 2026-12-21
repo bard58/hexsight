@@ -678,6 +678,76 @@ fn crit_items_make_crit_cards_fit() {
     assert!(c.score("ARAM_ItsCritical") > base);
 }
 
+#[test]
+fn only_finished_crit_items_raise_crit_cards_and_by_one_letter_at_most() {
+    let crit: Vec<&str> = cards::CARDS
+        .iter()
+        .filter(|c| c.scales & scale::CRIT != 0)
+        .map(|c| c.api)
+        .collect();
+    assert!(crit.len() > 5, "{crit:?}");
+    let sd = sd_with(
+        &crit,
+        &champs::CHAMPS.iter().map(|c| c.alias).collect::<Vec<_>>(),
+    );
+    let run = |champion: i64, card: i64, items: &[i64]| {
+        let c = coach(&CoachInput {
+            offers: &[card],
+            cards: 1,
+            sd: &sd,
+            champion,
+            ctx: None,
+            items,
+            taken: &[],
+            screen: 2,
+            allies: &[],
+        })
+        .cards
+        .remove(0);
+        (c.grade.unwrap() as i32, c.score)
+    };
+    // The letters that one and two finished items raise.
+    let mut raised = [0; 2];
+    for t in champs::CHAMPS {
+        for (i, api) in crit.iter().enumerate() {
+            let card = i as i64 + 1;
+            let (letter, points) = run(t.id, card, &[]);
+            // Cloak of Agility is a component.
+            assert_eq!(
+                run(t.id, card, &[1018]),
+                (letter, points),
+                "{} {api}",
+                t.alias
+            );
+            // Infinity Edge alone, and with Phantom Dancer: the build direction (5 points at most) and
+            // the crit do not add up.
+            for (n, items, most) in [(0, &[3031][..], 5), (1, &[3031, 3046], 6)] {
+                let (l, p) = run(t.id, card, items);
+                assert!(p - points <= most, "{} {api} {items:?}: {p}", t.alias);
+                assert!(letter - l <= 1, "{} {api} {items:?}", t.alias);
+                raised[n] += usize::from(l < letter);
+            }
+        }
+    }
+    // Two finished crit items still make crit cards a real fit.
+    assert!(raised[1] > raised[0] && raised[0] > 0, "{raised:?}");
+    // Zeal and Noonquiver are components too: the crit of the champion stays.
+    for items in [&[3086][..], &[6670], &[1018, 3086, 6670]] {
+        let input = CoachInput {
+            offers: &[],
+            cards: 0,
+            sd: &sd,
+            champion: id_of("Garen"),
+            ctx: None,
+            items,
+            taken: &[],
+            screen: 0,
+            allies: &[],
+        };
+        assert_eq!(Me::new(&input, &[]).crit_gain, 0, "{items:?}");
+    }
+}
+
 // Cards already taken.
 
 #[test]

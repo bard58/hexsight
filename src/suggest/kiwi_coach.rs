@@ -552,12 +552,13 @@ impl Me {
             (own, _) => (own, false),
         };
         // Critical strike items make crit cards a fit, also on a champion that rarely builds them.
-        let crits = owned(input.sd, input.items, cat::CRIT);
+        // Each finished one, up to two, raises the trait by one level. So one item adds 3 points at
+        // most and two add 6: never more than one letter.
         let own_crit = t.crit;
-        t.crit = t.crit.max(match crits {
+        t.crit = own_crit.max(match owned_finished(input.sd, input.items, cat::CRIT) {
             0 => 0,
-            1 => 2,
-            _ => 3,
+            1 => (own_crit + 1).min(2),
+            _ => (own_crit + 2).min(3),
         });
         let crit_gain = SPECIFIC[usize::from(t.crit)] - SPECIFIC[usize::from(own_crit)];
         Me {
@@ -569,12 +570,15 @@ impl Me {
     }
 }
 
-/// How many owned items, boots aside, have this tag.
-fn owned(sd: &StaticData, items: &[i64], bit: u16) -> usize {
+/// How many finished items (`FINISHED_GOLD` or more), boots aside, have this tag. A component such as
+/// Cloak of Agility says little about the build.
+fn owned_finished(sd: &StaticData, items: &[i64], bit: u16) -> usize {
     items
         .iter()
         .filter_map(|id| sd.item_info.get(id))
-        .filter(|i| i.cats & bit != 0 && i.cats & cat::BOOTS == 0)
+        .filter(|i| {
+            i.total >= super::FINISHED_GOLD && i.cats & bit != 0 && i.cats & cat::BOOTS == 0
+        })
         .count()
 }
 
@@ -877,21 +881,25 @@ fn score_fit(
     let mut why: Vec<(i32, Why)> = Vec::new();
     // The build direction: your items and cards lean to a damage type that your champion does
     // not have on its own.
+    let mut build = 0;
     if me.by_build {
         let mut fit: Vec<(i32, Option<Why>)> = Vec::new();
         damage_fit(f, me, &mut fit);
         for (p, w) in fit {
-            total += p;
+            build += p;
             why.extend(w.map(|w| (p, w)));
         }
     }
+    total += build;
     let mut add = |p: i32, w: Why| {
         total += p;
         why.push((p, w));
     };
-    // Crit items make a crit card a fit, also on a champion that rarely builds them.
-    if f.scales & scale::CRIT != 0 && me.crit_gain > 0 {
-        add(me.crit_gain, Why::Uses(Trait::Crit));
+    // Crit items make a crit card a fit, also on a champion that rarely builds them. The same items
+    // can set the build direction, so only the points above those of the build count.
+    let crit = me.crit_gain - build.max(0);
+    if f.scales & scale::CRIT != 0 && crit > 0 {
+        add(crit, Why::Uses(Trait::Crit));
     }
     timing(f, screen, &mut add);
     synergy(f, taken, &mut add);
