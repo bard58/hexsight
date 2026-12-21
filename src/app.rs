@@ -67,6 +67,8 @@ pub struct Settings {
     pub fit_marks: bool,
     /// "Show my past picks on the cards". On by default: it is your own history, with counts only.
     pub own_counts: bool,
+    /// Show the verdict line of the card coach above the cards of the pick card.
+    pub verdict_line: bool,
     /// "Card letter": the letter on a card is Hexsight's own grade (`Rules`, the default in this
     /// copy) or the data tier (`Stats`). A settings file without the field loads as `Rules`.
     pub card_grade: CardGradeMode,
@@ -125,6 +127,7 @@ impl Default for Settings {
             pair_hints: true,
             fit_marks: true,
             own_counts: true,
+            verdict_line: true,
             card_grade: CardGradeMode::Rules,
             suggest_items: true,
             suggest_context: true,
@@ -6009,10 +6012,9 @@ impl App {
             self.settings.top_highlight,
         );
         // One line for the whole screen: the clear best card, a close call, or all weak.
-        let verdict = grades
-            .as_ref()
-            .and_then(|g| g.verdict)
-            .filter(|_| self.settings.card_grade == CardGradeMode::Rules);
+        let verdict = grades.as_ref().and_then(|g| g.verdict).filter(|_| {
+            self.settings.verdict_line && self.settings.card_grade == CardGradeMode::Rules
+        });
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -7493,6 +7495,12 @@ impl App {
                     kit::hairline(ui, 0.0);
                     changed |=
                         kit::toggle(ui, &mut self.settings.own_counts, lang.t(Key::SetOwnCounts));
+                    kit::hairline(ui, 0.0);
+                    changed |= kit::toggle(
+                        ui,
+                        &mut self.settings.verdict_line,
+                        lang.t(Key::SetVerdictLine),
+                    );
                     kit::hairline(ui, 0.0);
                     // The letter on a card always comes from Hexsight's own rules (no rate tiers).
                     ui.horizontal(|ui| {
@@ -10985,6 +10993,39 @@ mod tests {
     }
 
     #[test]
+    fn the_verdict_line_has_its_own_switch() {
+        // On by default, and in a file from before the switch. A saved choice stays.
+        assert!(Settings::default().verdict_line);
+        let old: Settings = serde_json::from_str(r#"{"own_counts":false}"#).unwrap();
+        assert!(old.verdict_line);
+        let off: Settings = serde_json::from_str(r#"{"verdict_line":false}"#).unwrap();
+        let saved = serde_json::to_vec(&off.sanitized()).unwrap();
+        let off: Settings = serde_json::from_slice(&saved).unwrap();
+        assert!(!off.verdict_line);
+        let offer = offer_on(1, [1, 2, 3]);
+        let verdict = lux_coach(&offer).unwrap().verdict.unwrap();
+        let v = View {
+            sd: Some(Arc::new(grade_sd())),
+            mine: Some(LUX),
+            offer: Some(offer),
+            ..pick_view()
+        };
+        for lang in [Lang::En, Lang::Tr] {
+            let line = verdict_texts(lang, &grade_sd(), verdict, |_| None).remove(0);
+            let on = part_texts(&test_app(old.clone(), lang), |app, ui| {
+                app.pick_card(ui, &v)
+            });
+            let hidden = part_texts(&test_app(off.clone(), lang), |app, ui| {
+                app.pick_card(ui, &v)
+            });
+            assert!(on.contains(&line), "{lang:?}: {on:?}");
+            // Only the line goes: the letters and the reasons stay.
+            let rest: Vec<String> = on.into_iter().filter(|t| *t != line).collect();
+            assert_eq!(rest, hidden, "{lang:?}");
+        }
+    }
+
+    #[test]
     fn a_partly_read_offer_has_letters_and_no_verdict_until_the_last_card_is_read() {
         let whole = offer_on(1, [1, 2, 3]);
         let mut part = whole.clone();
@@ -12914,6 +12955,7 @@ mod tests {
                 Key::SetTopHighlight,
                 Key::SetPairHints,
                 Key::SetFitMarks,
+                Key::SetVerdictLine,
                 Key::SetBadges,
                 Key::SetItemSets,
                 Key::SetSuggestItems,
@@ -13423,8 +13465,8 @@ mod tests {
 
     /// The most points that the Settings page may need with its folds closed (before the compact
     /// layout: about 1450). The test below measures the page in both languages. The card letter row
-    /// raised it from 1040.
-    const SETTINGS_CLOSED_MAX_H: f32 = 1060.0;
+    /// raised it from 1040, and the switch of the verdict line from 1060.
+    const SETTINGS_CLOSED_MAX_H: f32 = 1090.0;
 
     #[test]
     fn the_settings_and_games_pages_never_make_the_window_cut_the_footer() {

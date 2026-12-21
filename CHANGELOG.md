@@ -4,6 +4,14 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+### Changed
+
+- The verdict line on the pick card now describes the cards and gives no command: "X: clear best" in place of "Take X: clear best", and "X: the only good card" in place of "Keep X, reroll the others".
+
+### Added
+
+- Settings > Card marks has a new switch, "Show a one-line card summary". It turns the verdict line off. It is on by default.
+
 ### Fixed
 
 - The reason under a card now always agrees with its letter. When your items, the pick screen or the enemy team move the letter, the line says what moved it ("Late in the game for it", "Good against their tanks"). Before, a B could still say "Wants AD, you deal AP", and a C "Fits your ultimate". A few cards have only a reason that does not match their letter: they show the place of the card ("Left") instead.
