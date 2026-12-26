@@ -4,66 +4,60 @@ on:
     branches: [ci/measure]
 permissions:
   contents: read
-env:
-  RUSTC_BOOTSTRAP: "0"
 jobs:
-  flake:
-    strategy:
-      fail-fast: false
-      matrix: { part: [1, 2] }
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - shell: bash
-        run: |
-          cargo test --locked --no-run 2>&1 | tail -3
-          bin=$(find target/debug -name 'hexsight-*.exe' -size +5M | head -1)
-          mkdir out
-          for i in 1 2 3 4 5; do
-            s=$(date +%s.%N)
-            RUSTC_BOOTSTRAP=1 "$bin" -Zunstable-options --report-time > out/run-${{ matrix.part }}-$i.txt 2>&1 || true
-            echo "WALL $i $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}') $(grep '^test result' out/run-${{ matrix.part }}-$i.txt)"
-          done
-      - uses: actions/upload-artifact@v4
-        with: { name: "flake-${{ matrix.part }}", path: out }
   variant:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { v: base, c: "" }
-          - { v: nodebug, c: "--config profile.dev.debug=0" }
-          - { v: o1, c: "--config profile.dev.debug=0 --config profile.dev.package.\"*\".opt-level=1" }
-          - { v: o2, c: "--config profile.dev.debug=0 --config profile.dev.package.\"*\".opt-level=2" }
-          - { v: o3, c: "--config profile.dev.debug=0 --config profile.dev.package.\"*\".opt-level=3" }
-          - { v: o2own1, c: "--config profile.dev.debug=0 --config profile.dev.opt-level=1 --config profile.dev.package.\"*\".opt-level=2" }
-          - { v: o2lld, c: "--config profile.dev.debug=0 --config profile.dev.package.\"*\".opt-level=2 --config target.x86_64-pc-windows-msvc.linker=\"rust-lld\"" }
+          - { v: all0, p: "[profile.test]\ndebug = false\n[profile.test.package.\"*\"]\nopt-level = 1\n" }
+          - { v: allLines, p: "[profile.test]\ndebug = \"line-tables-only\"\n[profile.test.package.\"*\"]\nopt-level = 1\ndebug = false\n" }
+          - { v: hot, p: "[profile.test]\ndebug = \"line-tables-only\"\n[profile.test.package.\"*\"]\ndebug = false\n[profile.test.package.egui]\nopt-level = 1\n[profile.test.package.epaint]\nopt-level = 1\n[profile.test.package.emath]\nopt-level = 1\n[profile.test.package.ecolor]\nopt-level = 1\n[profile.test.package.vello_cpu]\nopt-level = 1\n[profile.test.package.skrifa]\nopt-level = 1\n" }
+          - { v: base, p: "" }
     name: variant ${{ matrix.v }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - shell: bash
-        run: rustup --version; rustc --version; rustup component list --installed; nproc
-      - uses: dtolnay/rust-toolchain@stable
-      - shell: bash
         env:
-          C: ${{ matrix.c }}
+          P: ${{ matrix.p }}
         run: |
-          read -ra args <<< "$C"
+          printf '\n%b' "$P" >> Cargo.toml; tail -12 Cargo.toml
           t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || tail -20 log; echo "TIME ${{ matrix.v }} $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}') $(grep '^test result' log)"; }
-          t cold cargo test --locked --no-run "${args[@]}"
-          for i in 1 2; do touch src/main.rs; t rebuild cargo test --locked --no-run "${args[@]}"; done
-          for i in 1 2 3; do t test cargo test --locked "${args[@]}"; done
-          du -sm target
+          t cold cargo test --locked --no-run
+          for i in 1 2; do touch src/main.rs; t rebuild cargo test --locked --no-run; done
+          for i in 1 2 3; do t test cargo test --locked; done
+          rm -rf target/debug/incremental; du -sm target; tar -cf - target | zstd -q | wc -c | awk '{print "ZSTDMB", $1/1e6}'
+  win-clippy:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || tail -20 log; echo "TIME winclippy $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}')"; }
+          t cold cargo clippy --all-targets --locked -- -D warnings
+          for i in 1 2; do touch src/main.rs; t again cargo clippy --all-targets --locked -- -D warnings; done
+          rm -rf target/debug/incremental; du -sm target; tar -cf - target | zstd -q | wc -c | awk '{print "ZSTDMB", $1/1e6}'
   linux-clippy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain list; rustc --version; which clang clang-cl llvm-lib llvm-rc x86_64-w64-mingw32-gcc || true; ls /usr/bin | grep -E 'clang|llvm-(lib|rc|ar)' || true
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: "rustfmt, clippy", targets: "x86_64-pc-windows-msvc" }
-      - name: clippy msvc
-        run: time cargo clippy --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings 2>&1 | tail -40; exit ${PIPESTATUS[0]}
-      - name: clippy again
-        run: touch src/main.rs; time cargo clippy --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings; du -sm target
+      - run: |
+          rustup target add x86_64-pc-windows-msvc
+          V=$(ls /usr/bin | grep -oP '^clang-cl-\K\d+' | sort -n | tail -1)
+          export CC_x86_64_pc_windows_msvc=clang-cl-$V AR_x86_64_pc_windows_msvc=llvm-lib-$V PATH=/usr/lib/llvm-$V/bin:$PATH CARGO_BUILD_TARGET=x86_64-pc-windows-msvc
+          t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || { grep -vE '^\s+(cargo:|[A-Z_a-z0-9-]+ = )' log | tail -40; }; echo "TIME linclippy $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}')"; }
+          t cold cargo clippy --all-targets --locked -- -D warnings
+          for i in 1 2; do touch src/main.rs; t again cargo clippy --all-targets --locked -- -D warnings; done
+          tail -2 log; rm -rf target/x86*/debug/incremental; du -sm target
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+          t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || tail -20 log; echo "TIME release $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}')"; }
+          t cold cargo build --release --locked
+          sha256sum target/release/hexsight.exe
+          for i in 1 2; do touch src/main.rs; t warm cargo build --release --locked; sha256sum target/release/hexsight.exe; done
+          du -sm target
