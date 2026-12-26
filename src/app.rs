@@ -317,7 +317,7 @@ fn build_stats(games: &[Game], key: StatsKey, now: i64, zone: &dyn Fn(i64) -> i6
     let idx = hstats::select(games, key.period, key.filter, now, zone);
     let picked = hstats::pick(games, &idx);
     let profile = hstats::profile(&picked);
-    let form = hstats::form_series(&picked, hstats::FORM_GAMES, hstats::FORM_WINDOW);
+    let form = hstats::form_series(&picked, hstats::FORM_WINDOW);
     let of = |filter| {
         let idx = hstats::select(games, key.period, filter, now, zone);
         hstats::pick(games, &idx)

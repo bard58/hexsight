@@ -177,12 +177,12 @@ pub fn profile(games: &[&Game]) -> Profile {
     }
 }
 
-/// The form line: the rolling win rate (0 to 1) over the newest `max_games` games, oldest point
+/// The form line: the rolling win rate (0 to 1) over the newest `FORM_GAMES` games, oldest point
 /// first. Point `i` is the win rate of the `window` games that end at game `i` (fewer at the
-/// start). Empty when there are fewer than `MIN_FORM_GAMES` games, or when `window` is 0.
-pub fn form_series(games: &[&Game], max_games: usize, window: usize) -> Vec<f32> {
-    let take = games.len().min(max_games);
-    if take < MIN_FORM_GAMES || window == 0 {
+/// start). Empty when there are fewer than `MIN_FORM_GAMES` games.
+pub fn form_series(games: &[&Game], window: usize) -> Vec<f32> {
+    let take = games.len().min(FORM_GAMES);
+    if take < MIN_FORM_GAMES {
         return Vec::new();
     }
     // Oldest first.
@@ -219,12 +219,10 @@ impl AugmentCount {
 pub fn augment_counts(games: &[&Game]) -> Vec<AugmentCount> {
     let mut map: HashMap<i64, AugmentCount> = HashMap::new();
     for (pos, g) in games.iter().enumerate() {
-        let mut seen: Vec<i64> = Vec::with_capacity(g.augments.len());
-        for &id in &g.augments {
-            if seen.contains(&id) {
+        for (i, &id) in g.augments.iter().enumerate() {
+            if g.augments[..i].contains(&id) {
                 continue;
             }
-            seen.push(id);
             let c = map.entry(id).or_insert(AugmentCount {
                 id,
                 picks: 0,
@@ -233,7 +231,6 @@ pub fn augment_counts(games: &[&Game]) -> Vec<AugmentCount> {
             });
             c.picks += 1;
             c.wins += u32::from(g.win);
-            c.last = c.last.min(pos);
         }
     }
     let mut v: Vec<AugmentCount> = map.into_values().collect();
@@ -316,7 +313,6 @@ pub fn champion_counts(games: &[&Game]) -> Vec<ChampionCount> {
         });
         c.games += 1;
         c.wins += u32::from(g.win);
-        c.last = c.last.min(pos);
     }
     let mut v: Vec<ChampionCount> = map.into_values().collect();
     v.sort_by(|a, b| {
@@ -405,11 +401,6 @@ pub struct Records {
 }
 
 impl Records {
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        *self == Records::default()
-    }
-
     /// The kinds of record that this game holds.
     pub fn held_by(&self, id: i64) -> Vec<RecordKind> {
         let held = [
@@ -554,7 +545,7 @@ mod tests {
     fn empty_list_gives_empty_numbers() {
         let none: Vec<&Game> = Vec::new();
         assert_eq!(profile(&none), Profile::default());
-        assert!(form_series(&none, FORM_GAMES, FORM_WINDOW).is_empty());
+        assert!(form_series(&none, FORM_WINDOW).is_empty());
         assert!(augment_counts(&none).is_empty());
         assert!(champion_counts(&none).is_empty());
         assert_eq!(highlights(&[]), Highlights::default());
@@ -782,19 +773,18 @@ mod tests {
     #[test]
     fn form_needs_enough_games() {
         let games: Vec<Game> = (0..9).map(|i| game(i, "", 1, &[], true)).collect();
-        assert!(form_series(&refs(&games), FORM_GAMES, FORM_WINDOW).is_empty());
+        assert!(form_series(&refs(&games), FORM_WINDOW).is_empty());
         let games: Vec<Game> = (0..10).map(|i| game(i, "", 1, &[], true)).collect();
-        let s = form_series(&refs(&games), FORM_GAMES, FORM_WINDOW);
+        let s = form_series(&refs(&games), FORM_WINDOW);
         assert_eq!(s.len(), 10);
         assert!(s.iter().all(|&v| v == 1.0));
-        assert!(form_series(&refs(&games), FORM_GAMES, 0).is_empty());
     }
 
     #[test]
     fn form_is_oldest_first_and_rolling() {
         // Newest first: the 5 newest are wins, the 5 oldest are losses.
         let games: Vec<Game> = (0..10).map(|i| game(i, "", 1, &[], i < 5)).collect();
-        let s = form_series(&refs(&games), FORM_GAMES, 4);
+        let s = form_series(&refs(&games), 4);
         assert_eq!(s.len(), 10);
         assert_eq!(s[0], 0.0);
         // Oldest first: L L L L L W W W W W. Point 5 covers L L L W (index 2..=5).
@@ -806,10 +796,7 @@ mod tests {
     #[test]
     fn form_caps_at_max_games() {
         let games: Vec<Game> = (0..80).map(|i| game(i, "", 1, &[], true)).collect();
-        assert_eq!(
-            form_series(&refs(&games), FORM_GAMES, FORM_WINDOW).len(),
-            50
-        );
+        assert_eq!(form_series(&refs(&games), FORM_WINDOW).len(), 50);
     }
 
     #[test]
@@ -1040,7 +1027,7 @@ mod tests {
     #[test]
     fn an_empty_list_has_no_records() {
         let none: Vec<&Game> = Vec::new();
-        assert!(records(&none).is_empty());
+        assert_eq!(records(&none), Records::default());
         assert!(new_records(&[], 1, &|_| 0).is_empty());
     }
 

@@ -203,14 +203,7 @@ pub fn is_remake(game: &Value) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|p| {
-            let stats = if p["stats"].is_object() {
-                &p["stats"]
-            } else {
-                p
-            };
-            truthy(&stats["gameEndedInEarlySurrender"])
-        });
+        .any(|p| truthy(&stats_of(p)["gameEndedInEarlySurrender"]));
     secs < REMAKE_SECS || (secs < 2 * REMAKE_SECS && early)
 }
 
@@ -233,11 +226,7 @@ pub fn parse_game(game: &Value, puuid: &str) -> Option<Game> {
         .or_else(|| (people.len() == 1).then_some(0))?;
     let me = &people[me_at];
     // The LCU keeps the numbers in `stats`. A flat participant has them inline.
-    let stats = if me["stats"].is_object() {
-        &me["stats"]
-    } else {
-        me
-    };
+    let stats = stats_of(me);
     let champion = me["championId"]
         .as_i64()
         .or_else(|| stats["championId"].as_i64())
@@ -411,9 +400,8 @@ pub fn path() -> PathBuf {
     crate::cache::app_dir().join("history.json")
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct FileData {
-    version: u32,
     games: Vec<Game>,
 }
 
