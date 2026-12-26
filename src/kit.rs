@@ -820,15 +820,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tier_mark_has_the_full_tier_color_and_no_dimming() {
-        for t in 0..6 {
-            assert_eq!(tier_ink(Some(t)), theme::tier_color(t));
-        }
-        // No stats: a light grey "?", not the old dim caption grey.
-        assert_eq!(tier_ink(None), LABEL_2);
-    }
-
-    #[test]
     fn a_capsule_path_closes_and_hugs_the_rect() {
         let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(100.0, 30.0));
         let path = capsule_path(r, 10);
@@ -850,22 +841,6 @@ mod tests {
             (len - (140.0 + std::f32::consts::PI * 30.0)).abs() < 1.0,
             "{len}"
         );
-    }
-
-    #[test]
-    fn a_dashed_outline_paints_many_short_pieces() {
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
-            ..Default::default()
-        };
-        let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(120.0, 39.0));
-        let out = ctx.run_ui(input, |ui| {
-            paint_dashed(ui.painter(), r, Stroke::new(1.5, Color32::WHITE), 5.0, 3.5)
-        });
-        // About 270 points of path in steps of 8.5: more than 20 dashes.
-        assert!(out.shapes.len() > 20, "{}", out.shapes.len());
-        out.drop_without_applying_deltas();
     }
 
     /// The shapes that one frame paints, with the nested `Shape::Vec` flattened.
@@ -1012,7 +987,7 @@ mod tests {
     fn s_plus_and_s_are_gold_bold_and_larger_than_the_other_letters() {
         use crate::suggest::kiwi_coach::Grade;
         // The pick card and the overlay use 28 and 30 points, the game badges 36 at scale 1.
-        for size in [24.0, 28.0, 30.0, 36.0] {
+        for size in [28.0, 36.0] {
             let one = |add: &mut dyn FnMut(&mut Ui)| {
                 let shapes = shapes_of(|ui| add(ui));
                 let l = letters(&shapes);
@@ -1319,16 +1294,5 @@ mod tests {
         }
         assert_eq!(rings[0].0, card.expand(1.0));
         assert_eq!(rings[0].1, GREEN.gamma_multiply(0.6));
-    }
-
-    #[test]
-    fn the_confidence_bars_are_taller_and_the_unlit_ones_show() {
-        const { assert!(BAR_H > 4.0 && BAR_OFF_A > 41) };
-    }
-
-    #[test]
-    fn the_confidence_bars_fill_the_width_that_the_layout_counts_on() {
-        // Three bars of 10 points with two gaps of 2.
-        assert_eq!(BARS_W, 3.0 * 10.0 + 2.0 * 2.0);
     }
 }

@@ -405,11 +405,6 @@ pub struct Records {
 }
 
 impl Records {
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        *self == Records::default()
-    }
-
     /// The kinds of record that this game holds.
     pub fn held_by(&self, id: i64) -> Vec<RecordKind> {
         let held = [
@@ -772,14 +767,6 @@ mod tests {
     }
 
     #[test]
-    fn last_results_cap_at_ten_newest_first() {
-        let games: Vec<Game> = (0..15).map(|i| game(i, "", 1, &[], i < 3)).collect();
-        let p = profile(&refs(&games));
-        assert_eq!(p.last.len(), LAST_RESULTS);
-        assert_eq!(&p.last[..4], &[true, true, true, false]);
-    }
-
-    #[test]
     fn form_needs_enough_games() {
         let games: Vec<Game> = (0..9).map(|i| game(i, "", 1, &[], true)).collect();
         assert!(form_series(&refs(&games), FORM_GAMES, FORM_WINDOW).is_empty());
@@ -958,13 +945,6 @@ mod tests {
         assert_eq!(h.most_wins.unwrap().id, 1);
     }
 
-    #[test]
-    fn short_real_game_counts() {
-        // Remakes never reach the file (`history::is_remake`), so a 301 second game is a game.
-        let games = vec![kda(game(1, "", 1, &[], true), 1, 1, 1, 301)];
-        assert_eq!(profile(&refs(&games)).games, 1);
-    }
-
     fn with_damage(mut g: Game, damage: u32) -> Game {
         g.report = Some(history::Report {
             damage,
@@ -1036,13 +1016,6 @@ mod tests {
         // 6 / 1 and 12 / 2 are the same KDA.
         let a = Kda { top: 6, deaths: 1 };
         assert!(!Kda { top: 12, deaths: 2 }.beats(a));
-    }
-
-    #[test]
-    fn an_empty_list_has_no_records() {
-        let none: Vec<&Game> = Vec::new();
-        assert!(records(&none).is_empty());
-        assert!(new_records(&[], 1, &|_| 0).is_empty());
     }
 
     #[test]

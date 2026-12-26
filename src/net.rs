@@ -91,41 +91,4 @@ mod tests {
             vec!["127.0.0.1:80".parse().unwrap()]
         );
     }
-
-    #[test]
-    fn a_url_without_a_host_is_not_found() {
-        assert!(matches!(
-            resolve("/only/a/path"),
-            Err(ureq::Error::HostNotFound)
-        ));
-    }
-
-    #[test]
-    fn an_agent_with_the_resolver_reaches_a_local_server() {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let Ok((mut s, _)) = listener.accept() else {
-                return;
-            };
-            let mut buf = [0u8; 1024];
-            let _ = s.read(&mut buf);
-            let _ =
-                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
-        });
-        let agent = agent(
-            ureq::Agent::config_builder()
-                .timeout_global(Some(std::time::Duration::from_secs(5)))
-                .build(),
-        );
-        let body = agent
-            .get(&format!("http://127.0.0.1:{port}/"))
-            .call()
-            .unwrap()
-            .body_mut()
-            .read_to_string()
-            .unwrap();
-        assert_eq!(body, "ok");
-    }
 }

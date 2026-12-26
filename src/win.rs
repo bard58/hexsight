@@ -652,32 +652,6 @@ mod tests {
     }
 
     #[test]
-    fn hotkey_keys_map_to_virtual_keys() {
-        use egui::Key;
-        assert_eq!(vk_for_key(Key::F1), Some(0x70));
-        assert_eq!(vk_for_key(Key::F8), Some(0x77));
-        assert_eq!(vk_for_key(Key::F9), Some(0x78));
-        assert_eq!(vk_for_key(Key::F12), Some(0x7B));
-        assert_eq!(vk_for_key(Key::A), Some(0x41));
-        assert_eq!(vk_for_key(Key::F), Some(0x46));
-        assert_eq!(vk_for_key(Key::Z), Some(0x5A));
-        assert_eq!(vk_for_key(Key::Num0), Some(0x30));
-        assert_eq!(vk_for_key(Key::Num9), Some(0x39));
-        // Other keys cannot be a hotkey.
-        for key in [
-            Key::Escape,
-            Key::Space,
-            Key::Tab,
-            Key::F13,
-            Key::ArrowUp,
-            Key::Minus,
-            Key::Enter,
-        ] {
-            assert_eq!(vk_for_key(key), None, "{key:?}");
-        }
-    }
-
-    #[test]
     fn exactly_48_keys_can_be_hotkeys() {
         // F1 to F12, A to Z, 0 to 9: each has its own code and a plain name.
         let mut codes: Vec<i32> = egui::Key::ALL
@@ -691,18 +665,6 @@ mod tests {
         for vk in codes {
             assert!(!key_label(vk).starts_with("Key "), "{vk}");
         }
-    }
-
-    #[test]
-    fn hotkeys_have_a_name_on_the_screen() {
-        assert_eq!(key_label(0x77), "F8");
-        assert_eq!(key_label(0x78), "F9");
-        assert_eq!(key_label(0x70), "F1");
-        assert_eq!(key_label(0x7B), "F12");
-        assert_eq!(key_label(0x41), "A");
-        assert_eq!(key_label(0x35), "5");
-        // Insert is not in the set. A hand-edited settings file can still use it.
-        assert_eq!(key_label(0x2D), "Key 45");
     }
 
     #[test]

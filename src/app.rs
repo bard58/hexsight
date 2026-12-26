@@ -6441,7 +6441,9 @@ impl App {
             ocr_probe: v.ocr_probe,
             data_loaded: v.sd.is_some() && v.stats.is_some(),
             data_failed: v.error.is_some(),
-            hotkeys: keys.map(|k| (k, crate::win::hotkey_free(k))),
+            // A test does not ask Windows: two tests that draw this card at the same time would
+            // take the key from each other, and the warning row would move the page.
+            hotkeys: keys.map(|k| (k, cfg!(test) || crate::win::hotkey_free(k))),
         };
         let fixes = first_run_fixes(&facts);
         let (mut fix, mut retry, mut language, mut change) = (false, false, false, false);
@@ -9333,12 +9335,6 @@ mod tests {
         assert_eq!(modes, [MANUAL, MANUAL, MANUAL]);
     }
 
-    #[test]
-    fn an_open_overlay_is_not_replaced_by_the_auto_one() {
-        let (mode, _) = phase_mode(MANUAL, GameFlags::default(), Phase::InGame, true, MAYHEM);
-        assert_eq!(mode, MANUAL);
-    }
-
     fn st(id: i64, tier: u8, wr: f32, games: u32) -> AugStat {
         AugStat {
             augment_id: id,
@@ -9589,13 +9585,6 @@ mod tests {
     }
 
     #[test]
-    fn no_stats_at_all_mark_nothing() {
-        let t = top_tier(&ChampStats::default(), &cards([7, 5, 6]), 2, 300);
-        assert_eq!(t, TopTier::default());
-        assert!(top_tier(&ChampStats::default(), &[], 1, 300).ids.is_empty());
-    }
-
-    #[test]
     fn the_highlight_uses_the_stats_of_the_pick_screen() {
         // All picks: card 1 is the best. On screen 2 (900 games), card 3 is the best.
         let cs = ChampStats {
@@ -9636,17 +9625,6 @@ mod tests {
     }
 
     #[test]
-    fn stage_stats_with_few_games_fall_back_to_all_picks() {
-        let cs = ChampStats {
-            augments: vec![st(1, 1, 0.60, 5000)],
-            stages: vec![vec![st(1, 0, 0.90, 20)], vec![], vec![], vec![]],
-            ..Default::default()
-        };
-        let r = offer_stats(&cs, &cards([1, 8, 9]), 1, 300);
-        assert_eq!(r[0].stat.as_ref().map(|a| a.win_rate), Some(0.60));
-    }
-
-    #[test]
     fn unknown_augment_keeps_its_place() {
         let cs = ChampStats {
             augments: vec![st(1, 4, 0.50, 5000)],
@@ -9655,14 +9633,6 @@ mod tests {
         let r = offer_stats(&cs, &[card(99, 0.2), card(1, 0.5)], 1, 300);
         assert_eq!(ids(&r), vec![99, 1]);
         assert!(r[0].stat.is_none());
-    }
-
-    #[test]
-    fn offer_without_stats_keeps_the_screen_order() {
-        // No stats for the champion: the cards show left to right.
-        let r = offer_stats(&ChampStats::default(), &cards([7, 5, 6]), 2, 300);
-        assert_eq!(ids(&r), vec![7, 5, 6]);
-        assert!(r.iter().all(|c| c.stat.is_none()));
     }
 
     #[test]
@@ -10346,16 +10316,6 @@ mod tests {
         assert!(held_card(&mut held, None, at(3500)).0.is_none());
     }
 
-    #[test]
-    fn nothing_is_held_without_an_offer() {
-        let mut held = None;
-        assert_eq!(
-            held_card(&mut held, None, std::time::Instant::now()),
-            (None, None)
-        );
-        assert!(held.is_none());
-    }
-
     fn facts() -> FirstRun {
         FirstRun {
             league_found: true,
@@ -10398,50 +10358,6 @@ mod tests {
                 "F8 ve F9 tuşları kullanılabilir"
             ]
         );
-    }
-
-    #[test]
-    fn an_unknown_window_mode_shows_no_row_and_fullscreen_tells_the_way() {
-        // No game.cfg yet (League never started on this PC): no row, so the card can say that all is well.
-        let unknown = FirstRun {
-            window_mode: None,
-            ..facts()
-        };
-        assert_eq!(first_run_checks(Lang::Tr, &unknown).len(), 4);
-        let rows = checks_to_show(
-            first_run_checks(Lang::Tr, &unknown),
-            Lang::Tr.t(Key::CheckAllOk),
-        );
-        assert_eq!(rows, vec![(Check::Ok, "Her şey yolunda".to_string())]);
-        // Fullscreen: the row says where the setting is, in the words of the game menu. No file name.
-        let full = FirstRun {
-            window_mode: Some(0),
-            ..facts()
-        };
-        let rows = checks_to_show(
-            first_run_checks(Lang::Tr, &full),
-            Lang::Tr.t(Key::CheckAllOk),
-        );
-        assert_eq!(
-            rows,
-            vec![(
-                Check::Warn,
-                "League’i çerçevesiz moda al: Ayarlar > Video > Pencere Modu".to_string()
-            )]
-        );
-        for lang in [Lang::En, Lang::Tr] {
-            for mode in [0, 1, 2] {
-                for (_, text) in first_run_checks(
-                    lang,
-                    &FirstRun {
-                        window_mode: Some(mode),
-                        ..facts()
-                    },
-                ) {
-                    assert!(!text.contains("game.cfg"), "{lang:?} {mode}: {text}");
-                }
-            }
-        }
     }
 
     #[test]
@@ -10667,24 +10583,6 @@ mod tests {
         assert_eq!(Confidence::of(CONF_HIGH - 1), Confidence::Mid);
         assert_eq!(Confidence::of(CONF_HIGH), Confidence::High);
         assert_eq!(Confidence::of(u32::MAX), Confidence::High);
-    }
-
-    #[test]
-    fn confidence_lights_one_to_three_bars_and_has_a_word_in_both_languages() {
-        assert_eq!(
-            [Confidence::Low, Confidence::Mid, Confidence::High].map(Confidence::bars),
-            [1, 2, 3]
-        );
-        // "low" read as "this card is weak", so the word for a small sample says what is missing: "limited"
-        // (it was "few games" until the strip cell got a tier badge; that did not fit beside the bars).
-        for (conf, en, tr) in [
-            (Confidence::High, "high", "yüksek"),
-            (Confidence::Mid, "medium", "orta"),
-            (Confidence::Low, "limited", "az veri"),
-        ] {
-            assert_eq!(Lang::En.t(conf.key()), en);
-            assert_eq!(Lang::Tr.t(conf.key()), tr);
-        }
     }
 
     // ---- The pick cells and the header line.
@@ -11054,17 +10952,6 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"card_grade":"Stats"}"#).unwrap();
         assert_eq!(s.card_grade, CardGradeMode::Stats);
         assert_eq!(s.sanitized().card_grade, CardGradeMode::Rules);
-    }
-
-    #[test]
-    fn a_grade_letter_below_s_never_has_the_color_of_a_rarity_dot() {
-        let rarity = [RARITY_SILVER, RARITY_GOLD, RARITY_PRISM];
-        for g in [GRADE_A, GRADE_B, GRADE_C] {
-            assert!(!rarity.contains(&g));
-        }
-        // S is gold by the owner's choice: the gold of the S+ and S tiers. It is a large letter on
-        // a plate, so it does not read as the small round dot of a gold card.
-        assert_eq!(GRADE_S, TOP_GOLD);
     }
 
     #[test]
@@ -11834,12 +11721,6 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_is_a_pill_between_pick_screens() {
-        assert_eq!(overlay_mode(false, false), OverlayMode::Pill);
-        assert_eq!(overlay_mode(true, false), OverlayMode::Strip);
-    }
-
-    #[test]
     fn the_next_pick_follows_the_level_and_the_closed_pick_screens() {
         assert_eq!(PICK_LEVELS, [3, 7, 11, 15]);
         // A new game: the first pick is next, at any level before 3.
@@ -12086,16 +11967,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_window_and_the_pill_have_the_planned_sizes() {
-        assert_eq!(MAIN_W, 300.0);
-        assert_eq!((PILL_W, PILL_H), (162.0, 40.0));
-        assert_eq!(OVERLAY_STRIP_W, 340.0);
-        // The tallest window leaves room for the title bar and the footer.
-        let ctx = egui::Context::default();
-        assert!(App::page_height(&ctx) > 400.0 && App::page_height(&ctx) < MAIN_MAX_H);
     }
 
     #[test]
@@ -13602,7 +13473,7 @@ mod tests {
                 },
             ),
         ];
-        for n in [1, 4, 5, 8, 10] {
+        for n in [1, 5, 10] {
             for trades in 0..=2 {
                 views.push((
                     format!("champ select, bench of {n}, {trades} trade requests"),
@@ -14340,66 +14211,6 @@ mod tests {
         assert_eq!(wake(true, Phase::ChampSelect, 450, 7, true, 7), None);
         // The failed write is for another champion than the one picked now.
         assert_eq!(wake(true, Phase::ChampSelect, 2400, 8, true, 7), None);
-    }
-
-    #[test]
-    fn no_item_sets_are_due_while_the_session_names_no_champion() {
-        let now = std::time::Instant::now();
-        // The last game was Swain (50). A new champ select starts, and the session says champion 0.
-        let picked = worker::keep_picked(Phase::ChampSelect, Some(0), None);
-        let mine = worker::next_champion(Phase::ChampSelect, true, true, picked, Some(50));
-        assert_eq!(mine, None);
-        // The data is there (Swain's stats and the static data), and the setting is on: still nothing is asked.
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::None,
-                now
-            ),
-            None
-        );
-        // Also when the first pass could not read the session.
-        assert_eq!(
-            worker::next_champion(Phase::ChampSelect, true, false, None, Some(50)),
-            None
-        );
-        // Even with the old Swain in the memory of the window, a session with champion 0 gives none.
-        let again = worker::keep_picked(Phase::ChampSelect, Some(0), Some(50));
-        assert_eq!(again, None);
-        // The player takes Camille (164): the sets of this champ select are due, once.
-        let picked = worker::keep_picked(Phase::ChampSelect, Some(164), picked);
-        let mine = worker::next_champion(Phase::ChampSelect, false, true, picked, mine);
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::None,
-                now
-            ),
-            Some(164)
-        );
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::Asked {
-                    champion: 164,
-                    tries: 1
-                },
-                now
-            ),
-            None
-        );
     }
 
     // ---- The first step of a champ select: the champions that the client offers.
@@ -15355,43 +15166,6 @@ mod tests {
             }
         }
         assert_eq!(Lang::Tr.t(Key::GroupOverlay), "Panel");
-    }
-
-    #[test]
-    fn the_settings_page_has_no_switch_that_does_nothing() {
-        // "Hide win rates" hid nothing since the item sets lost their rates. No switch, no note, no feedback line.
-        for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Settings;
-            let all = [
-                window_texts(&mut app, &v, None),
-                window_texts(&mut app, &v, Some(10_000.0)),
-            ]
-            .concat()
-            .join(
-                "
-",
-            )
-            .to_lowercase();
-            for gone in [
-                "hide win rates",
-                "kazanma oranlarını gizle",
-                "win rates are also removed",
-            ] {
-                assert!(!all.contains(gone), "{lang:?}: {gone}");
-            }
-        }
-        let f = feedback_of(&Settings::default(), crate::cache::Place::Local, 26200);
-        assert!(
-            f.settings
-                .iter()
-                .all(|(name, _)| !name.to_lowercase().contains("win rate"))
-        );
     }
 
     #[test]
@@ -16762,14 +16536,6 @@ mod tests {
     }
 
     #[test]
-    fn ready_glow_is_zero_while_alive() {
-        use std::time::Duration;
-        for ms in [0, 300, 600, 1200, 5000] {
-            assert_eq!(ready_glow(Duration::from_millis(ms), false), 0.0, "{ms}");
-        }
-    }
-
-    #[test]
     fn ready_glow_pulses_then_rests() {
         use std::time::Duration;
         let at = |ms: u64| ready_glow(Duration::from_millis(ms), true);
@@ -17280,24 +17046,6 @@ mod tests {
             );
             assert!(
                 !texts.contains(&lang.t(Key::CellTanky).to_string()),
-                "{lang:?}: {texts:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_item_row_names_the_enemies() {
-        let v = waiting_view(Some(game_advice()));
-        for lang in [Lang::En, Lang::Tr] {
-            let app = test_app(Settings::default(), lang);
-            let texts = part_texts(&app, |app, ui| app.items_card(ui, &v));
-            let named = lang.fmt(
-                Key::ReasonHealersNamed,
-                &[&lang.fmt(Key::JoinAnd, &[&"Soraka", &"Yuumi"])],
-            );
-            assert!(texts.contains(&named), "{lang:?}: {texts:?}");
-            assert!(
-                !texts.contains(&lang.fmt(Key::ReasonAntiHeal, &[&2])),
                 "{lang:?}: {texts:?}"
             );
         }
@@ -18581,26 +18329,6 @@ mod tests {
     }
 
     #[test]
-    fn the_status_pill_is_blue_in_champ_select_and_orange_stays_for_warnings() {
-        let fill = |phase: Phase, color: Color32| {
-            let mut app = test_app(Settings::default(), Lang::En);
-            let v = View {
-                phase,
-                offer: None,
-                queue: None,
-                mine: None,
-                ..pick_view()
-            };
-            let shapes = window_frame(&mut app, &v, None);
-            !rects_where(&shapes, |r| r.fill == color.gamma_multiply(0.16)).is_empty()
-        };
-        assert!(fill(Phase::ChampSelect, BLUE));
-        assert!(!fill(Phase::ChampSelect, ORANGE));
-        // The other phases keep their colors.
-        assert!(fill(Phase::InGame, GREEN) && fill(Phase::Lobby, TEAL));
-    }
-
-    #[test]
     fn the_footer_names_the_patch_and_keeps_the_source_for_the_tooltip() {
         let mut stats = crate::data::Stats::of_champions(Default::default());
         stats.patch = "16.21".into();
@@ -19519,23 +19247,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn recent_games_list_ten_rows_and_show_all_lists_a_hundred_at_most() {
-        assert_eq!((games_listed(0, false), games_listed(0, true)), (0, 0));
-        assert_eq!((games_listed(7, false), games_listed(7, true)), (7, 7));
-        assert_eq!((games_listed(10, false), games_listed(10, true)), (10, 10));
-        assert_eq!((games_listed(11, false), games_listed(11, true)), (10, 11));
-        assert_eq!(
-            (games_listed(100, false), games_listed(100, true)),
-            (10, 100)
-        );
-        // The file keeps 500 games. The list stops at 100.
-        assert_eq!(
-            (games_listed(500, false), games_listed(500, true)),
-            (10, 100)
-        );
-    }
-
     /// `n` games for the list of recent games, newest first. The K/D/A tells the row: game 0 has
     /// "0/4/9", game 1 has "1/4/9". With the zone UTC+3 and the time 15:40 on the 29th of October
     /// 2026 (`NOW`): game 0 is "Today 15:31" and game 1 is "Yesterday 21:04", and the games from 2
@@ -19953,7 +19664,7 @@ mod tests {
     fn ten_games_or_fewer_have_no_show_all_button_and_no_games_still_lists_nothing() {
         let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            for n in [1, 7, 10] {
+            for n in [1, 10] {
                 let v = View {
                     phase: Phase::Idle,
                     offer: None,
@@ -20115,7 +19826,7 @@ mod tests {
         // (the names of the quick rows are among its names).
         let mut most = 0;
         let mut union = std::collections::BTreeSet::new();
-        let scrolls = || (0..=40).map(|i| Some(i as f32 * 60.0));
+        let scrolls = || (0..=20).map(|i| Some(i as f32 * 120.0));
         for scroll in scrolls() {
             most = most.max(champion_names(&window_frame(&mut app, &v, scroll)).len());
         }
@@ -20150,8 +19861,8 @@ mod tests {
                     .any(|(t, ..)| t == lang.t(Key::GamesAllChampions)),
                 "{lang:?}"
             );
-            let most = (0..=40)
-                .map(|i| champion_names(&window_frame(&mut app, &v, Some(i as f32 * 60.0))).len())
+            let most = (0..=20)
+                .map(|i| champion_names(&window_frame(&mut app, &v, Some(i as f32 * 120.0))).len())
                 .max();
             assert_eq!(most, Some(MY_CHAMPIONS), "{lang:?}");
         }

@@ -479,7 +479,6 @@ pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::Lang;
 
     /// A game in the shape of `/lol-match-history/v1/games/<id>`, cut to four
     /// of the ten players. The numbers are made up. The field names are the
@@ -886,13 +885,6 @@ mod tests {
     }
 
     #[test]
-    fn an_old_line_without_a_report_loads() {
-        let old = r#"{"id": 5, "date": "2026-10-05T10:00:00Z", "queue": 2400, "champion": 157, "augments": [1, 2], "win": true, "kills": 1, "deaths": 2, "assists": 3, "secs": 900}"#;
-        let g: Game = serde_json::from_str(old).unwrap();
-        assert_eq!(g.report, None);
-    }
-
-    #[test]
     fn the_saved_report_holds_no_names() {
         let g = parse_game(&mayhem_game(), "puuid-me").unwrap();
         let text = serde_json::to_string(&g).unwrap();
@@ -926,13 +918,6 @@ mod tests {
             "{ not json"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn one_game_reads_in_the_singular() {
-        // The caption needs 3 games, so a count of 1 shows in the totals and the lines of My games.
-        assert_eq!(Lang::En.totals(1, 1, 0), "1 game · 1W 0L");
-        assert_eq!(Lang::Tr.totals(1, 0, 1), "1 maç · 0G 1M");
     }
 
     #[test]

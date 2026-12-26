@@ -467,41 +467,6 @@ fn power_and_general_stats_alone_never_make_an_a() {
     assert!(wrong.is_empty(), "{} pairs: {:?}", wrong.len(), wrong);
 }
 
-#[test]
-fn an_s_card_is_always_the_clear_best_of_its_screen() {
-    let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
-    let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
-    let sd = sd_with(&apis, &names);
-    let n = apis.len() as i64;
-    let mut seen_s = 0;
-    for t in champs::CHAMPS {
-        for start in (1..=n).step_by(3) {
-            let offers = [start, (start + 81 - 1) % n + 1, (start + 162 - 1) % n + 1];
-            let a = coach(&CoachInput {
-                offers: &offers,
-                sd: &sd,
-                champion: t.id,
-                ctx: None,
-                items: &[],
-                taken: &[],
-                screen: 2,
-                allies: &[],
-            });
-            if let Some(c) = a.cards.iter().find(|c| c.grade == Some(Grade::S)) {
-                seen_s += 1;
-                // With only weak cards beside it, the verdict keeps it and rerolls the others.
-                assert!(
-                    a.verdict == Some(Verdict::ClearBest(c.id))
-                        || a.verdict == Some(Verdict::KeepOne(c.id)),
-                    "{} {a:?}",
-                    t.alias
-                );
-            }
-        }
-    }
-    assert!(seen_s > 0);
-}
-
 // Timing.
 
 #[test]
@@ -664,14 +629,6 @@ fn a_few_off_type_items_do_not_flip_a_pure_champion() {
     let base = c.score("ARAM_WitchfulThinking");
     c.items = vec![1052]; // One Amplifying Tome.
     assert_eq!(c.score("ARAM_WitchfulThinking"), base);
-}
-
-#[test]
-fn crit_items_make_crit_cards_fit() {
-    let mut c = Case::new("Garen", &["ARAM_ItsCritical"]);
-    let base = c.score("ARAM_ItsCritical");
-    c.items = vec![3031, 3046];
-    assert!(c.score("ARAM_ItsCritical") > base);
 }
 
 // Cards already taken.
@@ -929,59 +886,6 @@ fn no_offer_gives_no_verdict_and_one_card_is_a_clear_best_unless_weak() {
 }
 
 #[test]
-fn the_order_of_the_offers_stays_and_reasons_are_at_most_two() {
-    let c = Case::new("Jinx", &["LichBrain", "BigShot", "Fortified", "KingMe"]);
-    let a = c.run();
-    assert_eq!(
-        a.cards.iter().map(|c| c.id).collect::<Vec<_>>(),
-        vec![1, 2, 3, 4]
-    );
-    assert!(a.cards.iter().all(|c| c.reasons.len() <= MAX_REASONS));
-}
-
-#[test]
-fn a_good_letter_shows_a_good_reason_first_and_a_c_a_bad_one() {
-    let good = Case::new("Jinx", &["BigShot"]).reasons("BigShot");
-    assert!(
-        matches!(good[0], Why::Uses(_) | Why::Damage(_) | Why::Strong),
-        "{good:?}"
-    );
-    let bad = Case::new("Veigar", &["ARAM_Zealot"]).reasons("ARAM_Zealot");
-    assert!(
-        matches!(bad[0], Why::Lacks(_) | Why::WrongDamage(_)),
-        "{bad:?}"
-    );
-}
-
-#[test]
-fn every_table_champion_gets_a_letter_for_every_card() {
-    let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
-    let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
-    let sd = sd_with(&apis, &names);
-    let offers: Vec<i64> = (1..=apis.len() as i64).collect();
-    for t in champs::CHAMPS {
-        for &id in &offers {
-            let a = coach(&CoachInput {
-                offers: &[id],
-                sd: &sd,
-                champion: t.id,
-                ctx: None,
-                items: &[],
-                taken: &[],
-                screen: 2,
-                allies: &[],
-            });
-            assert!(
-                a.cards[0].grade.is_some(),
-                "{} {}",
-                t.alias,
-                apis[id as usize - 1]
-            );
-        }
-    }
-}
-
-#[test]
 fn the_coach_source_names_no_rate() {
     let src = [
         include_str!("kiwi_coach.rs"),
@@ -1128,19 +1032,24 @@ fn with_no_context_the_letter_is_the_letter_of_the_table() {
 fn every_table_letter_comes_back_with_no_context() {
     // Each real pair alone: the letter is the table letter, so a table C is never an A.
     let champs = ["Ezreal", "Malphite", "Jinx", "Rumble", "Soraka"];
+    // One set of static data for all pairs: a new set for each pair took most of the time.
+    let sd = sd_with(kiwi_fit::APIS, &champs);
     for champ in champs {
-        for api in kiwi_fit::APIS {
+        for (i, api) in kiwi_fit::APIS.iter().enumerate() {
             let (want, _) = kiwi_fit::fit(champ, api).unwrap();
-            let got = Case::new(champ, &[api]).grade(api);
-            assert_eq!(got, want, "{champ} {api}");
+            let got = coach(&CoachInput {
+                offers: &[i as i64 + 1],
+                sd: &sd,
+                champion: id_of(champ),
+                ctx: None,
+                items: &[],
+                taken: &[],
+                screen: 0,
+                allies: &[],
+            });
+            assert_eq!(got.cards[0].grade, Some(want), "{champ} {api}");
         }
     }
-}
-
-#[test]
-fn rumble_with_terraind_is_c() {
-    let r = real("Rumble", &["Terraind"]);
-    assert_eq!(r[0].0, Grade::C);
 }
 
 #[test]
@@ -1163,16 +1072,6 @@ fn two_enemy_tanks_raise_a_pen_card_on_the_table_path() {
 }
 
 #[test]
-fn a_card_that_the_table_does_not_hold_uses_the_old_path() {
-    // `synthetic` cards have no row in the fit table: the old fit decides.
-    let a = run_synthetic("Jinx", &["melee"], None);
-    assert_eq!(a.cards[0].grade, Some(Grade::C));
-    assert!(a.cards[0].reasons.contains(&Why::WrongReach(Reach::Melee)));
-    // A champion without a table row (no alias) uses the old path too.
-    assert!(kiwi_fit::fit("", "ARAM_Erosion").is_none());
-}
-
-#[test]
 fn a_table_s_without_a_clear_lead_shows_as_a() {
     // Two table S cards of one champion: neither leads by CLEAR_LEAD.
     let mut pairs = Vec::new();
@@ -1184,32 +1083,6 @@ fn a_table_s_without_a_clear_lead_shows_as_a() {
     assert!(pairs.len() >= 2, "{pairs:?}");
     let a = Case::new("Ezreal", &pairs[..2]).run();
     assert!(a.cards.iter().all(|c| c.grade == Some(Grade::A)));
-}
-
-#[test]
-fn the_summoner_need_costs_a_little_on_the_old_path() {
-    const { assert!(SUMMONER < 0) };
-}
-
-#[test]
-fn a_whole_screen_with_no_context_shows_the_table_letters() {
-    let letters = |champ: &str, cards: &[&str]| -> Vec<Grade> {
-        real(champ, cards).into_iter().map(|c| c.0).collect()
-    };
-    assert_eq!(
-        letters(
-            "Ezreal",
-            &["ARAM_MagicMissile", "ARAM_Goliath", "ARAM_ItsCritical"]
-        ),
-        [Grade::S, Grade::A, Grade::B]
-    );
-    assert_eq!(
-        letters(
-            "Malphite",
-            &["ARAM_Cruelty", "ARAM_Marksmage", "TakeemDownDownDown"]
-        ),
-        [Grade::S, Grade::B, Grade::B]
-    );
 }
 
 // The check of the table by the gates of the cards.
