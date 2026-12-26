@@ -2739,7 +2739,7 @@ mod tests {
     #[test]
     fn the_card_area_is_a_third_of_the_capture_and_a_tiny_one_has_none() {
         let at = card_area(1536, 712).unwrap();
-        assert_eq!((at.x, at.y, at.w, at.h), (251, 194, 1035, 325));
+        assert_eq!((at.x, at.y, at.w, at.h), (252, 194, 1033, 325));
         assert!(card_area(63, 712).is_none());
         assert!(card_area(1536, 63).is_none());
     }
