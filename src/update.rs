@@ -10,9 +10,7 @@
 use crate::lcu::Phase;
 use serde_json::Value;
 
-/// The public repo, as "owner/name". The source folder holds the placeholder
-/// OWNER, and the export for GitHub (`launch\\github\\export.ps1`) puts the real
-/// owner in. While the placeholder stays, Hexsight sends no update request.
+/// The public repo, as "owner/name".
 pub const REPO: &str = "bard58/hexsight";
 
 /// How long Hexsight waits between two update requests.

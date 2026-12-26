@@ -33,14 +33,9 @@ const WAIT_GIVE_UP: Duration = Duration::from_secs(45);
 /// While picks are left, capture the screen this often even when no pick is
 /// due. A pick screen at an unexpected level is then still seen.
 ///
-/// This was 5 s while each heartbeat ran a full OCR read (about 200 ms on a
-/// frame without cards). Now a heartbeat capture first runs the cheap
-/// `ocr::cards_visible` check (about 5 us) and reads only when cards show, so
-/// the average cost per second goes down even at this faster rate. With c ms
-/// for a capture and 200 ms for a read: before, (c + 200) / 5 per second; now,
-/// c / 1.5 + 200 / 30 (the safety read below). That is lower for any capture
-/// under about 70 ms, and a 1080p capture takes a few ms. A late pick screen
-/// is seen after 1.5 s at most, not 5 s.
+/// A heartbeat capture first runs the cheap `ocr::cards_visible` check (about
+/// 5 us) and does the 200 ms read only when cards show or `FULL_READ_EVERY` is
+/// due. A late pick screen is seen after 1.5 s at most.
 const HEARTBEAT: Duration = Duration::from_millis(1500);
 
 /// The heartbeat after the last normal pick screen (`Picks::Finished`). A game has four
@@ -58,14 +53,11 @@ const FULL_READ_EVERY: Duration = Duration::from_secs(30);
 /// The real read costs about 90 ms: under 1 % of one core at this rate.
 const SIG_REUSE_MAX: Duration = Duration::from_secs(10);
 
-/// Pause after a scan while cards show. 600 ms is the old rate. After a scan
-/// that the signature answered (the band did not change), the next scan costs
-/// only a capture and a signature (about 5 ms, not 95 ms), so the pause halves
-/// to 300 ms and a reroll shows 300 ms sooner. Numbers, with a 5 ms capture
-/// and a 90 ms read: before, 95 / (600 + 95) = 13.7 % of one core while cards
-/// show. After a read the pause stays 600 ms, so a band that changes all the
-/// time (an animation) costs the same as before. A steady band costs
-/// 5.3 / 305 = 1.7 % per scan, and 2.5 % over 10 s with the forced read.
+/// Pause after a scan while cards show. With a 5 ms capture and a 90 ms read, a
+/// scan that reads costs 13.7 % of one core at 600 ms. After a scan that the
+/// signature answered (the band did not change), the next scan costs about 5 ms,
+/// so the pause is 300 ms: 1.7 % per scan, and 2.5 % over 10 s with the forced
+/// read. A band that changes all the time (an animation) keeps 600 ms.
 const CARDS_PAUSE: Duration = Duration::from_millis(600);
 const CARDS_PAUSE_STEADY: Duration = Duration::from_millis(300);
 
@@ -149,7 +141,7 @@ pub struct Offer {
     /// Offered augments, left to right: the id and the place of the title line
     /// of the card (fractions of the captured area, 0 to 1).
     pub cards: Vec<Card>,
-    /// Pick screen number in this game (1..=4).
+    /// Pick screen number in this game (1..=`MAX_PICKS`).
     pub screen: usize,
     /// Where the scan read the cards, in screen pixels. The badges on the cards
     /// need it. `None` when the scan did not read the game window.
@@ -416,7 +408,7 @@ pub struct Shared {
     /// game then does not write the file again.
     pub history_ready: bool,
     /// The history thread reads the match list now (or waits to try again).
-    /// My games says "Reading your last 20 gamesâ€¦" while this is true and the list is empty.
+    /// My games shows `Key::GamesImporting` while this is true and the list is empty.
     pub importing: bool,
     /// The League install folder is known (the client runs, or a known place has it).
     pub league_found: bool,
@@ -1137,7 +1129,8 @@ fn download_exe(
 }
 
 /// The steps of the update. On `Ok` the new exe runs, and `update_quit` tells the window
-/// to end this process. On `Err` the old exe is in place and the download is gone.
+/// to end this process. On `Err` the old exe is in place and the download is gone, except for
+/// `RollbackFailed`, which names the path of the old exe.
 fn try_update(shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(), update::UpdateError> {
     use update::UpdateError as E;
     update_guard(shared)?;
@@ -2478,7 +2471,7 @@ fn history_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<His
                 ),
             };
             if done || t.tries >= limit {
-                // The sync is over (it worked, or it gave up): My games stops saying "Readingâ€¦".
+                // The sync is over (it worked, or it gave up): My games stops saying "Checking…".
                 if matches!(todo.remove(i).job, HistoryJob::Sync) {
                     shared.lock().unwrap().importing = false;
                     ctx.request_repaint();
@@ -2797,7 +2790,6 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                     s.ocr_note = None;
                 }
             } else if picks.showing() {
-                // Cards gone: the player picked. Two misses avoid flicker.
                 let (next, fx) = picks.step(PickEvent::NoCards);
                 picks = next;
                 if fx.closed {
@@ -3062,7 +3054,6 @@ impl PickState {
         }
     }
 
-    /// Do cards show?
     fn showing(&self) -> bool {
         matches!(self.picks, Picks::Showing { .. })
     }

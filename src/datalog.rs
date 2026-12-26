@@ -1,6 +1,7 @@
 //! A small log of the data downloads that failed: `hexsight.log` in the data
 //! folder. One line for each failure: the UTC time, the host and the path of the
 //! URL, the reason (an HTTP status or an error kind), and the bytes that came.
+//! The League Client connection lines go here too: a time and a text.
 //! It holds no player data: the URLs of Hexsight carry only the patch, the
 //! client language and champion ids, and the line drops a query and a login.
 //! At `MAX_BYTES` the file moves to `hexsight.log.1` (an older one goes), so the

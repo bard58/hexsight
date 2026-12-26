@@ -73,8 +73,8 @@ pub fn click_due(update_found: bool) -> bool {
     true
 }
 
-/// True when `url` is on exactly this origin: the origin, then a `/` and a path. A user
-/// name, another port or a longer host name does not match.
+/// True when `url` is on exactly this origin: the origin alone, or the origin and then `/`,
+/// `?` or `#`. A user name, another port or a longer host name does not match.
 pub fn url_on_origin(url: &str, origin: &str) -> bool {
     if url.chars().any(|c| c.is_control() || c == ' ' || c == '\\') {
         return false;

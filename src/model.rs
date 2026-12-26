@@ -9,8 +9,6 @@ pub struct Augment {
     pub name_en: String,
     pub icon: String,
     /// The `augmentNameId` of the data, for example "ARAM_Multishot".
-    /// Read by the grade rules of a later step.
-    #[allow(dead_code)]
     pub api: String,
     pub rarity: Rarity,
     /// A quest card.

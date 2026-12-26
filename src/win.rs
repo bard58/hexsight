@@ -324,7 +324,6 @@ pub fn wait_for_exit(pid: u32, timeout: std::time::Duration) -> bool {
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// The name of our Run value.
 const RUN_VALUE: &str = "Hexsight";
 
 /// The Run value of the app before it became Hexsight. Legacy name, keep it.

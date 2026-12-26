@@ -409,7 +409,7 @@ fn log_failure(url: &str, f: &Failure) {
     let _ = (url, f);
 }
 
-/// `get_checked` with the cache folder and the forced refresh as arguments.
+/// `get_checked` with the cache folder as an argument, and without the data log.
 /// The tests give a temp folder, so they never touch the real cache.
 fn get_in(
     folder: &Path,

@@ -197,7 +197,6 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport,
-        // Repaint only on events. The worker wakes the UI when data changes.
         run_and_return: false,
         ..Default::default()
     };

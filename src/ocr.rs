@@ -608,7 +608,7 @@ fn shrink_to_fit(bgra: &[u8], w: u32, h: u32, max: u32) -> Option<(Vec<u8>, u32,
 }
 
 // ---------------------------------------------------------------------------
-// Own windows and saved scans. Pure functions, unit tested below.
+// Own windows and saved scans. Unit tested below.
 
 /// Screen pixel of the center of a line in a capture.
 fn line_pixel(l: &Line, crop: Crop) -> (i32, i32) {
