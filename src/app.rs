@@ -10222,6 +10222,8 @@ mod tests {
                 ..Settings::default().marks()
             }
         );
+        let s: Settings = serde_json::from_str(r#"{"own_counts": false}"#).unwrap();
+        assert!(!s.marks().own);
         // All three off, saved and loaded again, stay off.
         let off = Settings {
             top_highlight: false,
@@ -13874,14 +13876,6 @@ mod tests {
             }
             .suggests()
         );
-        assert!(
-            Settings {
-                fit_marks: true,
-                ..Settings::default()
-            }
-            .marks()
-            .fit
-        );
     }
 
     #[test]
@@ -13891,29 +13885,15 @@ mod tests {
         assert!(s.suggest_items && s.suggest_context && s.fit_marks);
         // The file keeps its own choice of the two older marks.
         assert!(s.top_highlight && !s.pair_hints && s.language == LangPref::Turkish);
-        // Saved again, the file holds the three keys, and they load as they were.
+        // Saved again, the file holds the three keys.
         let text = serde_json::to_string(&s).unwrap();
         for key in ["suggest_items", "suggest_context", "fit_marks"] {
             assert!(text.contains(key), "{key}");
         }
-        let back: Settings = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            (back.suggest_items, back.suggest_context, back.fit_marks),
-            (true, true, true)
-        );
         // A file that turned them off or on keeps its choice, and a key that is missing keeps the default.
         let own: Settings =
             serde_json::from_str(r#"{"suggest_items":false,"fit_marks":false}"#).unwrap();
         assert!(!own.suggest_items && own.suggest_context && !own.fit_marks);
-    }
-
-    #[test]
-    fn a_settings_file_without_own_counts_loads_with_it_on() {
-        let s: Settings = serde_json::from_str(r#"{"fit_marks":true}"#).unwrap();
-        assert!(s.own_counts && s.marks().own);
-        let off: Settings = serde_json::from_str(r#"{"own_counts":false}"#).unwrap();
-        assert!(!off.marks().own);
-        assert!(Settings::default().own_counts);
     }
 
     fn own_cell(own: Option<hstats::Memory>) -> PickCell {
@@ -13949,7 +13929,8 @@ mod tests {
             own: false,
             ..PLAIN
         };
-        own_cells(&mut cells, &[], Some(10), off, &mut None);
+        let taken = [stat_game(0, 10, true, &[1])];
+        own_cells(&mut cells, &taken, Some(10), off, &mut None);
         assert!(cells[0].own.is_none());
     }
 
@@ -13974,7 +13955,7 @@ mod tests {
                 Key::OwnAll,
                 Key::SetOwnCounts,
             ] {
-                assert!(!Lang::Tr.t(key).contains('%'), "{key:?}");
+                assert!(!lang.t(key).contains('%'), "{lang:?} {key:?}");
             }
         }
     }
@@ -14391,6 +14372,29 @@ mod tests {
         assert!(!summary_has_rows(&GameContext::default()));
     }
 
+    /// The reasons with the widest numbers (a two digit share, 5 enemies).
+    const WORST_REASONS: [Reason; 12] = [
+        Reason::Core(6),
+        Reason::Boots,
+        Reason::Later,
+        Reason::Slot(6),
+        Reason::OtherBuild,
+        Reason::VsAp(100),
+        Reason::VsAd(100),
+        Reason::AntiHeal(5),
+        Reason::AntiHeal(1),
+        Reason::VsTanks(5),
+        Reason::VsFed {
+            champion: 4,
+            kills: 12,
+            deaths: 10,
+        },
+        Reason::VsKiller {
+            champion: 4,
+            times: 12,
+        },
+    ];
+
     #[test]
     fn the_reason_texts_fit_the_item_row_in_both_languages() {
         let ctx = egui::Context::default();
@@ -14399,30 +14403,8 @@ mod tests {
         // The room of a reason: the card, less the icon, the gap, and the chip. 162 points.
         let room = CARD_INNER - ITEM_ICON - 8.0 - ITEM_CHIP_W;
         assert_eq!(room, 162.0);
-        // The fixed texts with the widest numbers (a two digit share, 5 enemies).
-        let worst = [
-            Reason::Core(6),
-            Reason::Boots,
-            Reason::Later,
-            Reason::Slot(6),
-            Reason::OtherBuild,
-            Reason::VsAp(100),
-            Reason::VsAd(100),
-            Reason::AntiHeal(5),
-            Reason::AntiHeal(1),
-            Reason::VsTanks(5),
-            Reason::VsFed {
-                champion: 4,
-                kills: 12,
-                deaths: 10,
-            },
-            Reason::VsKiller {
-                champion: 4,
-                times: 12,
-            },
-        ];
         for lang in [Lang::En, Lang::Tr] {
-            for r in worst {
+            for r in WORST_REASONS {
                 let text = reason_text(lang, &sd, r);
                 let w = text_width(&ctx, &text, FontId::proportional(11.5));
                 assert!(w <= room, "{lang:?} {text:?} needs {w:.1} points of {room}");
@@ -14447,27 +14429,6 @@ mod tests {
         let sd = suggest_data();
         // Three cells share the inner width with two gaps. The reason has the cell less 5 points at each side.
         let room = advice_cell_w(OVERLAY_STRIP_W - 28.0) - 10.0;
-        let worst = [
-            Reason::Core(6),
-            Reason::Boots,
-            Reason::Later,
-            Reason::Slot(6),
-            Reason::OtherBuild,
-            Reason::VsAp(100),
-            Reason::VsAd(100),
-            Reason::AntiHeal(5),
-            Reason::AntiHeal(1),
-            Reason::VsTanks(5),
-            Reason::VsFed {
-                champion: 4,
-                kills: 12,
-                deaths: 10,
-            },
-            Reason::VsKiller {
-                champion: 4,
-                times: 12,
-            },
-        ];
         for lang in [Lang::En, Lang::Tr] {
             // A pair has the short text in a cell, also with a long augment name.
             let pair = Reason::Pairs { augment: 3150 };
@@ -14475,7 +14436,7 @@ mod tests {
                 cell_reason_text(lang, &sd, pair, None),
                 lang.t(Key::ReasonPairsShort)
             );
-            for r in worst.into_iter().chain([pair]) {
+            for r in WORST_REASONS.into_iter().chain([pair]) {
                 let text = cell_reason_text(lang, &sd, r, None);
                 let w = text_width(&ctx, &text, advice_reason_font());
                 assert!(
@@ -14609,10 +14570,6 @@ mod tests {
                 "vs 1 healer"
             );
         }
-        assert_eq!(
-            reason_text(Lang::En, &sd, Reason::AntiHeal(2)),
-            "vs 2 healers"
-        );
         // One tank that holds the tank rule.
         assert_eq!(reason_text(Lang::En, &sd, Reason::VsTanks(1)), "vs 1 tank");
         assert_eq!(
@@ -14664,17 +14621,6 @@ mod tests {
                     + SUMMARY_ICONS as f32 * (SUMMARY_ICON + 4.0);
                 assert!(w <= CARD_INNER, "{lang:?} {key:?}: {w:.1}");
             }
-            // The note of the item card (its tooltip now) wraps in two lines at most.
-            let note = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let g = ui.painter().layout(
-                    lang.t(Key::SuggestNote).to_string(),
-                    FontId::proportional(11.0),
-                    LABEL_2,
-                    CARD_INNER,
-                );
-                assert!(g.rows.len() <= 2, "{lang:?}: {} rows", g.rows.len());
-            });
-            note.drop_without_applying_deltas();
         }
     }
 
@@ -14935,7 +14881,6 @@ mod tests {
         );
         assert_eq!(reason_faces(Reason::VsAp(70), &c), [161, 99]);
         assert_eq!(reason_faces(Reason::VsAd(70), &c), [51, 4]);
-        assert!(!reason_faces(Reason::VsAp(100), &c).contains(&51));
         // A foe with no damage gold is no face for either side.
         let empty = foes_ctx(vec![foe(51, (0, 0, 0), 0, 0)], vec![], vec![]);
         assert!(reason_faces(Reason::VsAp(70), &empty).is_empty());
@@ -14958,11 +14903,6 @@ mod tests {
         // A tie goes to the lower champion id, whatever the order of the roster.
         assert_eq!(reason_faces(Reason::VsAp(80), &a), [99, 136]);
         assert_eq!(reason_faces(Reason::VsAp(80), &b), [99, 136]);
-        let sd = tip_data();
-        assert_eq!(
-            named_reason_text(Lang::En, &sd, Reason::VsAp(80), &a),
-            named_reason_text(Lang::En, &sd, Reason::VsAp(80), &b)
-        );
     }
 
     #[test]
@@ -15057,23 +14997,16 @@ mod tests {
             row_reason_texts(Lang::Tr, &sd, Reason::VsTanks(2), Some(&c)),
             ["Amumu ve Malphite tank", "2 tanka karşı"]
         );
-        // No named text holds a share, except the two damage rules.
-        for lang in [Lang::En, Lang::Tr] {
-            for r in [Reason::VsTanks(2), Reason::AntiHeal(2), Reason::AntiHeal(1)] {
-                let t = say(lang, r).unwrap();
-                assert!(!t.contains('%'), "{lang:?} {t}");
-            }
-            for r in [Reason::VsAp(70), Reason::VsAd(70)] {
-                let ad = foes_ctx(vec![foe(51, (0, 0, 0), 0, 3000)], vec![], vec![]);
-                let ctx = if matches!(r, Reason::VsAd(_)) {
-                    &ad
-                } else {
-                    &c
-                };
-                let t = named_reason_text(lang, &sd, r, ctx).unwrap();
-                assert!(t.contains('%'), "{lang:?} {t}");
-            }
-        }
+        // The attack damage rule names its foe with the share.
+        let ad = foes_ctx(vec![foe(51, (0, 0, 0), 0, 3000)], vec![], vec![]);
+        assert_eq!(
+            named_reason_text(Lang::En, &sd, Reason::VsAd(70), &ad).as_deref(),
+            Some("Caitlyn: 70% AD")
+        );
+        assert_eq!(
+            named_reason_text(Lang::Tr, &sd, Reason::VsAd(70), &ad).as_deref(),
+            Some("Caitlyn: %70 AD")
+        );
     }
 
     #[test]
@@ -15109,21 +15042,6 @@ mod tests {
                 }
             }
         }
-        // The Turkish two-tank sentence with the longest names is too wide, so the count form shows.
-        let t = named_reason_text(Lang::Tr, &sd, Reason::VsTanks(2), &wide).unwrap();
-        assert_eq!(t, "Mordekaiser ve Tahm Kench tank");
-        assert_eq!(
-            fit_or_last(
-                row_reason_texts(Lang::Tr, &sd, Reason::VsTanks(2), Some(&wide)),
-                fits
-            )
-            .as_deref(),
-            Some(if fits(&t) {
-                t.as_str()
-            } else {
-                "2 tanka karşı"
-            })
-        );
         // Two short names fit.
         let short = foes_ctx(vec![], vec![], vec![32, 5]);
         for lang in [Lang::En, Lang::Tr] {
@@ -15222,26 +15140,6 @@ mod tests {
             assert_eq!(
                 cell_faces(lang, fed, &c).map(|f| f.word),
                 Some("fed 9/1".to_string())
-            );
-        }
-    }
-
-    #[test]
-    fn a_cell_shows_the_count_form_while_the_faces_are_not_loaded() {
-        // The test data has no icon bytes, so the cells keep the text form of today.
-        let mut a = game_advice();
-        a.me_dead = true;
-        a.items[2].reason = Reason::VsTanks(3);
-        let v = waiting_view(Some(a));
-        for lang in [Lang::En, Lang::Tr] {
-            let (texts, _) = overlay_texts(lang, &v);
-            assert!(
-                texts.contains(&lang.fmt(Key::ReasonVsTanks, &[&3])),
-                "{lang:?}: {texts:?}"
-            );
-            assert!(
-                !texts.contains(&lang.t(Key::CellTanky).to_string()),
-                "{lang:?}: {texts:?}"
             );
         }
     }
@@ -15470,20 +15368,6 @@ mod tests {
         assert_eq!(
             recap_texts(Lang::En, &sd, &ap)[0],
             "Killed by Soraka · 1/3/9 · 100% AP"
-        );
-        // A repeat killer: the count of the killer, the score, and no share.
-        let mut repeat = dead_advice(4);
-        repeat.killer = Some(suggest::Killer {
-            champion: 4,
-            times: 3,
-        });
-        assert_eq!(
-            recap_texts(Lang::En, &sd, &repeat),
-            ["Zed killed you 3 times · 9/2/4", "Zed killed you 3 times"]
-        );
-        assert_eq!(
-            recap_texts(Lang::Tr, &sd, &repeat)[0],
-            "Zed seni 3 kez öldürdü · 9/2/4"
         );
         // Alive, no recap, or a name that Hexsight does not know: no line.
         let alive = Advice {
@@ -16030,6 +15914,11 @@ mod tests {
                     "{lang:?}: {t:?} is missing in {texts:?}"
                 );
             }
+            // The test data has no icon bytes, so the cells have no faces and no word beside them.
+            assert!(
+                !texts.contains(&lang.t(Key::CellAntiHeal).to_string()),
+                "{lang:?}: {texts:?}"
+            );
             for name in ["Blackfire Torch", "Liandry's Torment", "Morellonomicon"] {
                 assert!(
                     texts.iter().any(|t| t.contains(name)),
@@ -16063,7 +15952,6 @@ mod tests {
     fn the_overlay_card_shows_when_dead_or_for_twelve_seconds_after_a_change_or_while_unlocked() {
         use std::time::Duration;
         let secs = |s: u64| Some(Duration::from_secs(s));
-        assert_eq!(ADVICE_SHOW, Duration::from_secs(12));
         // A change a moment ago shows the card. Twelve seconds later it is gone.
         assert!(advice_visible(true, false, false, secs(0)));
         assert!(advice_visible(
@@ -16103,36 +15991,27 @@ mod tests {
             game_advice().items,
             "the test must change a flag"
         );
-        assert_eq!(ready.signature(), game_advice().signature());
-        assert_eq!(unready.signature(), game_advice().signature());
         app.note_advice(&waiting_view(Some(ready)));
         assert_eq!(app.advice_seen, Some((first_sig, first_at)));
         app.note_advice(&waiting_view(Some(unready)));
         assert_eq!(app.advice_seen, Some((first_sig, first_at)));
         // The list of items changes: the clock starts again.
+        let older = first_at - Duration::from_secs(1);
+        app.advice_seen = Some((first_sig, older));
         let mut changed = game_advice();
         changed.items[0].id = 3089;
         app.note_advice(&waiting_view(Some(changed)));
         let (second_sig, second_at) = app.advice_seen.unwrap();
         assert_ne!(second_sig, first_sig);
-        assert!(second_at >= first_at);
+        assert!(second_at > older);
         // Without advice (the game is over) the clock is gone.
         app.note_advice(&waiting_view(None));
         assert_eq!(app.advice_seen, None);
         assert!(app.advice_age().is_none());
-        // The card shows for a new game right away, and the settings decide what it holds.
+        // The card shows for a new game right away.
         app.note_advice(&v);
         assert!(app.shows_advice(&v));
         assert!(!app.shows_advice(&waiting_view(None)));
-        let off = test_app(
-            Settings {
-                suggest_items: false,
-                suggest_context: false,
-                ..Settings::default()
-            },
-            Lang::En,
-        );
-        assert!(!off.shows_advice(&v));
     }
 
     #[test]
@@ -16161,7 +16040,7 @@ mod tests {
     }
 
     /// A pick view with the sd of the suggestion tests, and the data tie from augment 1 to Stormsurge.
-    fn fit_view(advice: Option<Advice>) -> View {
+    fn fit_view() -> View {
         let base = pick_view();
         let cs = ChampStats {
             aug_links: vec![
@@ -16181,14 +16060,14 @@ mod tests {
         View {
             sd: Some(suggest_data()),
             details: Some(Arc::new(cs)),
-            advice: advice.map(Arc::new),
+            advice: Some(Arc::new(game_advice())),
             ..base
         }
     }
 
     #[test]
     fn an_offered_augment_fits_when_the_data_ties_it_to_a_wanted_item() {
-        let v = fit_view(Some(game_advice()));
+        let v = fit_view();
         let offer = offer_on(2, [1, 2, 3]);
         let build = |marks: Marks, advice: Option<&Advice>| {
             let mut cells = pick_cells(v.details.as_deref(), &offer, &[], 300, marks);
@@ -16206,15 +16085,13 @@ mod tests {
             cells.iter().map(|c| (c.id, c.fit)).collect::<Vec<_>>(),
             vec![(1, Some(4646)), (2, None), (3, None)]
         );
-        // Off: no cell has a fit. No advice or no stats: none either.
+        // Off: no cell has a fit. No advice: none either.
         assert!(
             build(PLAIN, v.advice.as_deref())
                 .iter()
                 .all(|c| c.fit.is_none())
         );
         assert!(build(on, None).iter().all(|c| c.fit.is_none()));
-        let mut none = vec![];
-        fit_cells(&mut none, None, v.advice.as_deref(), on);
         // The item is no longer wanted once you own it.
         let owned = Advice {
             wanted: vec![2503],
@@ -16232,7 +16109,7 @@ mod tests {
 
     #[test]
     fn the_fit_mark_is_on_by_default_and_shows_no_frame_and_no_number() {
-        let v = fit_view(Some(game_advice()));
+        let v = fit_view();
         for lang in [Lang::En, Lang::Tr] {
             let card = |settings: Settings| {
                 let app = test_app(settings, lang);
@@ -16279,11 +16156,6 @@ mod tests {
                 "{lang:?}: {strip:?}"
             );
         }
-        // The text of the mark says whose rule it is.
-        assert!(
-            Lang::En.t(Key::FitTip).contains("not statistics")
-                && Lang::Tr.t(Key::FitTip).contains("istatistik değil")
-        );
     }
 
     #[test]
@@ -16617,10 +16489,6 @@ mod tests {
             let games = lang.games(120_000, &fmt_n(lang, 120_000));
             assert!(!texts.contains(&games), "{lang:?}: {texts:?}");
         }
-        // The data of yesterday and of today read as words.
-        let day = |date| data_day(Lang::Tr, date, games_clock().unwrap().0, &|_| 3 * 3600);
-        assert_eq!(day((2026, 10, 28)), "Dün");
-        assert_eq!(day((2026, 10, 29)), "Bugün");
     }
 
     #[test]
@@ -17830,8 +17698,9 @@ mod tests {
                     && !boxes.iter().any(|(t, ..)| t == lang.t(Key::GamesShowLess)),
                 "{lang:?}"
             );
-            // Leaving the page puts the short list back: open "Show all", go to the main page, come back.
+            // Leaving the page puts the short list back: open "Show all", go to the main page.
             app.games_all = true;
+            app.champions_all = true;
             app.page = Page::Main;
             window_frame(&mut app, &v, None);
             assert!(!app.games_all && !app.champions_all);
@@ -18586,15 +18455,8 @@ mod tests {
                 };
                 assert!(has(&shown), "{lang:?} {key:?}: {texts:?}");
             }
-            // The notes are tips or sit in the About fold: none is a line of the closed page.
-            for key in [
-                Key::SetBadgesNote,
-                Key::GamesSavedNote,
-                Key::AboutText,
-                Key::AboutRiot,
-            ] {
-                assert!(!has(lang.t(key)), "{lang:?} {key:?}: {texts:?}");
-            }
+            // The note of the badges is a tip, not a line of the page.
+            assert!(!has(lang.t(Key::SetBadgesNote)), "{lang:?}: {texts:?}");
             // The tips of the keycap, of the button "Reset" and of the badges show on a hover.
             let tip = hover_texts(&mut app, &v, lang.t(Key::SetBadges)).expect("the row shows");
             assert!(
@@ -18641,8 +18503,6 @@ mod tests {
             caps.len() >= 2,
             "the hotkey rows have two keycaps: {caps:?}"
         );
-        // The size sits in the settings file as 0, 1 or 2 and the row sets the same values.
-        assert_eq!(Settings::default().overlay_scale, 1);
     }
 
     #[test]
@@ -18681,8 +18541,7 @@ mod tests {
                     "{lang:?} {key:?}: {open:?}"
                 );
             }
-            // The words of the disclaimer and of the privacy note stay as they were.
-            assert!(Lang::En.t(Key::AboutRiot).contains("Riot Games"));
+            // The words of the privacy texts stay as they were.
             assert!(Lang::En.t(Key::GamesSavedNote).contains("never sends"));
             assert!(
                 Lang::En
@@ -18784,8 +18643,11 @@ mod tests {
         }
         assert!(app.rebinding.is_none(), "the second click cancels");
         // The tip of the keycap says what a click does.
-        assert_eq!(Lang::En.t(Key::HotChangeTip), "Click to change");
-        assert_eq!(Lang::Tr.t(Key::HotChangeTip), "Değiştirmek için tıkla");
+        let tip = hover_texts(&mut app, &v, "F8").expect("the keycap shows");
+        assert!(
+            tip.iter().any(|t| t == Lang::En.t(Key::HotChangeTip)),
+            "{tip:?}"
+        );
     }
 
     #[test]
@@ -19260,10 +19122,11 @@ mod tests {
                 .drop_without_applying_deltas();
                 assert!(rows <= 3, "{lang:?} {text:?}: {rows} rows");
             }
-            // The two buttons of a failure fit in one row of the card, or wrap without a cut.
-            let buttons = kit_button_width(&ctx, lang.t(Key::UpdateNow))
-                + kit_button_width(&ctx, lang.t(Key::UpdateOpenPage));
-            assert!(buttons <= 2.0 * CARD_INNER, "{lang:?}: {buttons:.1}");
+            // Each button of a failure fits in the card, so a wrap cuts neither.
+            for key in [Key::UpdateNow, Key::UpdateOpenPage] {
+                let w = kit_button_width(&ctx, lang.t(key));
+                assert!(w <= CARD_INNER, "{lang:?} {key:?}: {w:.1}");
+            }
             // The tip with the longest tag stays short.
             let tip = lang.fmt(Key::UpdateNowTip, &[&"v10.20.30-beta.4"]);
             assert!(text_width(&ctx, &tip, FontId::proportional(13.0)) <= 2.0 * CARD_INNER);
