@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 /// The start of the name of every file we write.
 const SET_PREFIX: &str = "Hexsight";
 
-/// The name of the file for the build at `index`.
 fn file_name(index: usize) -> String {
     format!("{SET_PREFIX}-{index}.json")
 }
@@ -138,10 +137,7 @@ pub fn set_json(
     };
     let start_ids = known(&build.starters);
     let mut alt_ids = known(&build.starters_alt);
-    let (mut a, mut b) = (alt_ids.clone(), start_ids.clone());
-    a.sort_unstable();
-    b.sort_unstable();
-    if a == b {
+    if crate::data::same_items(&alt_ids, &start_ids) {
         alt_ids.clear();
     }
     let boots_title = lang.t(if build.boots_skipped {

@@ -68,20 +68,7 @@ fn u(v: &Value) -> u32 {
 /// Name and icon of each entry, by id. `None` when the file did not download.
 fn icon_list(agent: &ureq::Agent, url: &str, force: bool) -> Option<HashMap<i64, Item>> {
     let v = cache::get_json(agent, url, DAY, force)?;
-    let mut out = HashMap::new();
-    for x in arr(&v) {
-        if let Some(id) = x["id"].as_i64() {
-            let name = x["name"].as_str().unwrap_or("").to_string();
-            out.insert(
-                id,
-                Item {
-                    name,
-                    icon: asset_url(x["iconPath"].as_str().unwrap_or("")),
-                },
-            );
-        }
-    }
-    Some(out)
+    Some(parse_items(&v).0)
 }
 
 /// The champions of `champion-summary.json`, by id. The list also has copies
@@ -219,18 +206,20 @@ pub fn load_static(
     .ok_or(LoadError::Download(Key::FileAugmentList))?;
     // Names in the client language are required. English names cannot match the
     // text that OCR reads from a localized card, so a failed download is an error.
+    let downloaded;
     let local = if loc == "default" {
-        english.clone()
+        &english
     } else {
-        cache::get_json(
+        downloaded = cache::get_json(
             agent,
             &format!("{CDRAGON}/{loc}/v1/cherry-augments.json"),
             DAY,
             force,
         )
-        .ok_or_else(|| LoadError::Names(loc.clone()))?
+        .ok_or_else(|| LoadError::Names(loc.clone()))?;
+        &downloaded
     };
-    out.augments = parse_augments(&english, &local, &kiwi_names);
+    out.augments = parse_augments(&english, local, &kiwi_names);
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
     let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
@@ -441,11 +430,14 @@ impl Stats {
                 );
             }
         }
-        let hex = table.as_object().map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| Some((k.parse::<i64>().ok()?, v.clone())))
-                .collect()
-        });
+        let hex = match table {
+            Value::Object(m) => Some(
+                m.into_iter()
+                    .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
+                    .collect(),
+            ),
+            _ => None,
+        };
         Ok(Stats {
             patch: latest["patch"].as_str().unwrap_or("?").into(),
             matches: latest["matches"].as_u64().unwrap_or(0),
@@ -572,7 +564,7 @@ const PROFILE_MIN_GAMES: u32 = 1000;
 const NO_BOOTS_SHARE: f64 = 0.5;
 
 /// True when two item lists hold the same items, whatever the order.
-fn same_items(a: &[i64], b: &[i64]) -> bool {
+pub(crate) fn same_items(a: &[i64], b: &[i64]) -> bool {
     let (mut a, mut b) = (a.to_vec(), b.to_vec());
     a.sort_unstable();
     b.sort_unstable();
@@ -619,10 +611,9 @@ fn kit_skills(v: &Value) -> String {
 fn kit_spells(v: &Value) -> Vec<SpellPair> {
     arr(v)
         .filter_map(|row| {
-            let ids: Vec<i64> = arr(&row["spells"])
-                .filter_map(|s| s["id"].as_i64())
-                .collect();
-            let [a, b] = ids[..] else { return None };
+            let [a, b] = ids(&row["spells"])[..] else {
+                return None;
+            };
             if a <= 0 || b <= 0 || a == b {
                 return None;
             }

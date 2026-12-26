@@ -341,7 +341,6 @@ table! {
     // The marks of the cards (the top tier, the pairs and the fit) and the badges are on by default. Each has its own switch.
     SetTopHighlight = "Highlight top-tier cards", "En üst kademeyi vurgula";
     SetPairHints = "Show pair hints", "Eşleşme ipuçlarını göster";
-    // The English texts say "overlay" (the Turkish ones say "panel").
     SetHideInCaptures = "Hide from recordings", "Kayıtlarda paneli gizle";
     SetHideInCapturesNote = "Hide the overlay from recordings and screenshots. Turn it off to show it in streams. Hexsight then skips the overlay text when it reads cards.",
         "Panel ekran kaydında ve ekran görüntüsünde görünmez. Kapatırsan yayınlarda görünür; Hexsight kartları okurken panelin yazısını atlar.";
@@ -725,9 +724,8 @@ table! {
     CoachAtMiddle = "middle", "ortadaki";
     CoachAtRight = "right", "sağdaki";
 
-    // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
-    // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
-    // nominative case, and no suffix follows a place.
+    // ---- Smarter item tips
+    // Names are always in the nominative case, and no suffix follows a place.
     // F1: the style line of the "Next items" card. {0} is an item name.
     SuggestPath = "On your {0} path", "{0} yolundasın";
     // F2: the fed enemy. {0} is a champion name, {1} its kills and deaths ("9/1").
@@ -743,7 +741,7 @@ table! {
     CtxKindHeals = "heals", "iyileştiriyor";
     // F4: the tooltip line of the summary card. {0} is your armor, {1} your magic resist.
     TipMyStats = "You: {0} armor · {1} magic resist", "Sen: {0} zırh · {1} büyü direnci";
-    // F5: the recap line while dead. {0} is one name, or the names joined with `JoinAnd` or ", ".
+    // F5: the recap line while dead. {0} is the name of the one killer.
     // The window adds " · 9/2/4" and " · 85% AD" after it, and drops them first when the line is too wide.
     RecapKilledBy = "Killed by {0}", "Seni {0} öldürdü";
     // F5: the recap line for a repeat killer. {0} is a name, {1} the count (2 or more).
