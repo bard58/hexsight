@@ -12,7 +12,7 @@ license = "MIT OR Apache-2.0"
 base64 = "0.23.1"
 eframe = { version = "0.37.0", default-features = false, features = ["glow", "default_fonts"] }
 egui = "0.37.0"
-egui_extras = { version = "0.37.0", features = ["image"] }
+egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 raw-window-handle = "0.6"
 ring = { version = "0.17.14", default-features = false }

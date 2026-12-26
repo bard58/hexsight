@@ -12,7 +12,7 @@ The exe embeds the default fonts of egui (crate `epaint_default_fonts`): Ubuntu 
 - Champion, item and augment names and icons: CommunityDragon (raw.communitydragon.org).
 - League of Legends names and art belong to Riot Games. Hexsight isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
 
-## Rust crates (171)
+## Rust crates (168)
 
 | Crate | Version | License | Source |
 |---|---|---|---|
@@ -89,8 +89,6 @@ The exe embeds the default fonts of egui (crate `epaint_default_fonts`): Ubuntu 
 | lock_api | 0.4.14 | MIT OR Apache-2.0 | https://github.com/Amanieu/parking_lot |
 | log | 0.4.34 | MIT OR Apache-2.0 | https://github.com/rust-lang/log |
 | memchr | 2.8.3 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
-| mime | 0.3.17 | MIT OR Apache-2.0 | https://github.com/hyperium/mime |
-| mime_guess2 | 2.3.1 | MIT | https://github.com/ttys3/mime_guess2 |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | https://github.com/awxkee/moxcms.git |
@@ -141,7 +139,6 @@ The exe embeds the default fonts of egui (crate `epaint_default_fonts`): Ubuntu 
 | tinystr | 0.8.5 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | tracing | 0.1.44 | MIT | https://github.com/tokio-rs/tracing |
 | tracing-core | 0.1.36 | MIT | https://github.com/tokio-rs/tracing |
-| unicase | 2.10.0 | MIT OR Apache-2.0 | https://github.com/seanmonstar/unicase |
 | unicode-general-category | 1.1.0 | Apache-2.0 | https://github.com/yeslogic/unicode-general-category |
 | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
 | unicode-properties | 0.1.4 | MIT/Apache-2.0 | https://github.com/unicode-rs/unicode-properties |
