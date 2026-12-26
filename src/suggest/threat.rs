@@ -164,7 +164,7 @@ pub(super) struct Threat {
 /// The AP share of a foe, 0 to 1. `None` when it has no gold of either kind.
 fn ap_share(f: &Foe) -> Option<f32> {
     let all = f.ap_gold + f.ad_gold;
-    (all > 0).then(|| f.ap_gold as f32 / all as f32)
+    (all > 0).then_some(f.ap_gold as f32 / all as f32)
 }
 
 /// The resist bit against a foe: magic resist for an AP share of `AP_SHARE` or more, armor for

@@ -709,7 +709,7 @@ fn kit_magic_share(stats: &Value) -> Option<f32> {
         f(&stats["physicalDamageToChampions"]),
         f(&stats["magicDamageToChampions"]),
     );
-    (phys + magic > 0.0).then(|| magic / (phys + magic))
+    (phys + magic > 0.0).then_some(magic / (phys + magic))
 }
 
 /// The fewest games over all routes behind a later item of a path.

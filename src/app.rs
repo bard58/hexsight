@@ -3212,7 +3212,7 @@ fn names_of<'a>(sd: &'a StaticData, ids: &[i64]) -> Option<Vec<&'a str>> {
 fn foe_share(f: &suggest::Foe, ap: bool) -> Option<f32> {
     let total = u64::from(f.ap_gold) + u64::from(f.ad_gold);
     let side = u64::from(if ap { f.ap_gold } else { f.ad_gold });
-    (total > 0).then(|| side as f32 / total as f32)
+    (total > 0).then_some(side as f32 / total as f32)
 }
 
 /// The enemies that a rule reason is about, for their faces and names (F6). The damage rules take
