@@ -35,7 +35,7 @@ pub struct Settings {
     pub overlay_scale: u8,
     /// Show the overlay in recordings and streams. Off hides it from screen
     /// captures. On shows it, and the card reader skips the text of the overlay.
-    /// The switch "Hide the panel from recordings and screenshots" in Settings >
+    /// The switch "Hide from recordings" in Settings >
     /// Panel sets it (the switch is on when this is false).
     pub overlay_in_captures: bool,
     /// Badges on the game cards (beta): a second window over the game draws a

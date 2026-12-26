@@ -345,8 +345,8 @@ table! {
     SetHideInCapturesNote = "Hide the overlay from recordings and screenshots. Turn it off to show it in streams. Hexsight then skips the overlay text when it reads cards.",
         "Panel ekran kaydında ve ekran görüntüsünde görünmez. Kapatırsan yayınlarda görünür; Hexsight kartları okurken panelin yazısını atlar.";
     SetBadges = "Tier badges on cards (beta)", "Kartlarda kademe rozeti (beta)";
-    SetBadgesNote = "A separate window shows a tier badge and game count above each augment card. It does not show in recordings or screenshots.",
-        "Oyun üzerindeki ayrı bir pencere, her kartın üstüne kademe rozeti ve maç sayısı ekler. Bu pencere ekran kayıtlarında ve ekran görüntülerinde görünmez.";
+    SetBadgesNote = "A separate window shows a letter badge above each augment card. It does not show in recordings or screenshots.",
+        "Oyun üzerindeki ayrı bir pencere, her kartın üstüne harf rozeti ekler. Bu pencere ekran kayıtlarında ve ekran görüntülerinde görünmez.";
     SetResetOverlay = "Reset", "Sıfırla";
     SetResetOverlayTip = "Reset overlay position", "Panelin konumunu sıfırla";
     SetItemSets = "Send build to the in-game shop", "Dizilimi mağazaya gönder";
