@@ -46,7 +46,6 @@ pub enum Trait {
     Mana,
     /// The champion fights up close. `Lacks(Melee)` means it fights from range.
     Melee,
-    /// The champion attacks from range.
     Ranged,
     Burst,
     /// The champion makes terrain (walls, pillars).
@@ -66,21 +65,21 @@ pub enum Trait {
 /// Why a card got its letter. Each value carries only what its line of text needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// The card grows with a trait of your champion ("Your spells proc this often").
+    /// The card grows with a trait of your champion ("Fits your spells").
     Uses(Trait),
-    /// The card needs a trait that your champion lacks ("You rarely attack: little value").
+    /// The card needs a trait that your champion lacks ("You rarely basic attack").
     Lacks(Trait),
     /// The card serves the damage type of your champion (`Ap` or `Ad`).
     Damage(Dmg),
     /// The card serves only the other damage type. It carries the type of the card.
     WrongDamage(Dmg),
-    /// Your items decide the damage type, and the card fits it ("Your items lean AP").
+    /// Your items decide the damage type, and the card fits it ("Your build leans AP").
     Build(Dmg),
     /// The card works only at this range, and your champion has the other one.
     WrongReach(Reach),
     /// A card that grows over time, on the first screen ("Early: time to grow it").
     Early,
-    /// A card that grows over time, on a late screen ("Stacks slowly: late for it").
+    /// A card that grows over time, on a late screen ("Late in the game for it").
     Late,
     /// The enemy has this many tanks.
     VsTanks(u8),
@@ -112,7 +111,7 @@ pub struct CardCoach {
     pub id: i64,
     /// `None` when the card has no row in the table.
     pub grade: Option<Grade>,
-    /// At most `MAX_REASONS`, the strongest first.
+    /// At most `MAX_REASONS`, the reason of the fit table first.
     pub reasons: Vec<Why>,
     /// The points behind the letter. They order the cards. The screen never shows them.
     pub(crate) score: i32,
@@ -177,7 +176,7 @@ const POWER: [i32; 3] = [0, 1, 3];
 const POWER_UNNAMED: i32 = 1;
 const RANDOM: i32 = 5;
 
-// Base points of a letter of the fit table. The thresholds below turn them back into the same
+// Base points of a letter of the fit table. The thresholds above turn them back into the same
 // letter when no context adds points.
 const FIT_S: i32 = 14;
 const FIT_A: i32 = 9;
@@ -381,7 +380,6 @@ fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why>
         Grade::C => merged.sort_by_key(|&(p, _)| (p > 0, -p.abs())),
         Grade::B => merged.sort_by_key(|&(p, _)| -p.abs()),
     }
-    // The reason of the table always comes first.
     lead.into_iter()
         .chain(
             merged
@@ -532,7 +530,6 @@ fn fallback(sd: &StaticData, champion: i64) -> Traits {
             }
             "support" => {
                 t.ally_aid = t.ally_aid.max(2);
-                t.hard_cc = t.hard_cc.max(1);
             }
             "assassin" => {
                 t.burst = t.burst.max(if first { 3 } else { 2 });
@@ -556,7 +553,6 @@ impl Team {
         let allies: Vec<Traits> = input
             .allies
             .iter()
-            .filter(|&&id| id > 0 && id != input.champion)
             .map(|&id| traits_of(input.sd, id))
             .collect();
         let carries = allies
@@ -639,7 +635,7 @@ fn score(
     damage_fit(f, me, &mut fit);
     scale_fit(f, t, &mut fit);
     need_fit(f, t, &mut fit);
-    if f.scales & !(scale::ECON | scale::AP | scale::AD) == 0 && f.needs == 0 && fit.is_empty() {
+    if f.needs == 0 && fit.is_empty() {
         fit.push((GENERAL_ONLY, Some(Why::General)));
     }
     let mut good: Vec<i32> = fit.iter().map(|(p, _)| *p).filter(|p| *p > 0).collect();
@@ -745,30 +741,21 @@ fn score_fit(
     (total, Some(lead.into()), why)
 }
 
-/// The needs that a card cannot work without, with the trait of the champion that meets each.
-const GATES: [(u32, Trait); 5] = [
-    (need::TERRAIN, Trait::Terrain),
-    (need::CHANNEL, Trait::Channel),
-    (need::SPIN, Trait::Spin),
-    (need::SLOW, Trait::Slow),
-    (need::HARD_CC, Trait::HardCc),
-];
-
 /// The first gate of the card that your champion lacks fully (trait 0). A table reason that names
 /// the same trait wins: the reader saw that trait in the texts of the champion.
 fn missing_gate(f: &CardFacts, t: &Traits, lead: FitWhy) -> Option<Trait> {
-    let level = |tr: Trait| match tr {
-        Trait::Terrain => t.terrain,
-        Trait::Channel => t.channel,
-        Trait::Spin => t.spin,
-        Trait::Slow => t.slow,
-        Trait::HardCc => t.hard_cc,
-        _ => 1,
-    };
-    GATES
-        .iter()
-        .find(|&&(bit, tr)| f.needs & bit != 0 && level(tr) == 0 && lead != FitWhy::Uses(tr))
-        .map(|&(_, tr)| tr)
+    // The needs that a card cannot work without, with the trait of the champion that meets each.
+    let gates = [
+        (need::TERRAIN, Trait::Terrain, t.terrain),
+        (need::CHANNEL, Trait::Channel, t.channel),
+        (need::SPIN, Trait::Spin, t.spin),
+        (need::SLOW, Trait::Slow, t.slow),
+        (need::HARD_CC, Trait::HardCc, t.hard_cc),
+    ];
+    gates
+        .into_iter()
+        .find(|&(bit, tr, v)| f.needs & bit != 0 && v == 0 && lead != FitWhy::Uses(tr))
+        .map(|(_, tr, _)| tr)
 }
 
 impl From<FitWhy> for Why {
@@ -788,9 +775,9 @@ impl From<FitWhy> for Why {
     }
 }
 
-/// True when the card serves one damage type only, and it is the type of your champion.
-fn names_damage(f: &CardFacts, me: &Me) -> bool {
-    let card = match f.dmg {
+/// The damage type of a card that serves one type only: its own type, or else its one stat.
+fn one_type(f: &CardFacts) -> Option<Dmg> {
+    match f.dmg {
         CardDmg::Ap => Some(Dmg::Ap),
         CardDmg::Ad => Some(Dmg::Ad),
         CardDmg::Any => match (f.scales & scale::AP != 0, f.scales & scale::AD != 0) {
@@ -798,8 +785,12 @@ fn names_damage(f: &CardFacts, me: &Me) -> bool {
             (false, true) => Some(Dmg::Ad),
             _ => None,
         },
-    };
-    card.is_some_and(|d| d == me.dmg)
+    }
+}
+
+/// True when the card serves one damage type only, and it is the type of your champion.
+fn names_damage(f: &CardFacts, me: &Me) -> bool {
+    one_type(f) == Some(me.dmg)
 }
 
 fn damage_fit(f: &CardFacts, me: &Me, fit: &mut Vec<(i32, Option<Why>)>) {
@@ -810,39 +801,21 @@ fn damage_fit(f: &CardFacts, me: &Me, fit: &mut Vec<(i32, Option<Why>)>) {
             Why::Damage(d)
         }
     };
-    let card = match f.dmg {
-        CardDmg::Ap => Some(Dmg::Ap),
-        CardDmg::Ad => Some(Dmg::Ad),
-        CardDmg::Any => None,
-    };
-    if let Some(d) = card {
-        match me.dmg {
-            Dmg::Mixed => fit.push((KIND_MIXED, None)),
-            own if own == d => fit.push((KIND_RIGHT, Some(right(d)))),
-            _ => fit.push((KIND_WRONG, Some(Why::WrongDamage(d)))),
-        }
+    let card = one_type(f);
+    if card.is_none() && f.scales & scale::AP == 0 {
         return;
     }
-    let ap = f.scales & scale::AP != 0;
-    let ad = f.scales & scale::AD != 0;
-    let stat = match (ap, ad) {
-        (true, true) => {
-            // A champion with both damage types uses both stats.
-            match me.dmg {
-                Dmg::Mixed => fit.push((KIND_MIXED, None)),
-                own => fit.push((STAT_BOTH, Some(right(own)))),
-            }
-            return;
-        }
-        (true, false) => Dmg::Ap,
-        (false, true) => Dmg::Ad,
-        (false, false) => return,
+    let (good, bad) = match f.dmg {
+        CardDmg::Any => (STAT_RIGHT, STAT_WRONG),
+        _ => (KIND_RIGHT, KIND_WRONG),
     };
-    match me.dmg {
-        Dmg::Mixed => fit.push((KIND_MIXED, None)),
-        own if own == stat => fit.push((STAT_RIGHT, Some(right(stat)))),
-        _ => fit.push((STAT_WRONG, Some(Why::WrongDamage(stat)))),
-    }
+    fit.push(match (me.dmg, card) {
+        (Dmg::Mixed, _) => (KIND_MIXED, None),
+        // A champion with both damage types uses both stats.
+        (own, None) => (STAT_BOTH, Some(right(own))),
+        (own, Some(d)) if own == d => (good, Some(right(d))),
+        (_, Some(d)) => (bad, Some(Why::WrongDamage(d))),
+    });
 }
 
 /// The points of a table for a trait, and the reason: `Uses` for good points, `Lacks` for bad.
@@ -907,7 +880,7 @@ fn scale_fit(f: &CardFacts, t: &Traits, fit: &mut Vec<(i32, Option<Why>)>) {
         fit.push(by_trait(&SPECIFIC, v, tr));
     }
     if has(scale::RANGE) {
-        // Range helps a ranged champion that attacks or pokes, and a melee one a little.
+        // Range helps a ranged champion that attacks or pokes, and is neutral (0 points) for any other.
         let (v, tr) = match ranged {
             true if t.poke > t.autos => (t.poke, Trait::Poke),
             true => (t.autos, Trait::Autos),

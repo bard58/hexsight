@@ -29,9 +29,6 @@ pub enum Reach {
 pub struct Profile {
     pub dmg: Dmg,
     pub reach: Reach,
-    /// A tank or a fighter: the front line.
-    pub front: bool,
-    pub support: bool,
 }
 
 /// Champions whose roles do not tell the damage type, by alias.
@@ -58,22 +55,6 @@ const DAMAGE: &[(&str, Dmg)] = &[
     ("Senna", Dmg::Ad),
 ];
 
-/// Champions whose roles do not tell the range, by alias.
-const REACH: &[(&str, Reach)] = &[
-    ("Quinn", Reach::Ranged),
-    ("Urgot", Reach::Ranged),
-    ("Kennen", Reach::Ranged),
-    ("Teemo", Reach::Ranged),
-    ("Gnar", Reach::Unknown),
-    ("Jayce", Reach::Unknown),
-    ("Elise", Reach::Unknown),
-    ("Nidalee", Reach::Unknown),
-    ("Vladimir", Reach::Melee),
-    ("Singed", Reach::Melee),
-    ("Rumble", Reach::Melee),
-    ("Amumu", Reach::Melee),
-];
-
 fn listed<T: Copy>(list: &[(&str, T)], alias: &str) -> Option<T> {
     list.iter()
         .find(|(a, _)| a.eq_ignore_ascii_case(alias))
@@ -98,19 +79,14 @@ impl Profile {
                 _ => Dmg::Mixed,
             },
         });
-        let reach = listed(REACH, alias).unwrap_or(match first {
+        let reach = match first {
             Some("marksman" | "mage") => Reach::Ranged,
             Some("fighter" | "tank" | "assassin") => Reach::Melee,
             Some("support") if has("tank") => Reach::Melee,
             Some("support") if has("mage") || has("marksman") => Reach::Ranged,
             _ => Reach::Unknown,
-        });
-        Profile {
-            dmg,
-            reach,
-            front: has("tank") || has("fighter"),
-            support: has("support"),
-        }
+        };
+        Profile { dmg, reach }
     }
 }
 
@@ -163,7 +139,7 @@ pub enum Fill {
     Front,
 }
 
-fn has_tank_role(sd: &StaticData, champion: i64) -> bool {
+pub(super) fn has_tank_role(sd: &StaticData, champion: i64) -> bool {
     sd.roles
         .get(&champion)
         .is_some_and(|r| r.iter().any(|x| x == "tank"))
@@ -192,9 +168,6 @@ pub fn team_gaps(team: &[i64], sd: &StaticData, shares: &HashMap<i64, f32>) -> G
 /// The gaps of `gaps` that `champion` fills. It is Hexsight's own rule on roles, not a rate.
 pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData, shares: &HashMap<i64, f32>) -> Vec<Fill> {
     let mut out = Vec::new();
-    if champion <= 0 {
-        return out;
-    }
     let p = Profile::of(sd, champion, shares.get(&champion).copied());
     if gaps.short_ap() && p.dmg == Dmg::Ap {
         out.push(Fill::AddsAp);
@@ -232,12 +205,10 @@ mod tests {
         ]);
         let lux = Profile::of(&sd, 1, None);
         assert_eq!((lux.dmg, lux.reach), (Dmg::Ap, Reach::Ranged));
-        assert!(lux.support && !lux.front);
         let jinx = Profile::of(&sd, 2, None);
         assert_eq!((jinx.dmg, jinx.reach), (Dmg::Ad, Reach::Ranged));
         let garen = Profile::of(&sd, 3, None);
         assert_eq!((garen.dmg, garen.reach), (Dmg::Ad, Reach::Melee));
-        assert!(garen.front);
     }
 
     #[test]
