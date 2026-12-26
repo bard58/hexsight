@@ -975,18 +975,12 @@ fn start_update_with(
         );
         return;
     }
-    {
-        let mut s = shared.lock().unwrap();
-        if s.update.busy() {
-            return;
-        }
-        let state = update::UpdateState::Downloading { done: 0, total: 0 };
-        #[cfg(feature = "e2e")]
-        crate::e2e::state(&state);
-        s.update = std::mem::take(&mut s.update).with_state(state, Instant::now());
-    }
+    set_update_state(
+        shared,
+        ctx,
+        update::UpdateState::Downloading { done: 0, total: 0 },
+    );
     let _ = data.send(DataCmd::Update);
-    ctx.request_repaint();
 }
 
 /// The checks before the swap: the setting is on, and no game or champ select runs (also
@@ -1495,18 +1489,7 @@ fn poll_loop(
                 s.scan = None;
                 changed = true;
             }
-            let key = |c: &Option<ChampSelect>| {
-                c.as_ref().map(|c| {
-                    (
-                        c.my_champion,
-                        c.bench.clone(),
-                        c.team.clone(),
-                        c.trades.clone(),
-                        c.choices.clone(),
-                    )
-                })
-            };
-            if key(&s.champ_select) != key(&cs) {
+            if s.champ_select != cs {
                 changed = true;
                 for id in cs.iter().flat_map(select_prefetch) {
                     let _ = want.send(id);
@@ -1743,36 +1726,20 @@ impl GameState {
     }
 }
 
-/// How `wait_cmds` ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Waited {
-    /// The deadline came.
-    Deadline,
-    /// All senders are gone. The wait still lasted until the deadline.
-    Closed,
-}
-
 /// Hands each message of `rx` to `handle` as soon as it arrives, until `deadline`. Messages that wait
 /// already are handled first, also when the deadline has passed. It blocks on the channel, so an idle
 /// thread does not wake up. A closed channel does not make a hot loop: it sleeps until the deadline.
-fn wait_cmds<T>(rx: &Receiver<T>, deadline: Instant, mut handle: impl FnMut(T)) -> Waited {
+fn wait_cmds<T>(rx: &Receiver<T>, deadline: Instant, mut handle: impl FnMut(T)) {
     loop {
         // A zero timeout still returns a message that waits, so the deadline never hides one.
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(msg) => handle(msg),
-            Err(RecvTimeoutError::Timeout) => return Waited::Deadline,
+            Err(RecvTimeoutError::Timeout) => return,
             Err(RecvTimeoutError::Disconnected) => {
-                sleep_until(deadline);
-                return Waited::Closed;
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                return;
             }
         }
-    }
-}
-
-fn sleep_until(deadline: Instant) {
-    let rest = deadline.saturating_duration_since(Instant::now());
-    if !rest.is_zero() {
-        std::thread::sleep(rest);
     }
 }
 
@@ -1878,7 +1845,6 @@ fn handle_cmd(
             ctx.request_repaint();
         }
         Cmd::ClearItemSets => {
-            ctx.request_repaint();
             // The folder may not be known yet. That is no error to show, but the window must try again later.
             let result = lcu.install_dir().map(crate::itemset::clear);
             let mut s = shared.lock().unwrap();
@@ -2043,33 +2009,19 @@ fn read_live(
     let my_id = me["riotId"]
         .as_str()
         .or(me["summonerName"].as_str())
-        .unwrap_or("")
-        .to_string();
-    let mut champ = None;
-    let players = live.get("playerlist");
-    if want_champ {
-        for p in players.iter().flat_map(|l| l.as_array()).flatten() {
-            let rid = p["riotId"]
-                .as_str()
-                .or(p["summonerName"].as_str())
-                .unwrap_or("");
-            if rid != my_id {
-                continue;
-            }
-            let raw = p["rawChampionName"].as_str().unwrap_or("");
-            let name = p["championName"].as_str().unwrap_or("");
-            champ = data::live_champion(&sd.champions, raw, name);
-        }
-    }
-    let roster = players
-        .as_ref()
-        .filter(|_| due)
-        .and_then(|l| suggest::parse_players(l, &my_id, &sd.champions));
+        .unwrap_or("");
+    let roster = live
+        .get("playerlist")
+        .and_then(|l| suggest::parse_players(&l, my_id, &sd.champions));
     LiveRead {
-        champion: champ,
+        champion: roster
+            .as_ref()
+            .filter(|_| want_champ)
+            .map(|r| r.me().champion)
+            .filter(|&id| id > 0),
         state,
         asked: due,
-        roster,
+        roster: roster.filter(|_| due),
     }
 }
 
@@ -3110,18 +3062,12 @@ impl PickState {
                 Picks::Waiting { done, last, .. } if due <= *done => {
                     Self::rest(*done, last.clone())
                 }
-                Picks::Waiting { done, since, last } => {
-                    if now.saturating_duration_since(*since) > WAIT_GIVE_UP {
-                        guessed = true;
-                        fx.gave_up = true;
-                        Self::rest(due, last.clone())
-                    } else {
-                        Picks::Waiting {
-                            done: *done,
-                            since: *since,
-                            last: last.clone(),
-                        }
-                    }
+                Picks::Waiting { since, last, .. }
+                    if now.saturating_duration_since(*since) > WAIT_GIVE_UP =>
+                {
+                    guessed = true;
+                    fx.gave_up = true;
+                    Self::rest(due, last.clone())
                 }
                 Picks::Quiet { done } if due > *done => Picks::Waiting {
                     done: *done,
@@ -3143,7 +3089,7 @@ impl PickState {
                         missed: _,
                         ids: _,
                     } => {
-                        // The screen that shows keeps its number.
+                        // The screen that shows keeps its number, also when the level goes up.
                         let picks = Picks::Showing {
                             done: *done,
                             screen: *screen,
@@ -3159,7 +3105,7 @@ impl PickState {
                     Picks::Closed { done, last } => (*done, Some(last.clone())),
                 };
                 let closed = last.as_ref().map(|(c, n)| (c.as_slice(), *n));
-                let screen = offer_screen(None, closed, ids, done, guessed, due);
+                let screen = offer_screen(closed, ids, done, guessed, due);
                 Picks::Showing {
                     done,
                     screen,
@@ -3213,8 +3159,6 @@ fn scan_pause(cards: bool, busy: bool, steady: bool) -> Duration {
 }
 
 /// The number of the pick screen whose cards show now (1..=`MAX_PICKS`).
-/// - `open` is the screen of the cards that show already. It keeps its number
-///   while they show, also when the level goes up.
 /// - `closed` is the last screen that closed: its cards and its number. When two
 ///   or more of these cards come back, the player closed the cards without a
 ///   pick, or a reroll hid them for two scans. It is the same screen.
@@ -3222,16 +3166,12 @@ fn scan_pause(cards: bool, busy: bool, steady: bool) -> Duration {
 ///   (`guessed`), the count can be one too high, because the player can open
 ///   the cards late. The number then stays at or below `due`, the screens due by level.
 fn offer_screen(
-    open: Option<usize>,
     closed: Option<(&[i64], usize)>,
     ids: &[i64],
     done: usize,
     guessed: bool,
     due: usize,
 ) -> usize {
-    if let Some(screen) = open {
-        return screen;
-    }
     if let Some((_, screen)) =
         closed.filter(|(cards, _)| ids.iter().filter(|i| cards.contains(i)).count() >= 2)
     {
@@ -4584,22 +4524,13 @@ mod tests {
     fn offer_screen_edges() {
         let ids = [1, 2, 3];
         // No level from the game (due 0): no cap, the screen after the count.
-        assert_eq!(offer_screen(None, None, &ids, 2, true, 0), 3);
-        assert_eq!(offer_screen(None, None, &ids, 0, false, 0), 1);
+        assert_eq!(offer_screen(None, &ids, 2, true, 0), 3);
+        assert_eq!(offer_screen(None, &ids, 0, false, 0), 1);
         // One card in common is a new screen, not cards that came back.
-        assert_eq!(
-            offer_screen(None, Some((&[1, 8, 9], 2)), &ids, 2, false, 3),
-            3
-        );
-        assert_eq!(
-            offer_screen(None, Some((&[1, 2, 9], 2)), &ids, 2, false, 3),
-            2
-        );
+        assert_eq!(offer_screen(Some((&[1, 8, 9], 2)), &ids, 2, false, 3), 3);
+        assert_eq!(offer_screen(Some((&[1, 2, 9], 2)), &ids, 2, false, 3), 2);
         // Never more than `MAX_PICKS`.
-        assert_eq!(
-            offer_screen(None, None, &ids, MAX_PICKS, false, 4),
-            MAX_PICKS
-        );
+        assert_eq!(offer_screen(None, &ids, MAX_PICKS, false, 4), MAX_PICKS);
         assert_eq!(count_closed(MAX_PICKS, MAX_PICKS), MAX_PICKS);
     }
 
@@ -5507,8 +5438,7 @@ WindowMode=2
         let (tx, rx) = channel::<u32>();
         let start = Instant::now();
         let mut got = vec![];
-        let r = wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
-        assert_eq!(r, Waited::Deadline);
+        wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
         assert!(got.is_empty());
         assert!(start.elapsed() >= TEST_WAIT);
         drop(tx);
@@ -5522,8 +5452,8 @@ WindowMode=2
         }
         let start = Instant::now();
         let mut got = vec![];
-        let r = wait_cmds(&rx, start, |m| got.push(m));
-        assert_eq!((r, got), (Waited::Deadline, vec![0, 1, 2]));
+        wait_cmds(&rx, start, |m| got.push(m));
+        assert_eq!(got, vec![0, 1, 2]);
         assert!(start.elapsed() < TEST_WAIT);
     }
 
@@ -5539,10 +5469,9 @@ WindowMode=2
                 // Keep the sender alive: a closed channel is another case.
                 std::thread::sleep(Duration::from_millis(600));
             });
-            let r = wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
+            wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
                 at.push((m, start.elapsed()))
             });
-            assert_eq!(r, Waited::Deadline);
         });
         assert_eq!(at.len(), 1);
         assert!(at[0].1 < Duration::from_millis(300), "{:?}", at[0].1);
@@ -5556,9 +5485,9 @@ WindowMode=2
         drop(tx);
         let start = Instant::now();
         let mut got = vec![];
-        let r = wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
+        wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
         // The message in the channel is still handled, then the wait lasts to the deadline.
-        assert_eq!((r, got), (Waited::Closed, vec![1]));
+        assert_eq!(got, vec![1]);
         assert!(start.elapsed() >= TEST_WAIT);
         assert!(start.elapsed() < TEST_WAIT * 3);
     }
@@ -5568,8 +5497,7 @@ WindowMode=2
         let (tx, rx) = channel::<u8>();
         drop(tx);
         let start = Instant::now();
-        let r = wait_cmds(&rx, start, |_| {});
-        assert_eq!(r, Waited::Closed);
+        wait_cmds(&rx, start, |_| {});
         assert!(start.elapsed() < TEST_WAIT);
     }
 

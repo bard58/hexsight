@@ -305,7 +305,7 @@ pub struct Trade {
     pub state: TradeState,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChampSelect {
     pub my_champion: i64,
     pub team: Vec<Mate>,
