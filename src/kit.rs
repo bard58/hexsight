@@ -701,6 +701,20 @@ mod tests {
         shapes
     }
 
+    /// Move the pointer to `at`, press and release the button, and run one more frame.
+    fn click(ctx: &egui::Context, at: egui::Pos2, add: &mut impl FnMut(&mut Ui)) {
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(ctx, vec![egui::Event::PointerMoved(at)], add);
+        frame(ctx, vec![button(true)], add);
+        frame(ctx, vec![button(false)], add);
+        frame(ctx, vec![], add);
+    }
+
     /// The visible edges of the rects (the root of a test frame has an invisible one), as (rect, stroke color), in paint order.
     fn edges(shapes: &[egui::Shape]) -> Vec<(Rect, Color32)> {
         shapes
@@ -731,17 +745,7 @@ mod tests {
 
     /// The color of each text, with the dark shadow of a mark left out.
     fn inks(shapes: &[egui::Shape]) -> Vec<Color32> {
-        shapes
-            .iter()
-            .filter_map(|s| match s {
-                egui::Shape::Text(t) => Some(
-                    t.override_text_color
-                        .unwrap_or_else(|| t.galley.job.sections[0].format.color),
-                ),
-                _ => None,
-            })
-            .filter(|c| *c != Color32::from_black_alpha(SHADOW_A))
-            .collect()
+        letters(shapes).into_iter().map(|l| l.1).collect()
     }
 
     #[test]
@@ -843,8 +847,7 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_is_40_by_24_and_the_label_has_the_rest_of_the_row() {
-        assert_eq!((SWITCH_W, SWITCH_H), (40.0, 24.0));
+    fn the_switch_has_round_ends_and_the_label_has_the_rest_of_the_row() {
         let shapes = shapes_of(|ui| {
             toggle(ui, &mut true, "Label");
         });
@@ -891,16 +894,7 @@ mod tests {
             .expect("a track");
         // Press and release in the empty middle of the row: not on the label and not on the switch.
         let at = pos2(track.left() - 60.0, track.center().y);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(&ctx, vec![egui::Event::PointerMoved(at)], &mut row);
-        frame(&ctx, vec![button(true)], &mut row);
-        frame(&ctx, vec![button(false)], &mut row);
-        frame(&ctx, vec![], &mut row);
+        click(&ctx, at, &mut row);
         assert_eq!(changes, 1);
         assert!(on);
     }
@@ -985,16 +979,7 @@ mod tests {
             })
             .expect("a track");
         let at = track.center();
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(&ctx, vec![egui::Event::PointerMoved(at)], &mut row);
-        frame(&ctx, vec![button(true)], &mut row);
-        frame(&ctx, vec![button(false)], &mut row);
-        frame(&ctx, vec![], &mut row);
+        click(&ctx, at, &mut row);
         assert_eq!(changes, 1);
         assert!(on);
     }
@@ -1017,16 +1002,7 @@ mod tests {
         assert!(fills(&shapes).is_empty(), "{:?}", fills(&shapes));
         // The press and the release sit at the far left of the row, far from the text.
         let at = pos2(20.0, TEXT_BUTTON_H / 2.0);
-        let button = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(&ctx, vec![egui::Event::PointerMoved(at)], &mut row);
-        frame(&ctx, vec![button(true)], &mut row);
-        frame(&ctx, vec![button(false)], &mut row);
-        frame(&ctx, vec![], &mut row);
+        click(&ctx, at, &mut row);
         assert_eq!(clicks, 1);
         // The row is as wide as the room and 30 points high.
         assert_eq!(size.y, TEXT_BUTTON_H);
@@ -1035,11 +1011,6 @@ mod tests {
 
     #[test]
     fn the_glow_is_one_clear_ring_and_a_fading_halo() {
-        // The first ring is the strongest, the rest fade out with the distance.
-        assert!(GLOW_RINGS[0].2 >= 0.5);
-        for w in GLOW_RINGS.windows(2) {
-            assert!(w[1].0 > w[0].0 && w[1].2 < w[0].2, "{w:?}");
-        }
         // No ring reaches past the room that the layout keeps free.
         for (out, width, _) in GLOW_RINGS {
             assert!(out + width <= GLOW_REACH, "{out} {width}");

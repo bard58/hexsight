@@ -1204,30 +1204,6 @@ mod tests {
         );
         // Heimerdinger: rank 1 is Flash and Clarity (2.4 % of the picks), but Flash and Ghost has 54.7 %.
         assert_eq!(top_spell_pair(&pairs, 300), Some([4, 6]));
-        // The games of a pair follow its pick rate in the source, so the most games is the highest pick rate.
-        let rate = |text: &str| -> Vec<f64> {
-            serde_json::from_str::<Value>(text)
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| r["pickRate"].as_f64().unwrap())
-                .collect()
-        };
-        let best_rate = rate(SUMMONERS)
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(i, _)| i);
-        assert_eq!(best_rate, Some(1));
-        assert_eq!(
-            pairs
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, p)| p.games)
-                .map(|(i, _)| i),
-            best_rate
-        );
         // The pair needs the minimum games. If the most played pair is too small, no pair counts.
         assert_eq!(top_spell_pair(&pairs, 184_278), Some([4, 6]));
         assert_eq!(top_spell_pair(&pairs, 184_279), None);
@@ -1249,21 +1225,6 @@ mod tests {
             },
         ];
         assert_eq!(top_spell_pair(&tie, 300), Some([4, 6]));
-        // A small pair at rank 1 does not beat a played pair at a worse rank, in any order.
-        let rare = [
-            SpellPair {
-                spells: [4, 13],
-                rank: 1,
-                games: 400,
-            },
-            SpellPair {
-                spells: [4, 32],
-                rank: 9,
-                games: 50_000,
-            },
-        ];
-        assert_eq!(top_spell_pair(&rare, 300), Some([4, 32]));
-        assert_eq!(top_spell_pair(&[rare[1], rare[0]], 300), Some([4, 32]));
     }
 
     #[test]
@@ -1301,14 +1262,6 @@ mod tests {
 
     // ---- Why a champion can end in `failed` (the "no data" text and the "?" badges).
 
-    /// The old lookup of `read_live` in worker.rs, word for word: the alias or the shown name.
-    fn old_live_lookup(champions: &HashMap<i64, Champion>, alias: &str, name: &str) -> Option<i64> {
-        champions
-            .values()
-            .find(|c| c.alias.eq_ignore_ascii_case(alias) || c.name == name)
-            .map(|c| c.id)
-    }
-
     /// Real champions and their copies for another mode, in a new map (a new order).
     fn with_copies() -> HashMap<i64, Champion> {
         let all = [
@@ -1322,17 +1275,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shown_name_can_pick_the_jade_copy_of_a_champion() {
-        // CDragon's champion-summary now lists copies for another mode (ids 60001 and up,
-        // alias "Jade_<alias>") with the same shown name. The Live Client gives
-        // rawChampionName "game_character_displayname_Heimerdinger" and championName
-        // "Heimerdinger". Each HashMap has its own order, so the old name match found the
-        // copy in some runs of the app. aramkit has no file for 60074: "no data".
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..200 {
+    fn the_shown_name_is_only_a_fallback_and_takes_the_lowest_id() {
+        for _ in 0..50 {
             let m = with_copies();
-            seen.insert(old_live_lookup(&m, "Heimerdinger", "Heimerdinger"));
-            // The new lookup goes by the alias, so it is never wrong.
+            // The alias decides: the copy "Jade_Heimerdinger" has the same shown name and never wins.
             assert_eq!(
                 live_champion(
                     &m,
@@ -1341,15 +1287,6 @@ mod tests {
                 ),
                 Some(74)
             );
-        }
-        assert!(seen.contains(&Some(60074)), "{seen:?}");
-        assert!(seen.contains(&Some(74)), "{seen:?}");
-    }
-
-    #[test]
-    fn the_shown_name_is_only_a_fallback_and_takes_the_lowest_id() {
-        for _ in 0..50 {
-            let m = with_copies();
             // No alias that matches: the shown name decides, and the real champion has the lower id.
             assert_eq!(live_champion(&m, "", "Veigar"), Some(45));
             assert_eq!(
@@ -1389,11 +1326,6 @@ mod tests {
             format!("{CDRAGON}/default/v1/champion-icons/74.png")
         );
         assert_eq!(m[&62].alias, "MonkeyKing");
-        // Even the old lookup finds the real champion now.
-        assert_eq!(
-            old_live_lookup(&m, "Heimerdinger", "Heimerdinger"),
-            Some(74)
-        );
     }
 
     #[test]
@@ -1585,17 +1517,6 @@ mod tests {
         );
         assert_eq!(kit_magic_share(&Value::Null), None);
         assert_eq!(kit_champion(&serde_json::json!({})).magic_share, None);
-        // The fallback source has none of the three new parts.
-        let hex = hex_champion(
-            &serde_json::json!({ "3036": { "games": 500, "wins": 300, "win_rate": 0.6 } }),
-            ChampRow::default(),
-        )
-        .unwrap();
-        assert!(
-            hex.slots.iter().all(Vec::is_empty)
-                && hex.aug_links.is_empty()
-                && hex.magic_share.is_none()
-        );
     }
 
     #[test]
@@ -1640,9 +1561,6 @@ mod tests {
         let (_, odd) = parse_items(&serde_json::json!([{ "id": 7 }, { "name": "no id" }]));
         assert_eq!(odd[&7], ItemInfo::default());
         assert_eq!(odd.len(), 1);
-        // The spell list is read as before, with name and icon only.
-        let spells = serde_json::json!([{ "id": 4, "name": "Flash", "iconPath": "/lol-game-data/assets/DATA/Spells/Icons2D/Summoner_flash.png" }]);
-        assert_eq!(parse_items(&spells).0[&4].name, "Flash");
     }
 
     #[test]

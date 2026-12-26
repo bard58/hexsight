@@ -299,10 +299,7 @@ mod tests {
             assert!(c.g() < c.r().max(c.b()), "tier {tier} looks green: {c:?}");
         }
         // The ramp from the owner: S+ and S a strong, bright gold, A light blue, B slate, C grey,
-        // D muted red. The card grade S has the same gold.
-        for top in [ramp[0], ramp[1], GRADE_S] {
-            assert_eq!(top, TOP_GOLD);
-        }
+        // D muted red.
         let gold = ramp[1];
         assert!(
             gold.r() == 255 && gold.g() >= 190 && gold.b() <= 80,

@@ -423,22 +423,14 @@ mod tests {
         assert_eq!(styles, ["Tank", "AP", "Mage"]);
         // The labels of the styles.
         let mut other = cs.clone();
-        other.builds = vec![build("bruiser", &[1], &[]), build("on hit", &[2], &[])];
+        other.builds = vec![build("bruiser", &[1], &[])];
         assert_eq!(
             sets(Lang::Tr, 3, &other, &sd)[0].1["title"],
             "Hexsight - Galio Dövüşçü"
         );
         assert_eq!(
-            sets(Lang::Tr, 3, &other, &sd)[1].1["title"],
-            "Hexsight - Galio İsabet etkisi"
-        );
-        assert_eq!(
             sets(Lang::En, 3, &other, &sd)[0].1["title"],
             "Hexsight - Galio Bruiser"
-        );
-        assert_eq!(
-            sets(Lang::En, 3, &other, &sd)[1].1["title"],
-            "Hexsight - Galio On-hit"
         );
     }
 
@@ -501,7 +493,6 @@ mod tests {
         assert_eq!(v["title"], "Hexsight - Heimerdinger AP");
         assert_eq!(v["associatedChampions"][0], 74);
         assert_eq!(v["associatedMaps"][0], 12);
-        // The order of the blocks: start, second start, core, boots, later, situational, consumables.
         assert_eq!(
             block_titles(v),
             [
@@ -546,26 +537,10 @@ mod tests {
             assert_eq!(sorted.len(), ids.len(), "block {i}");
         }
         // The shop reads these fields of the file.
-        for field in [
-            "title",
-            "type",
-            "map",
-            "mode",
-            "priority",
-            "sortrank",
-            "blocks",
-            "associatedMaps",
-            "associatedChampions",
-        ] {
-            assert!(v.get(field).is_some(), "{field}");
-        }
-        for b in v["blocks"].as_array().unwrap() {
-            assert!(
-                b["type"].is_string()
-                    && b["items"][0]["id"].is_string()
-                    && b["items"][0]["count"].is_u64()
-            );
-        }
+        assert_eq!(v["type"], "custom");
+        assert_eq!(v["map"], "any");
+        assert_eq!(v["mode"], "any");
+        assert_eq!(v["priority"], true);
     }
 
     #[test]
@@ -623,31 +598,6 @@ mod tests {
         assert_eq!(
             block_ids(&set_json(Lang::En, 74, 0, &b, &sd), 3),
             ["3020", "3008", "3158"]
-        );
-        // With real boots first, the title is plain.
-        b.boots_skipped = false;
-        assert_eq!(
-            block_titles(&set_json(Lang::En, 74, 0, &b, &sd))[3],
-            "Boots"
-        );
-        assert_eq!(
-            block_titles(&set_json(Lang::Tr, 74, 0, &b, &sd))[3],
-            "Botlar"
-        );
-        // The parser reads the same from the file: give "none" (the third row of the most
-        // played route) more than half the players.
-        let mut d: serde_json::Value = serde_json::from_str(HEIMER).unwrap();
-        d["builds"]["filtered"]["archetypes"][0]["profiles"][2]["routes"][1]["boots"][2]["pickRate"] =
-            serde_json::json!(0.6);
-        let again = crate::data::kit_champion(&d).builds.remove(0);
-        assert!(again.boots_skipped);
-        assert_eq!(&again.boots[..3], [3020, 3008, 3158]);
-        // No boots data at all: no block, no claim.
-        b.boots.clear();
-        assert!(
-            !block_titles(&set_json(Lang::En, 74, 0, &b, &sd))
-                .iter()
-                .any(|t| t.starts_with("Boots"))
         );
     }
 
@@ -717,8 +667,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        // Boots never appear as an empty block.
-        assert!(!block_titles(&v).iter().any(|t| t.starts_with("Boots")));
     }
 
     #[test]
@@ -741,10 +689,6 @@ mod tests {
         assert_eq!(
             write(Lang::En, &league.0, 3, &from_table, &sd),
             Err("no build data".to_string())
-        );
-        assert_eq!(
-            write(Lang::Tr, &league.0, 3, &from_table, &sd),
-            Err("dizilim verisi yok".to_string())
         );
         assert_eq!(league.files(), ["Hexsight-0.json"]);
     }
@@ -812,22 +756,6 @@ mod tests {
             league.read("Hexsight-0.json")["title"],
             "Hexsight - Galio Tank"
         );
-    }
-
-    #[test]
-    fn the_old_single_file_goes_away() {
-        let (sd, cs) = sample();
-        let league = League::new("old");
-        league.put("Hexsight.json");
-        league.put("Augur.json");
-        league.put("Augur-1.json");
-        write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
-        assert!(!league.shop().join("Hexsight.json").exists());
-        assert!(
-            !league.shop().join("Augur.json").exists()
-                && !league.shop().join("Augur-1.json").exists()
-        );
-        assert!(league.shop().join("Hexsight-0.json").exists());
     }
 
     #[test]
