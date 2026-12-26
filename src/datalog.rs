@@ -65,8 +65,7 @@ pub fn append(dir: &Path, line: &str) {
     }
 }
 
-/// The time now in Unix milliseconds. Only the real log needs it: the tests never write the log.
-#[cfg(not(test))]
+/// The time now in Unix milliseconds.
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

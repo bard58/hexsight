@@ -201,7 +201,6 @@ table! {
 
     // ---- Bench
     // The tooltip of the swap button: {0} is the bench champion and its tier, {1} is yours.
-    // `best_swap_parts` splits the text at {0} and {1}, so {0} stays before {1}.
     BenchBestSwap = "Best swap: {0} · yours is {1}", "En iyi değişim: {0} · seninki {1}";
     // The button under the bench grid. {0} is the bench champion and its tier, for example "Yasuo (S)".
     BenchSwapButton = "Swap to {0}", "{0} ile değiştir";
@@ -1390,14 +1389,6 @@ mod tests {
 
     #[test]
     fn the_bench_swap_and_the_teammate_trade_keep_their_own_words() {
-        // `best_swap_parts` splits the tooltip at {0} and at {1}, so {0} comes first in both languages.
-        for lang in [Lang::En, Lang::Tr] {
-            let text = lang.t(Key::BenchBestSwap);
-            assert!(
-                text.find("{0}").unwrap() < text.find("{1}").unwrap(),
-                "{lang:?}: {text}"
-            );
-        }
         assert_eq!(
             Lang::En.fmt(Key::BenchBestSwap, &[&"Yasuo (S)", &"Garen (C)"]),
             "Best swap: Yasuo (S) · yours is Garen (C)"

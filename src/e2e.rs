@@ -99,9 +99,7 @@ pub fn log(event: &str) {
     let Ok(path) = std::env::var("HEXSIGHT_E2E_LOG") else {
         return;
     };
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
+    let ms = crate::datalog::now_ms();
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

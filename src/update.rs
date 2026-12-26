@@ -545,11 +545,6 @@ impl Update {
         }
     }
 
-    /// The release is not newer any more (the fresh answer at the click): nothing to install.
-    pub fn up_to_date(self) -> Update {
-        Update::Current
-    }
-
     /// Let an old failure go, so the button comes back.
     pub fn expired(self, now: std::time::Instant) -> Update {
         match self {
@@ -2032,11 +2027,6 @@ mod tests {
         assert_eq!(
             again.with_state(UpdateState::Idle, t),
             Update::Available("v0.2.0".into())
-        );
-        // No newer release any more: the note goes.
-        assert_eq!(
-            running(UpdateState::Installing).up_to_date(),
-            Update::Current
         );
         assert_eq!(
             Update::Unknown.with_state(UpdateState::Idle, t),

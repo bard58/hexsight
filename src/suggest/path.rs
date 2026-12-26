@@ -9,8 +9,8 @@
 //! the index of the path, an item id, and the plan ids. The weights come from game counts only.
 
 use super::{
-    Build, CORE_BASE, CORE_STEP, ChampStats, FINISHED_GOLD, Input, LATER_BASE, LATER_STEP,
-    OTHER_BASE, OTHER_STEP, Pass, Reason, StaticData, cat, with_earlier_forms,
+    Build, CORE_BASE, CORE_STEP, ChampStats, Input, LATER_BASE, LATER_STEP, OTHER_BASE, OTHER_STEP,
+    Pass, Reason, StaticData, cat, is_finished, with_earlier_forms,
 };
 use crate::model::Path;
 
@@ -76,10 +76,7 @@ struct Weighed<'a> {
 fn owned_finished(sd: &StaticData, held: &[i64]) -> Vec<i64> {
     let mut out: Vec<i64> = Vec::new();
     for &id in held {
-        let fin = sd
-            .item_info
-            .get(&id)
-            .is_some_and(|i| i.total >= FINISHED_GOLD && i.cats & cat::BOOTS == 0);
+        let fin = sd.item_info.get(&id).is_some_and(is_finished);
         if fin && !out.contains(&id) {
             out.push(id);
         }
@@ -640,11 +637,7 @@ mod tests {
         // 3033 (Mortal Reminder) is a finished item in the item list and in no core or later list of
         // Heimerdinger: an augment can give such an item. It counts as no evidence.
         let (sd, d) = (sd(), heimer());
-        assert!(
-            sd.item_info
-                .get(&3033)
-                .is_some_and(|i| i.total >= FINISHED_GOLD)
-        );
+        assert!(sd.item_info.get(&3033).is_some_and(is_finished));
         assert!(
             d.paths
                 .iter()

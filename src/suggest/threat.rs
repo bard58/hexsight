@@ -17,9 +17,9 @@
 //! and who killed you. No rate of any kind is read.
 
 use super::{
-    ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, FINISHED_GOLD, Foe, FoeKind, GameContext, MAX_RULE_TAGS,
-    MIX_RULE_PCT, MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player, RULE_MIN_COUNT,
-    Reason, RuleState, Trigger,
+    ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, Foe, FoeKind, GameContext, MAX_RULE_TAGS, MIX_RULE_PCT,
+    MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player, RULE_MIN_COUNT, Reason, RuleState,
+    Trigger, is_finished,
 };
 use crate::model::{StaticData, cat};
 
@@ -113,7 +113,7 @@ pub(super) fn foe_kind(sd: &StaticData, p: &Player) -> FoeKind {
     // The counts of crit, AP, AD and tank items.
     let mut n = [0u8; 4];
     for i in p.items.iter().filter_map(|id| sd.item_info.get(id)) {
-        if i.total < FINISHED_GOLD || i.cats & cat::BOOTS != 0 || i.tags > MAX_RULE_TAGS {
+        if !is_finished(i) || i.tags > MAX_RULE_TAGS {
             continue;
         }
         let at = if i.cats & cat::CRIT != 0 {

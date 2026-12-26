@@ -14,7 +14,7 @@
 //! items and the score line of each player, and the index of the player.
 
 use crate::data;
-use crate::model::{AugLink, Build, ChampStats, Champion, StaticData, cat};
+use crate::model::{AugLink, Build, ChampStats, Champion, ItemInfo, StaticData, cat};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -82,6 +82,12 @@ const RULE_PICK_MIN: i32 = 60;
 const RULE_PICK_GAP: i32 = 15;
 /// An item with at least this price, and no boots, counts as a finished item.
 const FINISHED_GOLD: u32 = 2000;
+
+/// True for a finished item (`FINISHED_GOLD` or more, and no boots).
+fn is_finished(i: &ItemInfo) -> bool {
+    i.total >= FINISHED_GOLD && i.cats & cat::BOOTS == 0
+}
+
 /// The price of the basic Boots. Boots above it, or with parts, are finished boots.
 const BASIC_BOOTS_GOLD: u32 = 300;
 /// An item with more tags than this is no clear item of any kind: no rule touches it.
@@ -393,9 +399,9 @@ fn is_healer(sd: &StaticData, p: &Player) -> bool {
         .map_or("", |c| c.alias.as_str());
     HEALERS.iter().any(|h| h.eq_ignore_ascii_case(alias))
         || p.items.iter().any(|id| {
-            sd.item_info.get(id).is_some_and(|i| {
-                i.cats & cat::LIFESTEAL != 0 && i.cats & cat::BOOTS == 0 && i.total >= FINISHED_GOLD
-            })
+            sd.item_info
+                .get(id)
+                .is_some_and(|i| i.cats & cat::LIFESTEAL != 0 && is_finished(i))
         })
 }
 
@@ -440,11 +446,7 @@ fn share_of(sd: &StaticData, p: &Player, shares: &HashMap<i64, f32>) -> (f32, f3
 fn finished_items(sd: &StaticData, items: &[i64]) -> usize {
     items
         .iter()
-        .filter(|&id| {
-            sd.item_info
-                .get(id)
-                .is_some_and(|i| i.total >= FINISHED_GOLD && i.cats & cat::BOOTS == 0)
-        })
+        .filter(|&id| sd.item_info.get(id).is_some_and(is_finished))
         .count()
 }
 
@@ -1017,11 +1019,7 @@ fn rank(input: &Input) -> Ranking {
     let owned_with = |bits: u16| {
         owned
             .iter()
-            .filter(|&&id| {
-                info(id).is_some_and(|i| {
-                    i.cats & bits != 0 && i.cats & cat::BOOTS == 0 && i.total >= FINISHED_GOLD
-                })
-            })
+            .filter(|&&id| info(id).is_some_and(|i| i.cats & bits != 0 && is_finished(i)))
             .count()
     };
     // The bonus of each rule, less for each such item that you own, and less with your own resist.

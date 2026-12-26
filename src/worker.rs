@@ -284,7 +284,7 @@ impl ShopSets {
         ShopSets::None
     }
 
-    /// The setting goes off and the window sends `Cmd::ClearItemSets` at once.
+    /// The setting goes off, or a clear is due: the window sends `Cmd::ClearItemSets` at once.
     pub fn switch_off(self) -> ShopSets {
         ShopSets::Clearing
     }
@@ -293,11 +293,6 @@ impl ShopSets {
     /// (for files of an older run).
     pub fn clear_due(self) -> bool {
         self == ShopSets::None
-    }
-
-    /// The window sends `Cmd::ClearItemSets`.
-    pub fn clear_started(self) -> ShopSets {
-        ShopSets::Clearing
     }
 
     /// The worker finished a clear. After the setting went on again, the answer changes nothing.
@@ -1217,7 +1212,7 @@ fn run_update(shared: &Mutex<Shared>, ctx: &egui::Context) {
             // No newer release exists any more: the note goes away.
             {
                 let mut s = shared.lock().unwrap();
-                s.update = std::mem::take(&mut s.update).up_to_date();
+                s.update = update::Update::Current;
             }
             #[cfg(feature = "e2e")]
             crate::e2e::state(&update::UpdateState::Idle);
@@ -5748,7 +5743,7 @@ WindowMode=2
         // Files of an older run: the first champ select sends one clear.
         let s = ShopSets::None;
         assert!(s.clear_due());
-        let s = s.clear_started();
+        let s = s.switch_off();
         assert_eq!(s, ShopSets::Clearing);
         // It failed (or the folder is unknown): no new clear in this champ select.
         let s = s.clear_done(false);

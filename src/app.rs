@@ -141,10 +141,7 @@ impl Settings {
     }
     fn save(&self) {
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let tmp = Self::path().with_extension("tmp");
-            if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(&tmp, Self::path());
-            }
+            crate::cache::write_atomic(&Self::path(), &b);
         }
     }
 }
@@ -1448,20 +1445,6 @@ fn choice_badge(icon: Rect) -> Rect {
 /// The tier of a champion as its letters ("S+", "C"), or "—" without stats.
 fn tier_text(row: Option<ChampRow>) -> &'static str {
     row.map_or("—", |r| TIER_NAMES[r.tier.min(5) as usize])
-}
-
-/// The line under the bench grid in four parts: text, the bench champion, text,
-/// and your champion. English reads "Best swap: Lux (S) → your Garen (C)".
-fn best_swap_parts(lang: Lang, theirs: &str, yours: &str) -> [String; 4] {
-    let template = lang.t(Key::BenchBestSwap);
-    let (head, rest) = template.split_once("{0}").unwrap_or((template, ""));
-    let (mid, tail) = rest.split_once("{1}").unwrap_or((rest, ""));
-    [
-        head.to_string(),
-        theirs.to_string(),
-        mid.to_string(),
-        format!("{yours}{tail}"),
-    ]
 }
 
 /// The champion whose item sets the window asks for now, or `None`. Once per
@@ -3969,7 +3952,7 @@ impl eframe::App for App {
             // With the setting off, no file of ours stays in the shop folder. One clear per
             // champ select is enough for files from an older run. The switch itself deletes at once.
             if !self.settings.item_sets && s.shop_sets.clear_due() && phase == Phase::ChampSelect {
-                s.shop_sets = s.shop_sets.clear_started();
+                s.shop_sets = s.shop_sets.switch_off();
                 let _ = self.h.cmd.send(Cmd::ClearItemSets);
             }
             // After a failed write, wake up once when the next try is due.
@@ -5327,12 +5310,8 @@ impl App {
             if let (Some(best), Some(yours)) = (best, sd.champions.get(&cs.my_champion)) {
                 let theirs = sd.champions.get(&best.id).map_or("?", |c| c.name.as_str());
                 let theirs_tier = format!("{theirs} ({})", tier_text(best.row));
-                let line = best_swap_parts(
-                    lang,
-                    &theirs_tier,
-                    &format!("{} ({})", yours.name, tier_text(mine)),
-                )
-                .concat();
+                let yours_tier = format!("{} ({})", yours.name, tier_text(mine));
+                let line = lang.fmt(Key::BenchBestSwap, &[&theirs_tier, &yours_tier]);
                 ui.add_space(4.0);
                 // The whole line is the tooltip. A long name ends with "…" in the button.
                 let look = BlockButton {
@@ -13113,13 +13092,8 @@ mod tests {
                 ("Ezreal (A)", "Malphite (B)"),
                 ("Jinx (S+)", "Kassadin (D)"),
             ] {
-                let parts = best_swap_parts(lang, theirs, yours);
-                assert_eq!(
-                    parts.concat(),
-                    lang.fmt(Key::BenchBestSwap, &[&theirs, &yours])
-                );
-                assert_eq!((parts[1].as_str(), parts[3].as_str()), (theirs, yours));
-                let w = text_width(&ctx, &parts.concat(), FontId::proportional(11.5));
+                let line = lang.fmt(Key::BenchBestSwap, &[&theirs, &yours]);
+                let w = text_width(&ctx, &line, FontId::proportional(11.5));
                 assert!(w <= width, "{lang:?} {theirs} {yours}: {w:.1} of {width}");
             }
         }

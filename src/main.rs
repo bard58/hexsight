@@ -161,9 +161,7 @@ fn main() -> eframe::Result {
             .append(true)
             .open(path)
         {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as i64);
+            let now = datalog::now_ms();
             let thread = std::thread::current();
             let line = crash_line(
                 env!("CARGO_PKG_VERSION"),

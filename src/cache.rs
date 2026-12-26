@@ -283,7 +283,7 @@ fn valid_body(url: &str, body: &[u8], json: bool) -> bool {
 
 /// Write to a temp file next to `path`, then rename it over `path`.
 /// A cut write never leaves a broken file. Ignore errors.
-fn write_atomic(path: &Path, bytes: &[u8]) {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) {
     let tmp = path.with_extension("tmp");
     if std::fs::write(&tmp, bytes)
         .and_then(|()| std::fs::rename(&tmp, path))
