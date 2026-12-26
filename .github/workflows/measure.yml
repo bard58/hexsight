@@ -10,10 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { v: all0, p: "[profile.test]\ndebug = false\n[profile.test.package.\"*\"]\nopt-level = 1\n" }
-          - { v: allLines, p: "[profile.test]\ndebug = \"line-tables-only\"\n[profile.test.package.\"*\"]\nopt-level = 1\ndebug = false\n" }
-          - { v: hot, p: "[profile.test]\ndebug = \"line-tables-only\"\n[profile.test.package.\"*\"]\ndebug = false\n[profile.test.package.egui]\nopt-level = 1\n[profile.test.package.epaint]\nopt-level = 1\n[profile.test.package.emath]\nopt-level = 1\n[profile.test.package.ecolor]\nopt-level = 1\n[profile.test.package.vello_cpu]\nopt-level = 1\n[profile.test.package.skrifa]\nopt-level = 1\n" }
           - { v: base, p: "" }
+          - { v: hot2, p: "[profile.test]\ndebug = false\n[profile.test.package.egui]\nopt-level = 1\n[profile.test.package.epaint]\nopt-level = 1\n[profile.test.package.emath]\nopt-level = 1\n[profile.test.package.ecolor]\nopt-level = 1\n[profile.test.package.vello_cpu]\nopt-level = 1\n[profile.test.package.vello_common]\nopt-level = 1\n[profile.test.package.skrifa]\nopt-level = 1\n[profile.test.package.read-fonts]\nopt-level = 1\n[profile.test.package.font-types]\nopt-level = 1\n[profile.test.package.harfrust]\nopt-level = 1\n[profile.test.package.kurbo]\nopt-level = 1\n[profile.test.package.peniko]\nopt-level = 1\n" }
+          - { v: hot3, p: "[profile.test]\ndebug = false\n[profile.test.package.egui]\nopt-level = 1\n[profile.test.package.epaint]\nopt-level = 1\n[profile.test.package.emath]\nopt-level = 1\n[profile.test.package.ecolor]\nopt-level = 1\n[profile.test.package.vello_cpu]\nopt-level = 1\n[profile.test.package.vello_common]\nopt-level = 1\n[profile.test.package.skrifa]\nopt-level = 1\n[profile.test.package.read-fonts]\nopt-level = 1\n[profile.test.package.font-types]\nopt-level = 1\n[profile.test.package.harfrust]\nopt-level = 1\n[profile.test.package.kurbo]\nopt-level = 1\n[profile.test.package.peniko]\nopt-level = 1\n[profile.test.package.image]\nopt-level = 1\n[profile.test.package.png]\nopt-level = 1\n[profile.test.package.zune-jpeg]\nopt-level = 1\n[profile.test.package.zune-core]\nopt-level = 1\n[profile.test.package.fdeflate]\nopt-level = 1\n[profile.test.package.miniz_oxide]\nopt-level = 1\n[profile.test.package.serde_json]\nopt-level = 1\n[profile.test.package.ring]\nopt-level = 1\n" }
+          - { v: hot3o2, p: "[profile.test]\ndebug = false\n[profile.test.package.egui]\nopt-level = 2\n[profile.test.package.epaint]\nopt-level = 2\n[profile.test.package.emath]\nopt-level = 2\n[profile.test.package.ecolor]\nopt-level = 2\n[profile.test.package.vello_cpu]\nopt-level = 2\n[profile.test.package.vello_common]\nopt-level = 2\n[profile.test.package.skrifa]\nopt-level = 2\n[profile.test.package.read-fonts]\nopt-level = 2\n[profile.test.package.font-types]\nopt-level = 2\n[profile.test.package.harfrust]\nopt-level = 2\n[profile.test.package.kurbo]\nopt-level = 2\n[profile.test.package.peniko]\nopt-level = 2\n[profile.test.package.image]\nopt-level = 2\n[profile.test.package.png]\nopt-level = 2\n[profile.test.package.zune-jpeg]\nopt-level = 2\n[profile.test.package.zune-core]\nopt-level = 2\n[profile.test.package.fdeflate]\nopt-level = 2\n[profile.test.package.miniz_oxide]\nopt-level = 2\n[profile.test.package.serde_json]\nopt-level = 2\n[profile.test.package.ring]\nopt-level = 2\n" }
+          - { v: excl, p: "[profile.test]\ndebug = false\n[profile.test.package.\"*\"]\nopt-level = 1\n[profile.test.package.windows]\nopt-level = 0\n[profile.test.package.windows-sys]\nopt-level = 0\n[profile.test.package.winit]\nopt-level = 0\n[profile.test.package.eframe]\nopt-level = 0\n[profile.test.package.egui_glow]\nopt-level = 0\n[profile.test.package.egui-winit]\nopt-level = 0\n[profile.test.package.ureq]\nopt-level = 0\n" }
     name: variant ${{ matrix.v }}
     runs-on: windows-latest
     steps:
@@ -24,40 +25,9 @@ jobs:
         run: |
           printf '\n%b' "$P" >> Cargo.toml; tail -12 Cargo.toml
           t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || tail -20 log; echo "TIME ${{ matrix.v }} $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}') $(grep '^test result' log)"; }
-          t cold cargo test --locked --no-run
+          t cold cargo test --locked --no-run --timings
           for i in 1 2; do touch src/main.rs; t rebuild cargo test --locked --no-run; done
           for i in 1 2 3; do t test cargo test --locked; done
           rm -rf target/debug/incremental; du -sm target; tar -cf - target | zstd -q | wc -c | awk '{print "ZSTDMB", $1/1e6}'
-  win-clippy:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - shell: bash
-        run: |
-          t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || tail -20 log; echo "TIME winclippy $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}')"; }
-          t cold cargo clippy --all-targets --locked -- -D warnings
-          for i in 1 2; do touch src/main.rs; t again cargo clippy --all-targets --locked -- -D warnings; done
-          rm -rf target/debug/incremental; du -sm target; tar -cf - target | zstd -q | wc -c | awk '{print "ZSTDMB", $1/1e6}'
-  linux-clippy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          rustup target add x86_64-pc-windows-msvc
-          V=$(ls /usr/bin | grep -oP '^clang-cl-\K\d+' | sort -n | tail -1)
-          export CC_x86_64_pc_windows_msvc=clang-cl-$V AR_x86_64_pc_windows_msvc=llvm-lib-$V PATH=/usr/lib/llvm-$V/bin:$PATH CARGO_BUILD_TARGET=x86_64-pc-windows-msvc
-          t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || { grep -vE '^\s+(cargo:|[A-Z_a-z0-9-]+ = )' log | tail -40; }; echo "TIME linclippy $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}')"; }
-          t cold cargo clippy --all-targets --locked -- -D warnings
-          for i in 1 2; do touch src/main.rs; t again cargo clippy --all-targets --locked -- -D warnings; done
-          tail -2 log; rm -rf target/x86*/debug/incremental; du -sm target
-  release:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - shell: bash
-        run: |
-          t() { local s=$(date +%s.%N); "${@:2}" > log 2>&1 || tail -20 log; echo "TIME release $1 $(echo "$(date +%s.%N) $s" | awk '{print $1-$2}')"; }
-          t cold cargo build --release --locked
-          sha256sum target/release/hexsight.exe
-          for i in 1 2; do touch src/main.rs; t warm cargo build --release --locked; sha256sum target/release/hexsight.exe; done
-          du -sm target
+      - uses: actions/upload-artifact@v4
+        with: { name: "timings-${{ matrix.v }}", path: target/cargo-timings }
