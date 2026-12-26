@@ -4,9 +4,9 @@ English | [Türkçe](README.tr.md)
 
 [![CI](https://github.com/bard58/hexsight/actions/workflows/ci.yml/badge.svg)](https://github.com/bard58/hexsight/actions/workflows/ci.yml)
 
-**Three augment cards. Their tiers and game counts. Your call.**
+**Three augment cards. A letter and a reason for each. Your call.**
 
-Hexsight is a free, open-source Windows overlay for League. At each augment pick, Windows OCR reads the three cards from your screen and shows a tier letter, a game count and a three-bar confidence meter over the game. It never tells you which card to pick. It is not endorsed by Riot Games (see [Legal](#legal)).
+Hexsight is a free, open-source Windows overlay for League. At each augment pick, Windows OCR reads the three cards from your screen and shows a letter for each one over the game: S, A, B or C. The main window adds a short reason for each letter and one line that sums up the three cards. The letters come from Hexsight's own rules and from the texts of the champions and the cards, not from win rates. They are an opinion, and the pick is yours. It is not endorsed by Riot Games (see [Legal](#legal)).
 
 - **Champion select:** Tier badges on bench champions, one-click swaps, and trade requests that you accept or decline with a click.
 - **Get set:** Summoner spell suggestions and item sets written into the in-game shop.
@@ -17,7 +17,7 @@ Hexsight is a free, open-source Windows overlay for League. At each augment pick
 **[Download Hexsight for Windows](https://github.com/bard58/hexsight/releases)**
 
 <p align="center">
-  <img src="docs/screenshots/01-overlay-strip.png" alt="The Hexsight overlay at a pick screen: for each of the three cards, the tier letter, the number of games behind it and a three-bar confidence meter. The right card has few games, so it says limited." width="340">
+  <img src="docs/screenshots/01-overlay-strip.png" alt="The Hexsight overlay at a pick screen." width="340">
   &nbsp;&nbsp;
   <img src="docs/screenshots/02-champ-select.png" alt="Hexsight in champ select: the bench with a tier on each champion, a button for the best swap, the summoner spell pair, and the builds that go into the in-game shop." width="300">
 </p>
@@ -27,8 +27,8 @@ Hexsight is a free, open-source Windows overlay for League. At each augment pick
 ## What it does
 
 - **Reads your augment offers.** At each pick (level 3, then 7, 11, and 15), Hexsight reads the three cards from your screen with the Windows built-in OCR. OCR means text recognition from an image. The hotkey F9 reads the cards at once.
-- **Shows the facts behind each tier.** For each card you see the tier letter, the number of games, and a three-bar confidence meter. The overlay strip over the game shows the tier letter and the game count of each card. The main window shows the same with the augment name and icon. A card with a small sample says "limited".
-- **Marks the cards.** Three marks are on by default, by the maintainer's decision: a green frame with the word "top" on the cards with the letter S, the line "Pairs well with X if picked earlier", and a "fits" mark on an augment that matches an item of your build. None of them shows a number. Riot's list of use cases that it does not approve names apps that dictate player decisions, so each mark has its own switch in Settings > Card marks. Turn a mark off there if you do not want it. A beta setting, "Show badges on augment cards", puts a badge above each card in the game. It is on by default too.
+- **Grades the three cards.** Each card gets a letter (S, A, B or C) for your champion. The letter comes from a table that was made from the game texts. Your items, the pick screen, your allies and the enemy team can move it. The main window shows the letter with the augment name and a short reason, such as "Fits your ultimate". One line above the cards sums up the screen, for example "X or Y: close call" or "All weak: a reroll is worth it". The overlay strip and the badges show the letters. A pick screen shows no win rate of an augment. The only numbers are your own: how often you took the augment before, and with how many wins.
+- **Marks the cards.** Three marks are on by default, by the maintainer's decision: a green frame with the word "top" on the cards with the letter S, the line "Pairs well with X if picked earlier", and a "fits" mark on an augment that matches an item of your build. None of them shows a number. Riot's list of use cases that it does not approve names apps that dictate player decisions, so each mark has its own switch in Settings > Card marks. Turn a mark off there if you do not want it. The setting "Tier badges on cards (beta)" puts a badge with the letter above each card in the game. It is on by default too.
 - **Helps in champion select.** Before you have a champion, it shows the champions that League offers you, with their tier and games. After that, it shows your champion and the bench, with a tier badge on each bench icon, and it marks the best swap. One click swaps you with a bench champion. When a teammate asks to trade champions with you, Hexsight shows the request, and you accept or decline it with a click. It also suggests the summoner spells that most players take. You pick them yourself in League. Hexsight swaps, accepts, and declines only when you click.
 - **Writes item sets.** In champion select, Hexsight writes one item set for each build style into the in-game shop. The sets have names like "Hexsight - Galio Tank". A switch in Settings turns this off.
 - **Suggests your next items.** In a Mayhem game, the main window lists the next items for your champion. The overlay shows them as a short card when the list changes and while you are dead. The tips come from build data and from simple rules of Hexsight, not from win rates. The tips follow the build path that you are on, show the next steps after them, and name the enemies that a tip is against ("Amumu and Nautilus are tanky"). While you are dead, they say who killed you when only one enemy can have done it. A short summary of the enemy team shows with the tips: the damage mix, the fed enemy and its build, and the healers. The main window also shows the tanks. Hexsight buys nothing. Two switches in Settings turn the tips and the summary off.
@@ -52,8 +52,8 @@ Hexsight is built to stay within the rules for tools that help during a game.
 
 - **It does not read or change game memory.** It does not inject a DLL. It does not open the game process.
 - **It does not press keys or click for you.** It only reads the screen and local data. You make every pick.
-- **It does not say "pick this".** It shows facts. You decide.
-- **It shows no augment win rates.** There is no setting for them and no hidden mode. Riot's developer policy lists augment win rates as not approved for apps and overlays ([Riot developer docs](https://developer.riotgames.com/docs/lol), checked 2026-10-24). Hexsight shows tiers, game counts, and a confidence meter. The only win rate in the app is your own, on the My games page.
+- **It does not pick for you.** The letters, the reasons and the line above the cards are advice from Hexsight's rules. They can be wrong. Hexsight clicks no card, and you decide.
+- **It shows no augment win rates.** There is no setting for them and no hidden mode. Riot's developer policy lists augment win rates as not approved for apps and overlays ([Riot developer docs](https://developer.riotgames.com/docs/lol), checked 2026-10-24). A pick screen shows Hexsight's own letters with a reason. The only win rate in the app is your own, on the My games page.
 - **Your data stays on your PC.** `history.json` never leaves your computer. There is no account, no telemetry, and no crash report.
 - **It sends only plain requests for public data.** These are stats, names, and images, and at most once a day the number of the latest version from GitHub. A switch in Settings turns the version check off. The requests carry no account data. See [PRIVACY.md](PRIVACY.md) for the full list of hosts, files, and registry entries.
 
@@ -67,11 +67,11 @@ You need Windows and the League of Legends client on the same PC. We tested Hexs
 2. **Set League to Borderless.** In League, open Settings, then Video, then Window Mode, and choose Borderless. Windowed also works. Hexsight copies pixels from the screen, so it cannot read a Fullscreen game. If Hexsight sees Fullscreen, it shows a "Set to Borderless" button. The button changes the League setting only when you click it, and the change applies from the next game.
 3. **Start Hexsight, then start a game.** Double-click the exe. The pill in the title bar says "League closed" while Hexsight cannot find your League Client. It changes to "League open" when it finds the client, and to "Lobby" when you join a lobby. Join an ARAM Mayhem game.
 
-Move the exe to a folder that you keep, for example `%LOCALAPPDATA%\Programs\Hexsight`, before you turn on "Start with Windows in the background" (in Settings, or when Hexsight asks). Windows starts the exe from the path that it had at that time. If you move the file later, turn the setting off and on again.
+Move the exe to a folder that you keep, for example `%LOCALAPPDATA%\Programs\Hexsight`, before you turn on "Start with Windows" (in Settings, or when Hexsight asks). Windows starts the exe from the path that it had at that time. If you move the file later, turn the setting off and on again.
 
 Card reading uses the text recognition of Windows. If Hexsight says that card reading does not work, add English (United States) to Windows: Settings, then Time & language, then Language & region.
 
-To remove Hexsight, turn off "Start with Windows in the background", and turn off "Send the build to the in-game shop" while the League Client is open (Hexsight then deletes its item sets). Quit Hexsight, then delete the exe and the `%LOCALAPPDATA%\Hexsight` folder.
+To remove Hexsight, turn off "Start with Windows", and turn off "Send build to the in-game shop" while the League Client is open (Hexsight then deletes its item sets). Quit Hexsight, then delete the exe and the `%LOCALAPPDATA%\Hexsight` folder.
 
 Hotkeys: **F8** shows or hides the overlay. **Ctrl+F8** unlocks the overlay, so you can drag it. **F9** reads the cards now. You can change the keys in Settings.
 
@@ -85,16 +85,16 @@ The portable zip keeps all Hexsight data next to the app. Use it on a USB stick,
 
 **Where the data goes.** Hexsight keeps the settings, your saved games, the cache, and a saved scan in the `Hexsight-data` folder next to the exe. Settings > About shows a line that starts with "Portable mode". If Hexsight cannot write to that folder (for example under `C:\Program Files`, or on a read-only stick), it uses `%LOCALAPPDATA%\Hexsight`. The About line then says so.
 
-**What stays outside the folder.** The item sets in your League folder, and the registry value of "Start with Windows in the background" when you turn that setting on. The portable copy does not ask about this setting at the first start. The registry value points to the exe in its current folder, so turn the setting off before you move the folder.
+**What stays outside the folder.** The item sets in your League folder, and the registry value of "Start with Windows" when you turn that setting on. The portable copy does not ask about this setting at the first start. The registry value points to the exe in its current folder, so turn the setting off before you move the folder.
 
-**Remove it.** Turn off "Start with Windows in the background" if you turned it on. Turn off "Send the build to the in-game shop" while the League Client is open, so Hexsight deletes its item sets. Close Hexsight, then delete the folder.
+**Remove it.** Turn off "Start with Windows" if you turned it on. Turn off "Send build to the in-game shop" while the League Client is open, so Hexsight deletes its item sets. Close Hexsight, then delete the folder.
 
 **Go back to the normal mode.** Delete `Hexsight.portable`. Hexsight then uses `%LOCALAPPDATA%\Hexsight`. It does not move the `Hexsight-data` folder. To keep your data, copy the files of `Hexsight-data` to `%LOCALAPPDATA%\Hexsight` yourself while Hexsight is closed.
 
 ## FAQ
 
 **Will I get banned?**
-Riot has not reviewed Hexsight, and nobody can promise that. Hexsight reads the screen, the Live Client Data API, and the League Client API on your PC. It does not read memory, inject code, or send input. It does not tell you which augment to pick. Read the Riot rules yourself and decide.
+Riot has not reviewed Hexsight, and nobody can promise that. Hexsight reads the screen, the Live Client Data API, and the League Client API on your PC. It does not read memory, inject code, or send input. It gives each augment card a letter and says when one card is the clear best. That is advice, and it picks nothing for you. Read the Riot rules yourself and decide.
 
 **Does it work with Vanguard?**
 Hexsight does not touch game memory, so the Riot change of 2026-10-06 does not apply to what it does. Riot says it blocks game memory access for unknown third-party apps from that date. Riot's page names memory access only. It does not mention screen capture or OCR ([Riot support](https://support.riotgames.com/en-us/riot/performance/game-memory-access-removed-for-third-party-apps), checked 2026-10-24). That is why we say: Hexsight should not be affected, but Riot has not confirmed it for screen reading.
@@ -109,19 +109,19 @@ Get-FileHash .\hexsight-vX.Y.Z-windows-x64.exe -Algorithm SHA256
 On Windows 11, Smart App Control can block an unsigned file with no "Run anyway" choice ([Microsoft, checked 2026-10-24](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)). Signed releases are planned. You can also build the exe yourself (see [Build from source](#build-from-source)).
 
 **My antivirus flags the exe.**
-Hexsight polls hotkeys, captures the screen, and can write a Run registry value when you turn on "Start with Windows in the background". Some scanners warn on these traits. The source is open. Build it yourself if you do not trust the download.
+Hexsight polls hotkeys, captures the screen, and can write a Run registry value when you turn on "Start with Windows". Some scanners warn on these traits. The source is open. Build it yourself if you do not trust the download.
 
 **Does it work in Fullscreen?**
 No. Set League to Borderless. In Fullscreen, the overlay shows a note.
 
 **Does it work in other game modes?**
-The augment reader runs in ARAM Mayhem only (queue 2400, mode KIWI in the Live Client Data API). The bench card works in every ARAM queue.
+The augment reader runs in ARAM Mayhem only (for example queue 2400, mode KIWI in the Live Client Data API). The bench card works in every ARAM queue.
 
 **Why does the Turkish name show as "ARAM: Şamata"?**
 The Turkish League client uses that name for the mode. Hexsight follows your client language.
 
 **Does it show augment win rates?**
-No. Riot's developer policy lists them as not approved. Hexsight shows no augment win rate: there is no setting and no hidden mode for it. It shows tiers, game counts, and a confidence meter.
+No. Riot's developer policy lists them as not approved. Hexsight shows no augment win rate: there is no setting and no hidden mode for it. A pick screen shows a letter from Hexsight's own rules and a short reason.
 
 **Is it really free?**
 Yes. The data sources allow non-commercial use only, so Hexsight has no ads, no paid tier, and no donation button.
