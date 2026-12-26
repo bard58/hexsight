@@ -323,6 +323,14 @@ pub struct Foe {
     pub heals: bool,
 }
 
+/// The share of a side (ability power or attack damage) in the damage gold of a foe, 0 to 1. `None`
+/// when the foe has no damage gold.
+pub fn foe_share(f: &Foe, ap: bool) -> Option<f32> {
+    let total = u64::from(f.ap_gold) + u64::from(f.ad_gold);
+    let side = u64::from(if ap { f.ap_gold } else { f.ad_gold });
+    (total > 0).then_some(side as f32 / total as f32)
+}
+
 /// What the enemy team looks like. Every part is Hexsight's own estimate, not statistics.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GameContext {

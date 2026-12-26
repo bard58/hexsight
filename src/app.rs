@@ -2958,14 +2958,6 @@ fn names_of<'a>(sd: &'a StaticData, ids: &[i64]) -> Option<Vec<&'a str>> {
         .collect()
 }
 
-/// The share of a side (ability power or attack damage) in the damage gold of a foe, 0 to 1. `None`
-/// when the foe has no damage gold.
-fn foe_share(f: &suggest::Foe, ap: bool) -> Option<f32> {
-    let total = u64::from(f.ap_gold) + u64::from(f.ad_gold);
-    let side = u64::from(if ap { f.ap_gold } else { f.ad_gold });
-    (total > 0).then_some(side as f32 / total as f32)
-}
-
 /// The enemies that a rule reason is about, for their faces and names (F6). The damage rules take
 /// the two foes with the most gold of that side among those with half of their gold or more on it
 /// (a tie goes to the lower id). Anti-heal takes the healers (one healer: the fed one), the tank rule
@@ -2975,7 +2967,7 @@ fn reason_faces(r: Reason, ctx: &GameContext) -> Vec<i64> {
         let mut foes: Vec<&suggest::Foe> = ctx
             .foes
             .iter()
-            .filter(|f| foe_share(f, ap).is_some_and(|s| s >= 0.5))
+            .filter(|f| suggest::foe_share(f, ap).is_some_and(|s| s >= 0.5))
             .collect();
         foes.sort_by_key(|f| {
             (
@@ -3160,7 +3152,7 @@ fn recap_texts(lang: Lang, sd: &StaticData, a: &Advice) -> Vec<String> {
         }
         let base = lang.fmt(Key::RecapKilledBy, &[&name]);
         if let (Some(s), Some(f)) = (&score, foe) {
-            let ap = foe_share(f, true);
+            let ap = suggest::foe_share(f, true);
             if let Some(ap) = ap {
                 let (side, label) = if ap >= 0.5 {
                     (ap, "AP")

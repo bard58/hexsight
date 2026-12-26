@@ -19,7 +19,7 @@
 use super::{
     ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, Foe, FoeKind, GameContext, MAX_RULE_TAGS, MIX_RULE_PCT,
     MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player, RULE_MIN_COUNT, Reason, RuleState,
-    Trigger, is_finished,
+    Trigger, foe_share, is_finished,
 };
 use crate::model::{StaticData, cat};
 
@@ -160,16 +160,10 @@ pub(super) struct Threat {
     pub(super) fed_rule: Option<i64>,
 }
 
-/// The AP share of a foe, 0 to 1. `None` when it has no gold of either kind.
-fn ap_share(f: &Foe) -> Option<f32> {
-    let all = f.ap_gold + f.ad_gold;
-    (all > 0).then_some(f.ap_gold as f32 / all as f32)
-}
-
 /// The resist bit against a foe: magic resist for an AP share of `AP_SHARE` or more, armor for
 /// `AD_SHARE` or less, or (with `crit`) for a crit build. A mixed foe gives none.
 fn resist_bit(f: &Foe, crit: bool) -> Option<u16> {
-    let share = ap_share(f);
+    let share = foe_share(f, true);
     if share.is_some_and(|s| s >= AP_SHARE) {
         Some(cat::MR)
     } else if share.is_some_and(|s| s <= AD_SHARE) || (crit && matches!(f.kind, FoeKind::Crit(_))) {
