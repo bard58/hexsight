@@ -990,11 +990,16 @@ fn same_row(cols: Vec<(Card, f32)>) -> Vec<(Card, f32)> {
         .collect()
 }
 
+/// `mean_brightness` reads every 8th pixel, and `capture_hash` every 61st byte.
+/// `CardArea` reads the same ones of its part of the capture.
+const BRIGHT_STEP: usize = 8;
+const HASH_STEP: usize = 61;
+
 /// Mean brightness of a BGRA capture: 0 (black) to 255 (white). It reads every
 /// 8th pixel, so a 4 MB capture costs a few microseconds.
 pub fn mean_brightness(bgra: &[u8]) -> f32 {
     let (mut sum, mut n) = (0u64, 0u64);
-    for px in bgra.as_chunks::<4>().0.iter().step_by(8) {
+    for px in bgra.as_chunks::<4>().0.iter().step_by(BRIGHT_STEP) {
         sum += px[0] as u64 + px[1] as u64 + px[2] as u64;
         n += 3;
     }
@@ -1006,7 +1011,7 @@ pub fn mean_brightness(bgra: &[u8]) -> f32 {
 /// minimap and its clock change all the time.
 pub fn capture_hash(bgra: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bgra.iter().step_by(61) {
+    for b in bgra.iter().step_by(HASH_STEP) {
         h ^= *b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -1054,6 +1059,12 @@ pub fn cards_visible(bgra: &[u8], w: u32, h: u32) -> bool {
     if w < 64 || h < 64 || bgra.len() < w * h * 4 {
         return true;
     }
+    cards_in(Part::whole(bgra, w, h))
+}
+
+/// `cards_visible` on a part of a capture that holds the whole `card_area`.
+fn cards_in(part: Part) -> bool {
+    let (w, h) = (part.w, part.h);
     // The capture holds 66 % of the game height, and the cards scale with it.
     let game_h = h as f32 / 0.66;
     let unit = game_h / 1080.0;
@@ -1064,8 +1075,8 @@ pub fn cards_visible(bgra: &[u8], w: u32, h: u32) -> bool {
         if x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32 {
             return None;
         }
-        let i = (y as usize * w + x as usize) * 4;
-        Some([bgra[i + 2] as i32, bgra[i + 1] as i32, bgra[i] as i32])
+        let p = part.row(x as i32, y as i32, 1);
+        Some([p[2] as i32, p[1] as i32, p[0] as i32])
     };
     let lum = |p: [i32; 3]| (p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8;
     let mut cards = 0;
@@ -1093,6 +1104,133 @@ pub fn cards_visible(bgra: &[u8], w: u32, h: u32) -> bool {
         }
     }
     cards >= CARDS_NEEDED
+}
+
+/// The pixels of a part of a capture. `at` is the part, in pixels of the whole
+/// capture, which is `w` x `h`.
+#[derive(Clone, Copy)]
+struct Part<'a> {
+    bgra: &'a [u8],
+    at: Crop,
+    w: usize,
+    h: usize,
+}
+
+impl<'a> Part<'a> {
+    fn whole(bgra: &'a [u8], w: usize, h: usize) -> Self {
+        let at = Crop {
+            x: 0,
+            y: 0,
+            w: w as i32,
+            h: h as i32,
+        };
+        Part { bgra, at, w, h }
+    }
+
+    /// The bytes of `n` pixels from the place (x, y) of the whole capture.
+    fn row(&self, x: i32, y: i32, n: i32) -> &'a [u8] {
+        let i = ((y - self.at.y) * self.at.w + x - self.at.x) as usize * 4;
+        &self.bgra[i..i + n as usize * 4]
+    }
+
+    /// The pixels of `area` that `mean_brightness` and `capture_hash` read on the
+    /// whole capture: a lower limit for that brightness, and a hash. With another
+    /// hash here, the hash of the whole capture is another one too.
+    fn look(&self, area: Crop) -> (f32, u64) {
+        let mut sum = 0u64;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ ((self.w as u64) << 32 | self.h as u64);
+        for y in area.y..area.y + area.h {
+            let row = self.row(area.x, y, area.w);
+            // The number of the first pixel of this row in the whole capture.
+            let first = y as usize * self.w + area.x as usize;
+            let skip = first.next_multiple_of(BRIGHT_STEP) - first;
+            for px in row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .skip(skip)
+                .step_by(BRIGHT_STEP)
+            {
+                sum += px[0] as u64 + px[1] as u64 + px[2] as u64;
+            }
+            let skip = (first * 4).next_multiple_of(HASH_STEP) - first * 4;
+            for b in row.iter().skip(skip).step_by(HASH_STEP) {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        let n = (self.w * self.h).div_ceil(BRIGHT_STEP) * 3;
+        (sum as f32 / n as f32, h)
+    }
+}
+
+/// The part of a `w` x `h` capture that holds every point of `cards_visible`:
+/// about 31 % of the pixels at 16:9. `None` for a capture that it does not judge.
+fn card_area(w: i32, h: i32) -> Option<Crop> {
+    if w < 64 || h < 64 {
+        return None;
+    }
+    // The same steps as in `cards_in`, so each point rounds to the same pixel.
+    let game_h = h as f32 / 0.66;
+    let unit = game_h / 1080.0;
+    let cx = w as f32 / 2.0;
+    let x = |dx: f32| ((cx + dx * unit).round() as i32).clamp(0, w - 1);
+    let y = |row: f32| (((row - 0.12) * game_h).round() as i32).clamp(0, h - 1);
+    let (left, right) = (x(-CARD_PITCH - CARD_RIM), x(CARD_PITCH + CARD_RIM));
+    let (top, bottom) = (y(RIM_ROWS[0]), y(RIM_ROWS[RIM_ROWS.len() - 1]));
+    Some(Crop {
+        x: left,
+        y: top,
+        w: right - left + 1,
+        h: bottom - top + 1,
+    })
+}
+
+/// A capture of only the `card_area` of the game window, for a heartbeat.
+pub struct CardArea {
+    bgra: Vec<u8>,
+    /// The place of `bgra` in the capture of `capture_shot`, and the size of that capture.
+    at: Crop,
+    w: usize,
+    h: usize,
+}
+
+impl CardArea {
+    fn part(&self) -> Part<'_> {
+        Part {
+            bgra: &self.bgra,
+            at: self.at,
+            w: self.w,
+            h: self.h,
+        }
+    }
+
+    /// The answer of `cards_visible` for the whole capture.
+    pub fn cards_visible(&self) -> bool {
+        cards_in(self.part())
+    }
+}
+
+/// Capture only the pixels that `cards_visible` needs. `None` without a game
+/// window or when the capture failed: use `capture_shot`. The test hook
+/// HEXSIGHT_SCAN_IMAGE gives `None` too, so it always takes the whole image.
+pub fn capture_card_area() -> Option<CardArea> {
+    if std::env::var_os("HEXSIGHT_SCAN_IMAGE").is_some() {
+        return None;
+    }
+    let r = game_window_rect()?;
+    let (gw, gh) = (r.right - r.left, r.bottom - r.top);
+    if gw < 200 || gh < 200 {
+        return None;
+    }
+    let crop = crop_of(r.left, r.top, gw, gh);
+    let at = card_area(crop.w, crop.h)?;
+    Some(CardArea {
+        bgra: capture(crop.x + at.x, crop.y + at.y, at.w, at.h)?,
+        at,
+        w: crop.w as usize,
+        h: crop.h as usize,
+    })
 }
 
 /// A capture with a mean brightness under this value is black.
@@ -1141,6 +1279,8 @@ pub struct CaptureWatch {
     /// The game level at the first scan of this run of the same hash.
     level_at_start: i64,
     health: CaptureHealth,
+    /// The hash of the `card_area` of the last scan. `None` after a black scan.
+    area: Option<u64>,
 }
 
 impl CaptureWatch {
@@ -1169,6 +1309,39 @@ impl CaptureWatch {
             CaptureHealth::Fine
         };
         self.health
+    }
+
+    /// `step` for a whole capture. It also keeps the hash of the card area, so
+    /// that `step_area` can compare the next scan with this one.
+    pub fn step_shot(&mut self, shot: &Shot, level: i64) -> CaptureHealth {
+        let health = self.step(&shot.bgra, level);
+        self.area = card_area(shot.crop.w, shot.crop.h)
+            .filter(|_| health != CaptureHealth::Black)
+            .map(|area| {
+                let (w, h) = (shot.crop.w as usize, shot.crop.h as usize);
+                Part::whole(&shot.bgra, w, h).look(area).1
+            });
+        health
+    }
+
+    /// One scan of the card area alone. It answers only when the area proves that
+    /// the whole capture is fine: bright enough that the whole is not black, and
+    /// not the same as in the last scan. `None` means that the area cannot tell
+    /// (a dark or a still area, or no scan before). The caller then takes the
+    /// whole capture and gives it to `step_shot`, so each warning comes from a
+    /// whole capture.
+    pub fn step_area(&mut self, area: &CardArea) -> Option<CaptureHealth> {
+        let last = self.area?;
+        let (at_least, hash) = area.part().look(area.at);
+        if at_least < BLACK_BELOW || hash == last {
+            return None;
+        }
+        // The image changed: a run of equal scans starts at the next whole capture.
+        self.area = Some(hash);
+        self.hash = None;
+        self.same = 0;
+        self.health = CaptureHealth::Fine;
+        Some(self.health)
     }
 }
 
@@ -2135,6 +2308,203 @@ mod tests {
             t.elapsed().as_secs_f64() * 1e6 / calls as f64
         );
         assert_eq!(hit, cards, "a pick screen was missed");
+    }
+
+    // ---- The card area: a part of the capture gives the answer of the whole.
+
+    /// The card area of a capture, as `capture_card_area` takes it from the screen.
+    fn cut(bgra: &[u8], w: u32, h: u32) -> CardArea {
+        let at = card_area(w as i32, h as i32).unwrap();
+        let whole = Part::whole(bgra, w as usize, h as usize);
+        CardArea {
+            bgra: (at.y..at.y + at.h)
+                .flat_map(|y| whole.row(at.x, y, at.w).to_vec())
+                .collect(),
+            at,
+            w: w as usize,
+            h: h as usize,
+        }
+    }
+
+    fn shot_of(bgra: Vec<u8>, w: u32, h: u32) -> Shot {
+        let crop = Crop {
+            x: 0,
+            y: 0,
+            w: w as i32,
+            h: h as i32,
+        };
+        Shot {
+            bgra,
+            crop,
+            game: crop,
+            game_window: true,
+        }
+    }
+
+    #[test]
+    fn the_card_area_gives_the_answer_of_the_whole_capture() {
+        // Also odd sizes, 21:9, 4K, and windows so narrow that points fall outside.
+        for (gw, gh) in [
+            (1920, 1080),
+            (1280, 720),
+            (1367, 769),
+            (2560, 1080),
+            (1728, 1080),
+            (3840, 2160),
+            (900, 1000),
+            (300, 1000),
+            (211, 203),
+        ] {
+            for (cards, body) in [(0, TEAL), (1, TEAL), (2, TEAL), (3, [150, 120, 40])] {
+                let (bgra, w, h) = card_capture(gh, gw, cards, body);
+                assert_eq!(
+                    cut(&bgra, w, h).cards_visible(),
+                    cards_visible(&bgra, w, h),
+                    "{gw}x{gh}, {cards} cards"
+                );
+            }
+        }
+        for png in [
+            &include_bytes!("../tests/fixtures/card_band/cards_plain.png")[..],
+            include_bytes!("../tests/fixtures/card_band/cards_tooltip.png"),
+            include_bytes!("../tests/fixtures/card_band/cards_gold_frame.png"),
+            include_bytes!("../tests/fixtures/card_band/cards_olive_frame.png"),
+            include_bytes!("../tests/fixtures/card_band/no_empty_arena.png"),
+            include_bytes!("../tests/fixtures/card_band/no_arena_fight.png"),
+            include_bytes!("../tests/fixtures/card_band/no_shop.png"),
+            include_bytes!("../tests/fixtures/card_band/no_animation.png"),
+        ] {
+            let (bgra, w, h) = band_capture(png);
+            assert_eq!(cut(&bgra, w, h).cards_visible(), cards_visible(&bgra, w, h));
+        }
+    }
+
+    #[test]
+    fn the_card_area_is_a_third_of_the_capture_and_a_tiny_one_has_none() {
+        let at = card_area(1536, 712).unwrap();
+        assert_eq!((at.x, at.y, at.w, at.h), (252, 194, 1033, 325));
+        assert!(card_area(63, 712).is_none());
+        assert!(card_area(1536, 63).is_none());
+    }
+
+    #[test]
+    fn a_changed_area_is_fine_without_the_whole_capture() {
+        let (a, w, h) = card_capture(720, 1280, 0, TEAL);
+        let (b, ..) = card_capture(720, 1280, 3, TEAL);
+        let mut watch = CaptureWatch::default();
+        // The first scan has nothing to compare with.
+        assert_eq!(watch.step_area(&cut(&a, w, h)), None);
+        watch.step_shot(&shot_of(a.clone(), w, h), 1);
+        for level in 1..6 {
+            let img = if level % 2 == 0 { &a } else { &b };
+            let area = cut(img, w, h);
+            assert_eq!(watch.step_area(&area), Some(CaptureHealth::Fine));
+        }
+    }
+
+    /// The scans of the heartbeat: the area first, the whole capture when it cannot tell.
+    fn heartbeat(
+        watch: &mut CaptureWatch,
+        img: &[u8],
+        w: u32,
+        h: u32,
+        level: i64,
+    ) -> CaptureHealth {
+        watch
+            .step_area(&cut(img, w, h))
+            .unwrap_or_else(|| watch.step_shot(&shot_of(img.to_vec(), w, h), level))
+    }
+
+    #[test]
+    fn a_frozen_capture_shows_at_the_same_scan_with_the_area() {
+        let (img, w, h) = card_capture(720, 1280, 0, TEAL);
+        // `rise` is the scan where the level goes up.
+        for rise in 1..9 {
+            let (mut today, mut now) = (CaptureWatch::default(), CaptureWatch::default());
+            for scan in 0..10 {
+                let level = 1 + i64::from(scan >= rise);
+                assert_eq!(
+                    heartbeat(&mut now, &img, w, h, level),
+                    today.step(&img, level),
+                    "rise {rise}, scan {scan}"
+                );
+            }
+            assert_eq!(now.health, CaptureHealth::Frozen);
+        }
+    }
+
+    #[test]
+    fn a_capture_that_freezes_later_shows_one_scan_later_at_most() {
+        let (old, w, h) = card_capture(720, 1280, 3, TEAL);
+        let (img, ..) = card_capture(720, 1280, 0, TEAL);
+        let (mut today, mut now) = (CaptureWatch::default(), CaptureWatch::default());
+        heartbeat(&mut now, &old, w, h, 1);
+        today.step(&old, 1);
+        let mut first = [None; 2];
+        for scan in 0..12 {
+            let level = 1 + scan / 2;
+            let got = [
+                today.step(&img, level),
+                heartbeat(&mut now, &img, w, h, level),
+            ];
+            for (first, h) in first.iter_mut().zip(got) {
+                if h == CaptureHealth::Frozen {
+                    first.get_or_insert(scan);
+                }
+            }
+        }
+        assert_eq!(first, [Some(4), Some(5)]);
+    }
+
+    #[test]
+    fn a_still_area_in_a_changing_capture_is_not_frozen() {
+        // The shop covers the middle, and the game goes on around it.
+        let (mut img, w, h) = card_capture(720, 1280, 0, TEAL);
+        let mut watch = CaptureWatch::default();
+        for level in 1..12 {
+            img[..4 * w as usize].fill(100 + level as u8);
+            assert_eq!(
+                heartbeat(&mut watch, &img, w, h, level),
+                CaptureHealth::Fine
+            );
+        }
+    }
+
+    #[test]
+    fn black_with_the_area_is_black_only_when_the_whole_capture_is() {
+        let (w, h) = (1536u32, 712u32);
+        let (fine, ..) = card_capture(1080, 1920, 0, TEAL);
+        let black = flat(w as usize, h as usize, [0, 0, 0]);
+        let at = card_area(w as i32, h as i32).unwrap();
+        // A dark middle in a bright capture, and a black capture with a bright
+        // spot in the middle (an overlay that shows in recordings).
+        let mut dark_middle = fine.clone();
+        for y in at.y..at.y + at.h {
+            let i = (y * w as i32 + at.x) as usize * 4;
+            dark_middle[i..i + at.w as usize * 4].fill(0);
+        }
+        let mut spot = black.clone();
+        for y in at.y..at.y + 20 {
+            let i = (y * w as i32 + at.x) as usize * 4;
+            spot[i..i + 400].fill(255);
+        }
+        for (name, img, want) in [
+            ("black", &black, CaptureHealth::Black),
+            ("spot", &spot, CaptureHealth::Black),
+            ("dark middle", &dark_middle, CaptureHealth::Fine),
+        ] {
+            let mut watch = CaptureWatch::default();
+            heartbeat(&mut watch, &fine, w, h, 1);
+            assert_eq!(CaptureWatch::default().step(img, 1), want, "{name}");
+            assert_eq!(heartbeat(&mut watch, img, w, h, 1), want, "{name}");
+            // Black stays, and the next real image brings it back at once.
+            assert_eq!(heartbeat(&mut watch, img, w, h, 2), want, "{name}");
+            assert_eq!(
+                heartbeat(&mut watch, &fine, w, h, 2),
+                CaptureHealth::Fine,
+                "{name}"
+            );
+        }
     }
 
     #[test]
