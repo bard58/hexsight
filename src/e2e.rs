@@ -85,7 +85,7 @@ pub fn url_on_origin(url: &str, origin: &str) -> bool {
 
 /// True when `url` is a download of the releases of `repo` on this origin.
 pub fn download_ok(url: &str, origin: &str, repo: &str) -> bool {
-    if !url_on_origin(url, origin) || !update::repo_ready(repo) {
+    if !url_on_origin(url, origin) {
         return false;
     }
     let tail = &url[origin.len()..];
@@ -184,7 +184,6 @@ mod tests {
         ] {
             assert!(!download_ok(bad, ORIGIN, REPO), "{bad}");
         }
-        assert!(!download_ok(&good, ORIGIN, "OWNER/hexsight"));
         assert!(!url_on_origin("http://127.0.0.1:4001/dl/a", ORIGIN));
         assert!(!url_on_origin("http://127.0.0.1:40000/dl/a", ORIGIN));
         assert!(!url_on_origin(

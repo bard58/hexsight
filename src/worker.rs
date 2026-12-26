@@ -892,10 +892,7 @@ fn data_loop(
             }
             ctx.request_repaint();
         }
-        if now >= next_update
-            && update::repo_ready(update::REPO)
-            && shared.lock().unwrap().update_check
-        {
+        if now >= next_update && shared.lock().unwrap().update_check {
             next_update = now + update::CHECK_EVERY;
             // A plain GET of the public release data. Nothing else leaves the PC. The cache file also keeps a restart from asking again within the day.
             let release = cache::get_json(
@@ -1005,7 +1002,7 @@ fn start_update_with(
 fn update_guard(shared: &Mutex<Shared>) -> Result<(), update::UpdateError> {
     {
         let s = shared.lock().unwrap();
-        if !s.update_check || !update::repo_ready(update::REPO) {
+        if !s.update_check {
             return Err(update::UpdateError::Disabled);
         }
         update_block(&s).map_err(|_| update::UpdateError::Busy)?;

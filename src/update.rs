@@ -40,16 +40,6 @@ pub fn check_cache_age() -> std::time::Duration {
     }
 }
 
-/// True when `repo` is a real "owner/name" and not the placeholder.
-pub fn repo_ready(repo: &str) -> bool {
-    match repo.split_once('/') {
-        Some((owner, name)) => {
-            !owner.is_empty() && !name.is_empty() && owner != "OWNER" && !name.contains('/')
-        }
-        None => false,
-    }
-}
-
 /// The URL of the latest release in the API. It is a plain GET with no login.
 pub fn api_url(repo: &str) -> String {
     #[cfg(feature = "e2e")]
@@ -238,7 +228,7 @@ pub fn download_url_ok(url: &str, repo: &str) -> bool {
     let Some((host, tail)) = split_https(url) else {
         return false;
     };
-    if host != "github.com" || !repo_ready(repo) {
+    if host != "github.com" {
         return false;
     }
     let path = tail.split(['?', '#']).next().unwrap_or("");
@@ -1038,12 +1028,7 @@ mod tests {
     }
 
     #[test]
-    fn the_placeholder_repo_sends_no_request() {
-        assert!(!repo_ready("OWNER/hexsight"));
-        assert!(repo_ready("someone/hexsight"));
-        for bad in ["", "hexsight", "/hexsight", "someone/", "a/b/c"] {
-            assert!(!repo_ready(bad), "{bad}");
-        }
+    fn the_release_addresses_name_the_repo() {
         assert_eq!(
             api_url("someone/hexsight"),
             "https://api.github.com/repos/someone/hexsight/releases/latest"
@@ -1243,8 +1228,6 @@ mod tests {
         assert!(with(&|r| r["prerelease"] = json!(true)).is_none());
         assert!(pick_asset(&json!({"tag_name": TAG}), TAG, repo).is_none());
         assert!(pick_asset(&Value::Null, TAG, repo).is_none());
-        // The placeholder repo sends no request.
-        assert!(pick_asset(&release(), TAG, "OWNER/hexsight").is_none());
     }
 
     #[test]
@@ -1278,7 +1261,6 @@ mod tests {
         ] {
             assert!(!download_url_ok(bad, repo), "{bad}");
         }
-        assert!(!download_url_ok(&good, "OWNER/hexsight"));
     }
 
     #[test]
