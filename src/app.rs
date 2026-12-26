@@ -5997,7 +5997,9 @@ impl App {
             ocr_probe: v.ocr_probe,
             data_loaded: v.sd.is_some() && v.stats.is_some(),
             data_failed: v.error.is_some(),
-            hotkeys: keys.map(|k| (k, crate::win::hotkey_free(k))),
+            // A test does not ask Windows: two tests that draw this card at the same time would
+            // take the key from each other, and the warning row would move the page.
+            hotkeys: keys.map(|k| (k, cfg!(test) || crate::win::hotkey_free(k))),
         };
         let fixes = first_run_fixes(&facts);
         let (mut fix, mut retry, mut language, mut change) = (false, false, false, false);

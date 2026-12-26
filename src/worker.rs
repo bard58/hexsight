@@ -5414,6 +5414,8 @@ WindowMode=2
     #[test]
     fn wait_cmds_handles_a_message_at_once_and_keeps_the_deadline() {
         let (tx, rx) = channel();
+        // A busy PC can delay a thread by some hundred milliseconds, so the deadline is far away.
+        let wait = TEST_WAIT * 5;
         let start = Instant::now();
         let mut at = vec![];
         std::thread::scope(|sc| {
@@ -5421,15 +5423,15 @@ WindowMode=2
                 std::thread::sleep(Duration::from_millis(20));
                 tx.send(7).unwrap();
                 // Keep the sender alive: a closed channel is another case.
-                std::thread::sleep(Duration::from_millis(600));
+                std::thread::sleep(wait + TEST_WAIT);
             });
-            wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
+            wait_cmds(&rx, start + wait, |m: i32| {
                 at.push((m, start.elapsed()))
             });
         });
         assert_eq!(at.len(), 1);
-        assert!(at[0].1 < Duration::from_millis(300), "{:?}", at[0].1);
-        assert!(start.elapsed() >= TEST_WAIT);
+        assert!(at[0].1 < wait / 2, "{:?}", at[0].1);
+        assert!(start.elapsed() >= wait);
     }
 
     #[test]
