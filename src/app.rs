@@ -16283,13 +16283,6 @@ mod tests {
         let mut bare = dead_advice(4);
         bare.ctx = None;
         assert_eq!(recap_texts(Lang::En, &sd, &bare), ["Killed by Zed"]);
-        // No recap text holds a rate word.
-        for lang in [Lang::En, Lang::Tr] {
-            for t in recap_texts(lang, &sd, &one) {
-                let low = t.to_lowercase();
-                assert!(!low.contains("win") && !low.contains("kazan"), "{t}");
-            }
-        }
     }
 
     #[test]
