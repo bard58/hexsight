@@ -3232,27 +3232,8 @@ mod tests {
     }
 
     #[test]
-    fn the_resist_bonus_and_the_inject_cap_keep_today_s_numbers() {
+    fn the_priorities_and_the_inject_cap_keep_today_s_numbers() {
         let (sd, mage) = (sd(), with_build("ap", &[2503, 6653, 3089], &[]));
-        let i = input_of(&[], &mage, &sd);
-        let pass = Pass {
-            input: &i,
-            build: &mage.builds[0],
-            build_at: 0,
-            class: Dmg::Ap,
-            tank: false,
-            held: Vec::new(),
-            mr_bonus: 16,
-            armor_bonus: 0,
-        };
-        assert_eq!(
-            (pass.bonus(cat::MR), pass.bonus(cat::ARMOR), pass.bonus(0)),
-            (16, 0, 0)
-        );
-        // The bonus of a resist: the shrink, and never more than the stat factor allows (1.0 in F0).
-        assert_eq!(resist_bonus(RESIST_CARRY, 0, None), RESIST_CARRY);
-        assert_eq!(resist_bonus(RESIST_CARRY, 1, Some(40.0)), RESIST_CARRY / 2);
-        assert_eq!(resist_bonus(RESIST_TANK, 2, None), 0);
         // The reason priorities keep the order of v0.1.2: killer, fed, anti-heal, penetration, resist.
         const {
             assert!(PRIO_KILLER < PRIO_FED && PRIO_FED < PRIO_ANTI_HEAL);

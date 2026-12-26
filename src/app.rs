@@ -3319,6 +3319,7 @@ fn update_show(lang: Lang, state: &update::UpdateState, blocked: bool, tag: &str
 }
 
 /// One consistent copy of the shared state per frame.
+#[cfg_attr(test, derive(Clone))]
 struct View {
     phase: Phase,
     queue: Option<i64>,
@@ -16649,7 +16650,7 @@ mod tests {
             );
             let offline = texts_of(&View {
                 phase: Phase::Offline,
-                ..base_clone(&base)
+                ..base.clone()
             });
             assert!(
                 has(&offline, lang.t(Key::HeroOpenLeague))
@@ -16663,7 +16664,7 @@ mod tests {
             // The data did not load: "Try again". The OCR engine cannot start: "Language settings".
             let data = texts_of(&View {
                 error: Some(failed.clone()),
-                ..base_clone(&base)
+                ..base.clone()
             });
             assert!(
                 has(&data, lang.t(Key::RetryButton)) && !has(&data, lang.t(Key::OpenLangSettings)),
@@ -16671,7 +16672,7 @@ mod tests {
             );
             let ocr = texts_of(&View {
                 ocr_probe: Some(false),
-                ..base_clone(&base)
+                ..base.clone()
             });
             assert!(
                 has(&ocr, lang.t(Key::OpenLangSettings)) && !has(&ocr, lang.t(Key::RetryButton)),
@@ -16682,7 +16683,7 @@ mod tests {
                 sd: Some(suggest_data()),
                 stats: Some(select_stats()),
                 error: Some(failed.clone()),
-                ..base_clone(&base)
+                ..base.clone()
             };
             assert!(
                 !has(&texts_of(&loaded), lang.t(Key::RetryButton)),
@@ -16742,45 +16743,6 @@ mod tests {
                 ..Default::default()
             }
         );
-    }
-
-    /// A copy of a view (`View` has no `Clone`): the fields that the tests change come from `pick_view`.
-    fn base_clone(v: &View) -> View {
-        View {
-            phase: v.phase,
-            queue: v.queue,
-            cs: v.cs.clone(),
-            mine: v.mine,
-            sd: v.sd.clone(),
-            stats: v.stats.clone(),
-            details: v.details.clone(),
-            stale: v.stale,
-            no_data: v.no_data,
-            offer: v.offer.clone(),
-            error: v.error.clone(),
-            note: v.note,
-            window_mode: v.window_mode,
-            action: v.action.clone(),
-            action_detail: v.action_detail.clone(),
-            offered: v.offered.clone(),
-            scan: v.scan.clone(),
-            read: v.read.clone(),
-            history: v.history.clone(),
-            history_gen: v.history_gen,
-            importing: v.importing,
-            league_found: v.league_found,
-            ocr_probe: v.ocr_probe,
-            capture: v.capture,
-            level: v.level,
-            picks_done: v.picks_done,
-            sets_written: v.sets_written,
-            update: v.update.clone(),
-            update_state: v.update_state.clone(),
-            update_blocked: v.update_blocked,
-            advice: v.advice.clone(),
-            gold: v.gold,
-            team: v.team.clone(),
-        }
     }
 
     #[test]
@@ -16906,13 +16868,13 @@ mod tests {
             // The game is saved: the card shows it, and the question comes with it.
             let saved = View {
                 history: many_games(3, 1),
-                ..base_clone(&waiting)
+                ..waiting.clone()
             };
             assert_eq!(ask(&saved, lang), (false, true, true, false), "{lang:?}");
             // A game of another queue (Ranked) has no After card: no waiting text and no question.
             let ranked = View {
                 queue: Some(420),
-                ..base_clone(&waiting)
+                ..waiting.clone()
             };
             assert_eq!(ask(&ranked, lang), (false, false, false, false), "{lang:?}");
         }
@@ -17021,7 +16983,7 @@ mod tests {
             // Few games: the same rate stays white.
             let few = View {
                 history: many_games(5, 2),
-                ..base_clone(&v)
+                ..v.clone()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Games;
@@ -18076,7 +18038,7 @@ mod tests {
         // The same generation stays cached, even for a new `Arc` of the list.
         let again = View {
             history: Arc::new((*v.history).clone()),
-            ..base_clone(&v)
+            ..v.clone()
         };
         window_frame(&mut app, &again, Some(0.0));
         assert_eq!(
@@ -18086,7 +18048,7 @@ mod tests {
         // A new generation counts again, and so does a new period, filter or tab.
         let saved = View {
             history_gen: 1,
-            ..base_clone(&v)
+            ..v.clone()
         };
         window_frame(&mut app, &saved, Some(0.0));
         assert_eq!(app.stats_builds, 2);
