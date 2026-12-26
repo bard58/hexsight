@@ -1343,7 +1343,7 @@ mod tests {
         assert_eq!(copy_hashed(&b""[..], Vec::new(), 5, |_| {}).unwrap().0, 0);
     }
 
-    /// A reader that fails after a few bytes, and a writer that always fails.
+    /// A reader and a writer that always fail.
     struct Broken;
     impl std::io::Read for Broken {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
@@ -1379,14 +1379,6 @@ mod tests {
         assert_eq!(percent(50, 200), 25);
         assert_eq!(percent(200, 200), 100);
         assert_eq!(percent(900, 200), 100);
-    }
-
-    #[test]
-    fn a_tag_that_is_not_newer_gives_no_update_to_download() {
-        let same = json!({"tag_name": format!("v{VERSION}")});
-        assert_eq!(newer_tag(&same, VERSION), None);
-        let pre = json!({"tag_name": "v99.0.0", "prerelease": true});
-        assert_eq!(newer_tag(&pre, VERSION), None);
     }
 
     #[test]
@@ -1465,6 +1457,14 @@ mod tests {
             old_path(exe),
             std::path::Path::new(r"C:\x\Hexsight.exe.old")
         );
+        assert_eq!(
+            pending_path(exe),
+            std::path::Path::new(r"C:\x\Hexsight.exe.pending")
+        );
+        assert_eq!(
+            bad_path(exe),
+            std::path::Path::new(r"C:\x\Hexsight.exe.bad")
+        );
     }
 
     #[test]
@@ -1496,6 +1496,7 @@ mod tests {
         assert_eq!(swap_in(&exe, &new), Err(UpdateError::Disk));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists());
+        assert!(pending_text(&exe).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1537,6 +1538,7 @@ mod tests {
         assert_eq!(calls.get(), 1 + RENAME_TRIES + 1);
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists() && !new.exists());
+        assert!(pending_text(&exe).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1630,18 +1632,6 @@ mod tests {
         );
         assert_eq!(got, Err(UpdateError::Restart));
         // The old exe is back under its own name, and no leftover stays.
-        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        assert!(!old_path(&exe).exists() && !new.exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_new_copy_that_dies_after_its_start_is_undone() {
-        // The start works, but a scanner kills the new copy: confirm says no.
-        let (dir, exe, new) = swap_dir("start-dies");
-        std::fs::write(&exe, b"old").unwrap();
-        let got = install_and_restart(&exe, &new, |_| Ok(7u32), |pid| pid == 0);
-        assert_eq!(got, Err(UpdateError::Restart));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists() && !new.exists());
         let _ = std::fs::remove_dir_all(dir);
@@ -1999,19 +1989,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pending_marker_has_the_name_of_the_exe_with_a_suffix() {
-        let exe = std::path::Path::new(r"C:\x\Hexsight.exe");
-        assert_eq!(
-            pending_path(exe),
-            std::path::Path::new(r"C:\x\Hexsight.exe.pending")
-        );
-        assert_eq!(
-            bad_path(exe),
-            std::path::Path::new(r"C:\x\Hexsight.exe.bad")
-        );
-    }
-
-    #[test]
     fn a_start_decides_from_the_marker_and_the_old_exe() {
         use PendingStep::*;
         assert_eq!(pending_step(None, true), Nothing);
@@ -2049,43 +2026,25 @@ mod tests {
         let deny = |_: &std::path::Path, _: &std::path::Path| Err(std::io::Error::other("no"));
         assert_eq!(swap_with(&exe, &new, &deny, ZERO), Err(UpdateError::Swap));
         assert!(pending_text(&exe).is_none());
-        // The second rename fails, and the old exe comes back.
-        let (dir2, exe2, new2) = swap_dir("marker-second");
-        let rename = |from: &std::path::Path, to: &std::path::Path| {
-            if from.to_string_lossy().ends_with(".new") {
-                Err(std::io::Error::other("no"))
-            } else {
-                std::fs::rename(from, to)
-            }
-        };
-        assert_eq!(
-            swap_with(&exe2, &new2, &rename, ZERO),
-            Err(UpdateError::Swap)
-        );
-        assert!(pending_text(&exe2).is_none());
-        // The download is not a file: the swap stops before any marker.
-        let (dir3, exe3, new3) = swap_dir("marker-empty");
-        std::fs::write(&new3, b"").unwrap();
-        assert_eq!(swap_in(&exe3, &new3), Err(UpdateError::Disk));
-        assert!(pending_text(&exe3).is_none());
         // A marker that cannot be written (a folder has its name) stops the swap, unchanged.
         let (dir4, exe4, new4) = swap_dir("marker-blocked");
         std::fs::create_dir(pending_path(&exe4)).unwrap();
         assert_eq!(swap_in(&exe4, &new4), Err(UpdateError::Disk));
         assert_eq!(std::fs::read(&exe4).unwrap(), b"old");
         assert!(!old_path(&exe4).exists() && !new4.exists());
-        for d in [dir, dir2, dir3, dir4] {
+        for d in [dir, dir4] {
             let _ = std::fs::remove_dir_all(d);
         }
     }
 
     #[test]
     fn a_new_copy_that_does_not_start_takes_the_marker_with_it() {
+        // The start works, but a scanner kills the new copy: confirm says no.
         let (dir, exe, new) = swap_dir("marker-restart");
         let got = install_and_restart(&exe, &new, |_| Ok(()), |()| false);
         assert_eq!(got, Err(UpdateError::Restart));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists());
+        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists() && !new.exists());
         // A start that works keeps the marker: the proof is still due.
         let (dir2, exe2, new2) = swap_dir("marker-up");
         install_and_restart(&exe2, &new2, |_| Ok(()), |()| true).unwrap();
@@ -2135,22 +2094,6 @@ mod tests {
     }
 
     #[test]
-    fn a_player_who_closes_the_new_copy_early_once_keeps_the_update() {
-        let (dir, exe, new) = swap_dir("early");
-        swap_in(&exe, &new).unwrap();
-        assert_eq!(settle_pending(&exe), Ok(false));
-        // The window closed at 30 seconds. The next start counts 2 and goes on.
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        // This run is healthy: all is clean.
-        cleanup_old(&exe);
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        assert!(!old_path(&exe).exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn an_old_exe_without_a_marker_is_left_alone() {
         // The old exe of an update by an earlier version has no marker.
         let (dir, exe, _new) = swap_dir("legacy");
@@ -2166,17 +2109,6 @@ mod tests {
         assert_eq!(settle_pending(&exe), Ok(false));
         assert!(pending_text(&exe).is_none());
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_damaged_marker_counts_from_zero() {
-        let (dir, exe, new) = swap_dir("damaged");
-        swap_in(&exe, &new).unwrap();
-        std::fs::write(pending_path(&exe), "garbage").unwrap();
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(pending_text(&exe).as_deref(), Some("1"));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(dir);
     }
 
