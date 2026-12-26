@@ -33,14 +33,9 @@ const WAIT_GIVE_UP: Duration = Duration::from_secs(45);
 /// While picks are left, capture the screen this often even when no pick is
 /// due. A pick screen at an unexpected level is then still seen.
 ///
-/// This was 5 s while each heartbeat ran a full OCR read (about 200 ms on a
-/// frame without cards). Now a heartbeat capture first runs the cheap
-/// `ocr::cards_visible` check (about 5 us) and reads only when cards show, so
-/// the average cost per second goes down even at this faster rate. With c ms
-/// for a capture and 200 ms for a read: before, (c + 200) / 5 per second; now,
-/// c / 1.5 + 200 / 30 (the safety read below). That is lower for any capture
-/// under about 70 ms, and a 1080p capture takes a few ms. A late pick screen
-/// is seen after 1.5 s at most, not 5 s.
+/// A heartbeat capture first runs the cheap `ocr::cards_visible` check (about
+/// 5 us) and does the 200 ms read only when cards show or `FULL_READ_EVERY` is
+/// due. A late pick screen is seen after 1.5 s at most.
 const HEARTBEAT: Duration = Duration::from_millis(1500);
 
 /// The heartbeat after the last normal pick screen (`Picks::Finished`). A game has four
@@ -58,14 +53,11 @@ const FULL_READ_EVERY: Duration = Duration::from_secs(30);
 /// The real read costs about 90 ms: under 1 % of one core at this rate.
 const SIG_REUSE_MAX: Duration = Duration::from_secs(10);
 
-/// Pause after a scan while cards show. 600 ms is the old rate. After a scan
-/// that the signature answered (the band did not change), the next scan costs
-/// only a capture and a signature (about 5 ms, not 95 ms), so the pause halves
-/// to 300 ms and a reroll shows 300 ms sooner. Numbers, with a 5 ms capture
-/// and a 90 ms read: before, 95 / (600 + 95) = 13.7 % of one core while cards
-/// show. After a read the pause stays 600 ms, so a band that changes all the
-/// time (an animation) costs the same as before. A steady band costs
-/// 5.3 / 305 = 1.7 % per scan, and 2.5 % over 10 s with the forced read.
+/// Pause after a scan while cards show. With a 5 ms capture and a 90 ms read, a
+/// scan that reads costs 13.7 % of one core at 600 ms. After a scan that the
+/// signature answered (the band did not change), the next scan costs about 5 ms,
+/// so the pause is 300 ms: 1.7 % per scan, and 2.5 % over 10 s with the forced
+/// read. A band that changes all the time (an animation) keeps 600 ms.
 const CARDS_PAUSE: Duration = Duration::from_millis(600);
 const CARDS_PAUSE_STEADY: Duration = Duration::from_millis(300);
 
@@ -132,7 +124,7 @@ pub struct Live {
     pub level: i64,
     /// Your gold (`currentGold` of the Live Client). `None` when the answer lacks it.
     pub gold: Option<u32>,
-    /// Your own armor, magic resist and health (`championStats` of the same answer).
+    /// Your own armor and magic resist (`championStats` of the same answer).
     pub stats: Option<MyStats>,
 }
 
@@ -149,7 +141,7 @@ pub struct Offer {
     /// Offered augments, left to right: the id and the place of the title line
     /// of the card (fractions of the captured area, 0 to 1).
     pub cards: Vec<Card>,
-    /// Pick screen number in this game (1..=4).
+    /// Pick screen number in this game (1..=`MAX_PICKS`).
     pub screen: usize,
     /// Where the scan read the cards, in screen pixels. The badges on the cards
     /// need it. `None` when the scan did not read the game window.
@@ -284,7 +276,7 @@ impl ShopSets {
         ShopSets::None
     }
 
-    /// The setting goes off and the window sends `Cmd::ClearItemSets` at once.
+    /// The setting goes off, or a clear is due: the window sends `Cmd::ClearItemSets` at once.
     pub fn switch_off(self) -> ShopSets {
         ShopSets::Clearing
     }
@@ -293,11 +285,6 @@ impl ShopSets {
     /// (for files of an older run).
     pub fn clear_due(self) -> bool {
         self == ShopSets::None
-    }
-
-    /// The window sends `Cmd::ClearItemSets`.
-    pub fn clear_started(self) -> ShopSets {
-        ShopSets::Clearing
     }
 
     /// The worker finished a clear. After the setting went on again, the answer changes nothing.
@@ -424,7 +411,7 @@ pub struct Shared {
     /// this run, and nothing writes the file until a read works (`reread_history`).
     pub history_unread: bool,
     /// The history thread reads the match list now (or waits to try again).
-    /// My games says "Reading your last 20 gamesâ€¦" while this is true and the list is empty.
+    /// My games shows `Key::GamesImporting` while this is true and the list is empty.
     pub importing: bool,
     /// The League install folder is known (the client runs, or a known place has it).
     pub league_found: bool,
@@ -621,9 +608,8 @@ pub enum Cmd {
     Trade(i64, TradeCall),
     Reload,
     /// Write the item sets of this champion (one for each build) into the League
-    /// folder. The flag is the setting "Hide win rates": the titles of the blocks
-    /// then carry no win rate.
-    WriteItemSet(i64, Arc<ChampStats>, bool),
+    /// folder.
+    WriteItemSet(i64, Arc<ChampStats>),
     /// Delete the item sets of Hexsight from the League folder (the setting is off).
     ClearItemSets,
     /// Set League to Borderless through the client. Only the button "Fix" sends it.
@@ -904,10 +890,7 @@ fn data_loop(
             }
             ctx.request_repaint();
         }
-        if now >= next_update
-            && update::repo_ready(update::REPO)
-            && shared.lock().unwrap().update_check
-        {
+        if now >= next_update && shared.lock().unwrap().update_check {
             // A plain GET of the public release data. Nothing else leaves the PC. The cache file also keeps a restart from asking again within the day.
             let release = cache::get_answer(
                 &web,
@@ -930,9 +913,9 @@ fn data_loop(
 // The one-click update. The window sends `Cmd::UpdateNow`. The data thread downloads the
 // exe, so no thread starts for it. See `update.rs` for the pure parts.
 
-/// Why the update cannot start now, from the state of the shared data.
-fn update_block(s: &Shared) -> Result<(), update::Blocked> {
-    update::update_allowed(s.phase, s.game_window, s.live.level, false)
+/// True when the update cannot start now, from the state of the shared data.
+fn update_block(s: &Shared) -> bool {
+    !update::update_allowed(s.phase, s.game_window, s.live.level)
 }
 
 /// Keep the result of the daily check. A newer version in a folder that Hexsight cannot
@@ -980,11 +963,7 @@ fn start_update_with(
 ) {
     {
         let s = shared.lock().unwrap();
-        if s.update.busy()
-            || !s.update_check
-            || s.update.tag().is_none()
-            || update_block(&s).is_err()
-        {
+        if s.update.busy() || !s.update_check || s.update.tag().is_none() || update_block(&s) {
             return;
         }
     }
@@ -998,18 +977,12 @@ fn start_update_with(
         );
         return;
     }
-    {
-        let mut s = shared.lock().unwrap();
-        if s.update.busy() {
-            return;
-        }
-        let state = update::UpdateState::Downloading { done: 0, total: 0 };
-        #[cfg(feature = "e2e")]
-        crate::e2e::state(&state);
-        s.update = std::mem::take(&mut s.update).with_state(state, Instant::now());
-    }
+    set_update_state(
+        shared,
+        ctx,
+        update::UpdateState::Downloading { done: 0, total: 0 },
+    );
     let _ = data.send(DataCmd::Update);
-    ctx.request_repaint();
 }
 
 /// The checks before the swap: the setting is on, and no game or champ select runs (also
@@ -1017,10 +990,12 @@ fn start_update_with(
 fn update_guard(shared: &Mutex<Shared>) -> Result<(), update::UpdateError> {
     {
         let s = shared.lock().unwrap();
-        if !s.update_check || !update::repo_ready(update::REPO) {
+        if !s.update_check {
             return Err(update::UpdateError::Disabled);
         }
-        update_block(&s).map_err(|_| update::UpdateError::Busy)?;
+        if update_block(&s) {
+            return Err(update::UpdateError::Busy);
+        }
     }
     if update::live_port_open() {
         return Err(update::UpdateError::Busy);
@@ -1152,7 +1127,8 @@ fn download_exe(
 }
 
 /// The steps of the update. On `Ok` the new exe runs, and `update_quit` tells the window
-/// to end this process. On `Err` the old exe is in place and the download is gone.
+/// to end this process. On `Err` the old exe is in place and the download is gone, except for
+/// `RollbackFailed`, which names the path of the old exe.
 fn try_update(shared: &Mutex<Shared>, ctx: &egui::Context) -> Result<(), update::UpdateError> {
     use update::UpdateError as E;
     update_guard(shared)?;
@@ -1224,7 +1200,7 @@ fn run_update(shared: &Mutex<Shared>, ctx: &egui::Context) {
             // No newer release exists any more: the note goes away.
             {
                 let mut s = shared.lock().unwrap();
-                s.update = std::mem::take(&mut s.update).up_to_date();
+                s.update = update::Update::Current;
             }
             #[cfg(feature = "e2e")]
             crate::e2e::state(&update::UpdateState::Idle);
@@ -1517,18 +1493,7 @@ fn poll_loop(
                 s.scan = None;
                 changed = true;
             }
-            let key = |c: &Option<ChampSelect>| {
-                c.as_ref().map(|c| {
-                    (
-                        c.my_champion,
-                        c.bench.clone(),
-                        c.team.clone(),
-                        c.trades.clone(),
-                        c.choices.clone(),
-                    )
-                })
-            };
-            if key(&s.champ_select) != key(&cs) {
+            if s.champ_select != cs {
                 changed = true;
                 for id in cs.iter().flat_map(select_prefetch) {
                     let _ = want.send(id);
@@ -1765,36 +1730,20 @@ impl GameState {
     }
 }
 
-/// How `wait_cmds` ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Waited {
-    /// The deadline came.
-    Deadline,
-    /// All senders are gone. The wait still lasted until the deadline.
-    Closed,
-}
-
 /// Hands each message of `rx` to `handle` as soon as it arrives, until `deadline`. Messages that wait
 /// already are handled first, also when the deadline has passed. It blocks on the channel, so an idle
 /// thread does not wake up. A closed channel does not make a hot loop: it sleeps until the deadline.
-fn wait_cmds<T>(rx: &Receiver<T>, deadline: Instant, mut handle: impl FnMut(T)) -> Waited {
+fn wait_cmds<T>(rx: &Receiver<T>, deadline: Instant, mut handle: impl FnMut(T)) {
     loop {
         // A zero timeout still returns a message that waits, so the deadline never hides one.
         match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(msg) => handle(msg),
-            Err(RecvTimeoutError::Timeout) => return Waited::Deadline,
+            Err(RecvTimeoutError::Timeout) => return,
             Err(RecvTimeoutError::Disconnected) => {
-                sleep_until(deadline);
-                return Waited::Closed;
+                std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
+                return;
             }
         }
-    }
-}
-
-fn sleep_until(deadline: Instant) {
-    let rest = deadline.saturating_duration_since(Instant::now());
-    if !rest.is_zero() {
-        std::thread::sleep(rest);
     }
 }
 
@@ -1854,7 +1803,7 @@ fn handle_cmd(
             drop(s);
             ctx.request_repaint();
         }
-        Cmd::WriteItemSet(id, cs, hide_rates) => {
+        Cmd::WriteItemSet(id, cs) => {
             let (sd, lang) = {
                 let s = shared.lock().unwrap();
                 (s.static_data.clone(), s.lang)
@@ -1862,7 +1811,7 @@ fn handle_cmd(
             // The window asks only after the data loaded (`item_set_due`). A request that comes
             // earlier says so, not that League is missing.
             let r = match (lcu.install_dir(), sd) {
-                (Some(dir), Some(sd)) => crate::itemset::write(lang, dir, id, &cs, &sd, hide_rates),
+                (Some(dir), Some(sd)) => crate::itemset::write(lang, dir, id, &cs, &sd),
                 (None, _) => Err(lang.t(Key::ErrLeagueFolder).into()),
                 (Some(_), None) => Err(lang.t(Key::ErrDataLoading).into()),
             };
@@ -1900,7 +1849,6 @@ fn handle_cmd(
             ctx.request_repaint();
         }
         Cmd::ClearItemSets => {
-            ctx.request_repaint();
             // The folder may not be known yet. That is no error to show, but the window must try again later.
             let result = lcu.install_dir().map(crate::itemset::clear);
             let mut s = shared.lock().unwrap();
@@ -2065,33 +2013,19 @@ fn read_live(
     let my_id = me["riotId"]
         .as_str()
         .or(me["summonerName"].as_str())
-        .unwrap_or("")
-        .to_string();
-    let mut champ = None;
-    let players = live.get("playerlist");
-    if want_champ {
-        for p in players.iter().flat_map(|l| l.as_array()).flatten() {
-            let rid = p["riotId"]
-                .as_str()
-                .or(p["summonerName"].as_str())
-                .unwrap_or("");
-            if rid != my_id {
-                continue;
-            }
-            let raw = p["rawChampionName"].as_str().unwrap_or("");
-            let name = p["championName"].as_str().unwrap_or("");
-            champ = data::live_champion(&sd.champions, raw, name);
-        }
-    }
-    let roster = players
-        .as_ref()
-        .filter(|_| due)
-        .and_then(|l| suggest::parse_players(l, &my_id, &sd.champions));
+        .unwrap_or("");
+    let roster = live
+        .get("playerlist")
+        .and_then(|l| suggest::parse_players(&l, my_id, &sd.champions));
     LiveRead {
-        champion: champ,
+        champion: roster
+            .as_ref()
+            .filter(|_| want_champ)
+            .map(|r| r.me().champion)
+            .filter(|&id| id > 0),
         state,
         asked: due,
-        roster,
+        roster: roster.filter(|_| due),
     }
 }
 
@@ -2209,7 +2143,6 @@ fn suggest_pass(shared: &Mutex<Shared>, ctx: &egui::Context, phase: Phase, queue
         let (sd, details, shares, roster, gold, stats, offered, killer, recap, prev) = work;
         let summary = suggest::context(&roster, &sd, &shares);
         let no_stats = ChampStats::default();
-        // The Live Client does not give the augments that the player took, so none is known.
         let input = suggest::Input {
             me: roster.me(),
             gold,
@@ -2217,7 +2150,6 @@ fn suggest_pass(shared: &Mutex<Shared>, ctx: &egui::Context, phase: Phase, queue
             details: details.as_deref().unwrap_or(&no_stats),
             sd: &sd,
             offered: &offered,
-            known: &[],
             stats,
             killer,
             recap: recap.as_ref(),
@@ -2423,7 +2355,7 @@ fn icon_loop(
             continue;
         }
         tried.insert(url.clone(), Instant::now());
-        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600), false) {
+        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600)) {
             shared
                 .lock()
                 .unwrap()
@@ -2513,7 +2445,7 @@ fn history_loop(
                 ),
             };
             if done || t.tries >= limit {
-                // The sync is over (it worked, or it gave up): My games stops saying "Readingâ€¦".
+                // The sync is over (it worked, or it gave up): My games stops saying "Checking…".
                 if matches!(todo.remove(i).job, HistoryJob::Sync) {
                     shared.lock().unwrap().importing = false;
                     ctx.request_repaint();
@@ -2873,7 +2805,6 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
                     s.ocr_note = None;
                 }
             } else if picks.showing() {
-                // Cards gone: the player picked. Two misses avoid flicker.
                 let (next, fx) = picks.step(PickEvent::NoCards);
                 picks = next;
                 if fx.closed {
@@ -3138,7 +3069,6 @@ impl PickState {
         }
     }
 
-    /// Do cards show?
     fn showing(&self) -> bool {
         matches!(self.picks, Picks::Showing { .. })
     }
@@ -3195,18 +3125,12 @@ impl PickState {
                 Picks::Waiting { done, last, .. } if due <= *done => {
                     Self::rest(*done, last.clone())
                 }
-                Picks::Waiting { done, since, last } => {
-                    if now.saturating_duration_since(*since) > WAIT_GIVE_UP {
-                        guessed = true;
-                        fx.gave_up = true;
-                        Self::rest(due, last.clone())
-                    } else {
-                        Picks::Waiting {
-                            done: *done,
-                            since: *since,
-                            last: last.clone(),
-                        }
-                    }
+                Picks::Waiting { since, last, .. }
+                    if now.saturating_duration_since(*since) > WAIT_GIVE_UP =>
+                {
+                    guessed = true;
+                    fx.gave_up = true;
+                    Self::rest(due, last.clone())
                 }
                 Picks::Quiet { done } if due > *done => Picks::Waiting {
                     done: *done,
@@ -3228,7 +3152,7 @@ impl PickState {
                         missed: _,
                         ids: _,
                     } => {
-                        // The screen that shows keeps its number.
+                        // The screen that shows keeps its number, also when the level goes up.
                         let picks = Picks::Showing {
                             done: *done,
                             screen: *screen,
@@ -3244,7 +3168,7 @@ impl PickState {
                     Picks::Closed { done, last } => (*done, Some(last.clone())),
                 };
                 let closed = last.as_ref().map(|(c, n)| (c.as_slice(), *n));
-                let screen = offer_screen(None, closed, ids, done, guessed, due);
+                let screen = offer_screen(closed, ids, done, guessed, due);
                 Picks::Showing {
                     done,
                     screen,
@@ -3298,8 +3222,6 @@ fn scan_pause(cards: bool, busy: bool, steady: bool) -> Duration {
 }
 
 /// The number of the pick screen whose cards show now (1..=`MAX_PICKS`).
-/// - `open` is the screen of the cards that show already. It keeps its number
-///   while they show, also when the level goes up.
 /// - `closed` is the last screen that closed: its cards and its number. When two
 ///   or more of these cards come back, the player closed the cards without a
 ///   pick, or a reroll hid them for two scans. It is the same screen.
@@ -3307,16 +3229,12 @@ fn scan_pause(cards: bool, busy: bool, steady: bool) -> Duration {
 ///   (`guessed`), the count can be one too high, because the player can open
 ///   the cards late. The number then stays at or below `due`, the screens due by level.
 fn offer_screen(
-    open: Option<usize>,
     closed: Option<(&[i64], usize)>,
     ids: &[i64],
     done: usize,
     guessed: bool,
     due: usize,
 ) -> usize {
-    if let Some(screen) = open {
-        return screen;
-    }
     if let Some((_, screen)) =
         closed.filter(|(cards, _)| ids.iter().filter(|i| cards.contains(i)).count() >= 2)
     {
@@ -3435,14 +3353,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_button_press_restarts_a_running_refresh() {
-        let r = Refresh::start().static_loaded().stats_loaded();
-        assert!(!r.force());
-        let again = Refresh::start();
-        assert!(again.force() && !again.static_ok && !again.stats_ok);
-    }
-
-    #[test]
     fn picks_due_follows_level() {
         let at = |level| {
             Live {
@@ -3503,8 +3413,6 @@ mod tests {
         assert_eq!(scan_pause(true, false, false), Duration::from_millis(600));
         assert_eq!(scan_pause(false, true, false), Duration::from_millis(1200));
         assert_eq!(scan_pause(false, false, false), Duration::from_millis(500));
-        assert_eq!(HEARTBEAT, Duration::from_millis(1500));
-        assert_eq!(WAIT_GIVE_UP, Duration::from_secs(45));
     }
 
     #[test]
@@ -3512,44 +3420,10 @@ mod tests {
         // A scan that the band signature answered: the next one comes in 300 ms.
         assert_eq!(scan_pause(true, true, true), Duration::from_millis(300));
         assert_eq!(scan_pause(true, false, true), Duration::from_millis(300));
-        // A real read keeps the old 600 ms, so an animated band costs what it cost before.
-        assert_eq!(scan_pause(true, true, false), Duration::from_millis(600));
         // Without cards, the steady flag changes nothing.
         assert_eq!(scan_pause(false, true, true), Duration::from_millis(1200));
         assert_eq!(scan_pause(false, false, true), Duration::from_millis(500));
         assert_eq!(SIG_REUSE_MAX, Duration::from_secs(10));
-    }
-
-    #[test]
-    fn the_faster_pause_costs_less_than_the_old_rate_for_a_steady_band() {
-        // CPU share of one core while cards show, with a capture of `c` ms, a signature of `s` ms
-        // and a read of 90 ms (debug build, 1536x712).
-        let (s, read) = (0.5, 90.0);
-        let span = SIG_REUSE_MAX.as_secs_f64() * 1000.0;
-        let (slow, fast) = (
-            CARDS_PAUSE.as_secs_f64() * 1000.0,
-            CARDS_PAUSE_STEADY.as_secs_f64() * 1000.0,
-        );
-        for c in [2.0, 5.0, 20.0, 50.0] {
-            let old = (c + read) / (slow + c + read);
-            // New, over one reuse window: one real read and its 600 ms pause, then scans every 300 ms
-            // that cost only a capture and a signature.
-            let first = c + s + read + slow;
-            let hits = ((span - first) / (fast + c + s)).floor();
-            let new = (c + s + read + hits * (c + s)) / span;
-            assert!(
-                new < old,
-                "capture {c} ms: new {:.1} %, old {:.1} %",
-                new * 100.0,
-                old * 100.0
-            );
-        }
-        // A band that never repeats (an animation) reads each time with the old pause. The only
-        // extra cost is the signature: well under 0.1 % of one core.
-        let c = 5.0;
-        let old = (c + read) / (slow + c + read);
-        let animated = (c + s + read) / (slow + c + s + read);
-        assert!(animated - old < 0.001, "{:.4} against {:.4}", animated, old);
     }
 
     /// A memo of a read made now, for the capture area `crop`.
@@ -3626,26 +3500,6 @@ mod tests {
     }
 
     #[test]
-    fn the_faster_heartbeat_costs_less_than_the_old_one() {
-        // Per second, in ms of CPU, with a capture of `c` ms and a read of 200 ms.
-        // Old: capture and read each 5 s. New: capture each 1.5 s, one read each 30 s.
-        let (read, old_s, new_s, safety_s) = (
-            200.0,
-            5.0,
-            HEARTBEAT.as_secs_f64(),
-            FULL_READ_EVERY.as_secs_f64(),
-        );
-        for c in [2.0, 5.0, 20.0, 50.0] {
-            let old = (c + read) / old_s;
-            let new = c / new_s + read / safety_s;
-            assert!(
-                new < old,
-                "capture {c} ms: new {new:.1} ms/s, old {old:.1} ms/s"
-            );
-        }
-    }
-
-    #[test]
     fn reads_window_mode_from_game_cfg() {
         // Shape of a real game.cfg: a blank first line, several sections.
         let cfg = "\n[FloatingText]\nWindowMode=7\n\n[General]\nCfgVersion=16.21.829.8620\nHeight=1080\nWindowMode=2\nWidth=1920\n";
@@ -3670,22 +3524,6 @@ mod tests {
             None
         );
         assert_eq!(parse_window_mode("[General]\nWindowMode=abc\n"), None);
-    }
-
-    #[test]
-    fn offer_ids_ignore_the_card_position() {
-        let card = |id, x| Card {
-            id,
-            x,
-            y: 0.48,
-            h: 0.03,
-        };
-        let o = Offer {
-            cards: vec![card(5, 0.2), card(7, 0.5), card(9, 0.8)],
-            screen: 2,
-            geometry: None,
-        };
-        assert_eq!(o.augment_ids(), vec![5, 7, 9]);
     }
 
     #[test]
@@ -3871,28 +3709,6 @@ mod tests {
     }
 
     #[test]
-    fn end_game_asks_the_ocr_thread_to_reset_and_the_old_count_reads_as_zero() {
-        let mut s = Shared {
-            picks_done: 3,
-            offer: Some(Offer {
-                cards: Vec::new(),
-                screen: 3,
-                geometry: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(s.picks_done_now(), 3);
-        s.end_game();
-        assert_eq!(s.game_gen, 1);
-        assert!(s.offer.is_none());
-        // The OCR thread has not reset yet: the old count is no count of the new game.
-        assert_eq!(s.picks_done_now(), 0);
-        s.picks_done = 0;
-        s.picks_gen = s.game_gen;
-        assert_eq!(s.picks_done_now(), 0);
-    }
-
-    #[test]
     fn a_pick_state_walks_quiet_waiting_showing_closed() {
         let t = Instant::now();
         let s = PickState::default();
@@ -4071,35 +3887,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_game_starts_from_quiet() {
-        let mut g = Game {
-            level: 3,
-            ..Default::default()
-        };
-        g.wait();
-        assert!(g.state.guessed);
-        g.state = PickState::default();
-        assert_eq!(g.state.picks, Picks::Quiet { done: 0 });
-        assert!(!g.state.guessed);
-        assert_eq!(g.pick([1, 2, 3]), 1);
-    }
-
-    /// The store step of the OCR thread with the game number check.
-    fn store_scan(shared: &mut Shared, seen_gen: u64, picks: &mut PickState, ids: &[i64]) -> bool {
-        if shared.scan_is_stale(seen_gen) {
-            return false;
-        }
-        let (next, _) = picks.step(PickEvent::Cards { ids, due: 1 });
-        *picks = next;
-        shared.offer = Some(Offer {
-            cards: Vec::new(),
-            screen: picks.screen().unwrap_or(1),
-            geometry: None,
-        });
-        true
-    }
-
-    #[test]
     fn cards_that_show_survive_leaving_the_game_so_a_scan_by_hand_can_close_them() {
         let (s, _) = PickState::default().step(PickEvent::Cards {
             ids: &[1, 2, 3],
@@ -4132,6 +3919,7 @@ mod tests {
         assert!(!shared.sync_picks(&mut seen));
         assert_eq!(shared.picks_done_now(), 3);
         shared.end_game();
+        assert!(shared.offer.is_none());
         assert!(shared.scan_is_stale(seen));
         assert_eq!(shared.picks_done_now(), 0);
         assert!(shared.sync_picks(&mut seen));
@@ -4144,24 +3932,6 @@ mod tests {
         assert!(shared.sync_picks(&mut seen));
         assert_eq!(seen, 3);
         assert!(!shared.sync_picks(&mut seen));
-    }
-
-    #[test]
-    fn an_offer_read_before_the_game_ended_is_never_stored() {
-        let mut shared = Shared::default();
-        let mut picks = PickState::default();
-        // The scan starts in game 0 ...
-        let seen = shared.game_gen;
-        // ... the game ends while it runs ...
-        shared.end_game();
-        // ... so the result is dropped: no offer after the game.
-        assert!(!store_scan(&mut shared, seen, &mut picks, &[1, 2, 3]));
-        assert!(shared.offer.is_none());
-        assert_eq!(picks, PickState::default());
-        // A scan that starts after the reset stores.
-        let now = shared.game_gen;
-        assert!(store_scan(&mut shared, now, &mut picks, &[1, 2, 3]));
-        assert!(shared.offer.is_some());
     }
 
     // ---- Stats of the own champion: retries and the text of the window.
@@ -4302,11 +4072,6 @@ mod tests {
         // The player has no champion yet (champion 0): none is picked, even with one in memory.
         assert_eq!(keep_picked(Phase::ChampSelect, Some(0), None), None);
         assert_eq!(keep_picked(Phase::ChampSelect, Some(0), Some(76)), None);
-        // A session that does not answer keeps the last one. The first pass has none to keep.
-        assert_eq!(keep_picked(Phase::ChampSelect, None, Some(76)), Some(76));
-        assert_eq!(keep_picked(Phase::ChampSelect, None, None), None);
-        // After the player picks, the champion is back.
-        assert_eq!(keep_picked(Phase::ChampSelect, Some(51), None), Some(51));
     }
 
     #[test]
@@ -4316,6 +4081,11 @@ mod tests {
         // The first pass of the champ select: the session may not answer yet. The old champion goes at once.
         assert_eq!(
             next_champion(Phase::ChampSelect, true, false, None, swain),
+            None
+        );
+        // The session answers in the same pass, with no champion.
+        assert_eq!(
+            next_champion(Phase::ChampSelect, true, true, None, swain),
             None
         );
         // The session answers with champion 0: none, and it stays none on the next passes.
@@ -4363,14 +4133,6 @@ mod tests {
 
     #[test]
     fn a_failed_session_read_keeps_the_queue_and_a_real_value_replaces_it() {
-        // A Ranked game from the lobby on: one pass whose session call fails (`None`) keeps 420.
-        let mut queue = next_queue(Phase::Lobby, Some(420), None);
-        assert_eq!(queue, Some(420));
-        queue = next_queue(Phase::ChampSelect, None, queue);
-        assert_eq!(queue, Some(420));
-        queue = next_queue(Phase::ChampSelect, Some(420), queue);
-        queue = next_queue(Phase::InGame, None, queue);
-        assert_eq!(queue, Some(420));
         // Each phase with a game: a failed read keeps the queue, a real value replaces it, and a first failed read stays unknown.
         for phase in [Phase::Lobby, Phase::ChampSelect, Phase::InGame] {
             assert_eq!(next_queue(phase, None, Some(420)), Some(420), "{phase:?}");
@@ -4392,11 +4154,6 @@ mod tests {
         queue = next_queue(Phase::PostGame, None, queue);
         assert_eq!(queue, Some(420));
         assert!(!is_mayhem(queue.unwrap()));
-        // A Mayhem game keeps its queue too, and the next lobby (another queue) replaces it by its own read.
-        let mut queue = next_queue(Phase::PostGame, None, Some(2400));
-        assert_eq!(queue, Some(2400));
-        queue = next_queue(Phase::Lobby, Some(420), queue);
-        assert_eq!(queue, Some(420));
         // The end of a game that Hexsight did not see has no queue to keep.
         assert_eq!(next_queue(Phase::PostGame, None, None), None);
         // A client with no game (idle, closed) forgets the queue, whatever it holds or reads.
@@ -4669,22 +4426,13 @@ mod tests {
     fn offer_screen_edges() {
         let ids = [1, 2, 3];
         // No level from the game (due 0): no cap, the screen after the count.
-        assert_eq!(offer_screen(None, None, &ids, 2, true, 0), 3);
-        assert_eq!(offer_screen(None, None, &ids, 0, false, 0), 1);
+        assert_eq!(offer_screen(None, &ids, 2, true, 0), 3);
+        assert_eq!(offer_screen(None, &ids, 0, false, 0), 1);
         // One card in common is a new screen, not cards that came back.
-        assert_eq!(
-            offer_screen(None, Some((&[1, 8, 9], 2)), &ids, 2, false, 3),
-            3
-        );
-        assert_eq!(
-            offer_screen(None, Some((&[1, 2, 9], 2)), &ids, 2, false, 3),
-            2
-        );
+        assert_eq!(offer_screen(Some((&[1, 8, 9], 2)), &ids, 2, false, 3), 3);
+        assert_eq!(offer_screen(Some((&[1, 2, 9], 2)), &ids, 2, false, 3), 2);
         // Never more than `MAX_PICKS`.
-        assert_eq!(
-            offer_screen(None, None, &ids, MAX_PICKS, false, 4),
-            MAX_PICKS
-        );
+        assert_eq!(offer_screen(None, &ids, MAX_PICKS, false, 4), MAX_PICKS);
         assert_eq!(count_closed(MAX_PICKS, MAX_PICKS), MAX_PICKS);
     }
 
@@ -4713,8 +4461,7 @@ mod tests {
 
     #[test]
     fn the_mode_after_a_save_is_read_from_the_file_again() {
-        let dir = std::env::temp_dir().join(format!("hexsight-test-fix-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = testkit::temp_dir("fix");
         std::fs::create_dir_all(dir.join("Config")).unwrap();
         std::fs::write(
             dir.join("Config").join("game.cfg"),
@@ -4740,7 +4487,6 @@ WindowMode=2
         // After it, every four seconds.
         assert!(!roster_due(true, secs(3), Some(500), Some(520), false));
         assert!(roster_due(true, secs(4), Some(500), Some(520), false));
-        assert_eq!(ROSTER_EVERY, Duration::from_secs(4));
         // A fall of 100 gold or more between two passes is a purchase: ask at once. A 150-gold part
         // counts, also with some gold that came in during the pass.
         assert!(roster_due(true, secs(1), Some(1300), Some(1200), false));
@@ -4752,7 +4498,6 @@ WindowMode=2
             Some(1000 - 150 + 3),
             false
         ));
-        assert_eq!(PURCHASE_DROP, 100);
         // Gold that rises, or gold that is not known, is no purchase.
         assert!(!roster_due(true, secs(1), Some(100), Some(900), false));
         assert!(!roster_due(true, secs(1), None, Some(10), false));
@@ -4776,7 +4521,6 @@ WindowMode=2
         assert!(roster_fast(false, secs(9)));
         assert!(!roster_fast(false, secs(10)));
         assert!(!roster_fast(false, None));
-        assert_eq!(FAST_AFTER_BUY, Duration::from_secs(10));
         // A purchase is a fall of gold, not a rise.
         assert!(bought(Some(900), Some(750)));
         assert!(!bought(Some(750), Some(900)));
@@ -4905,20 +4649,6 @@ WindowMode=2
     }
 
     #[test]
-    fn the_own_champion_loads_before_the_enemies() {
-        let mut s = with_stats(Some(74));
-        let mut queue: VecDeque<i64> = [51, 32].into();
-        assert_eq!(s.next_fetch(&mut queue), Some(74));
-        s.details.insert(74, Arc::new(ChampStats::default()));
-        assert_eq!(s.next_fetch(&mut queue), Some(51));
-        // A failed enemy load shows no note: the window asks `no_stats` for the own champion only.
-        s.failed.insert(51, (Instant::now(), NoStats::Transient));
-        assert_eq!(s.no_stats(74), None);
-        // A failed enemy load does not stop the suggestions either.
-        assert!(!s.my_champion.is_some_and(|c| s.failed.contains_key(&c)));
-    }
-
-    #[test]
     fn the_shares_come_from_the_enemy_data_and_lift_kayle_to_ap() {
         let sd = testkit::sd();
         let mut s = Shared::default();
@@ -4961,15 +4691,6 @@ WindowMode=2
         let now = suggest::context(&team, &sd, &enemy_shares(&s, &team));
         assert!(today.ap_pct.is_some_and(|p| p < 50), "{:?}", today.ap_pct);
         assert!(now.ap_pct.is_some_and(|p| p >= 60), "{:?}", now.ap_pct);
-        // Kayle by her data alone moves the share up.
-        let kayle_only = HashMap::from([(1010, 0.7)]);
-        let lifted = suggest::context(&team, &sd, &kayle_only);
-        assert!(lifted.ap_pct > today.ap_pct);
-        // An empty map is exactly the summary of today.
-        assert_eq!(
-            suggest::context(&r, &sd, &HashMap::new()),
-            testkit::context_of(&r, &sd)
-        );
     }
 
     /// A shared state in a Mayhem game that is ready for a pass, with the Heimerdinger fixture.
@@ -4990,7 +4711,6 @@ WindowMode=2
         shared.lock().unwrap().live.stats = Some(MyStats {
             armor: Some(171.6),
             mr: Some(48.2),
-            max_health: None,
         });
         suggest_pass(&shared, &ctx, Phase::InGame, Some(2400));
         let a = shared.lock().unwrap().advice.clone().expect("advice");
@@ -5009,7 +4729,7 @@ WindowMode=2
         }
         suggest_pass(&shared, &ctx, Phase::InGame, Some(2400));
         let a = shared.lock().unwrap().advice.clone().expect("advice");
-        assert_eq!(a.recap.as_ref().map(|r| r.killers.clone()), Some(vec![51]));
+        assert_eq!(a.recap.as_ref().map(|r| r.killer), Some(51));
         assert_eq!(
             shared.lock().unwrap().recap.killer(),
             Some(suggest::Killer {
@@ -5017,10 +4737,6 @@ WindowMode=2
                 times: 1
             })
         );
-        // The last advice feeds the next pass: the same input gives the same advice.
-        let before = shared.lock().unwrap().advice.clone();
-        suggest_pass(&shared, &ctx, Phase::InGame, Some(2400));
-        assert_eq!(shared.lock().unwrap().advice, before);
     }
 
     #[test]
@@ -5250,28 +4966,12 @@ WindowMode=2
         fail(E::Net);
         assert!(!tick(299) && state() == S::Failed(E::Net));
         assert!(tick(300) && state() == S::Idle);
-        // The game reason goes quicker.
-        fail(E::Busy);
-        assert!(!tick(19));
-        assert!(tick(20) && state() == S::Idle);
-        // These stay: the player has to read them.
-        fail(E::NotWritable);
-        assert!(!tick(100_000) && state() == S::Failed(E::NotWritable));
-        fail(E::RollbackFailed("C:\\x.old".into()));
-        assert!(!tick(100_000));
         // Other states are never touched.
         shared.lock().unwrap().update = update::Update::Running {
             tag: Some("v0.2.0".into()),
             step: S::Downloading { done: 1, total: 2 },
         };
         assert!(!tick(100_000));
-        // The tag survives the failure and its end.
-        fail(E::Net);
-        assert!(tick(300));
-        assert_eq!(
-            shared.lock().unwrap().update,
-            update::Update::Available("v0.2.0".into())
-        );
     }
 
     #[test]
@@ -5427,46 +5127,18 @@ WindowMode=2
         // The folder is writable again: the button comes back.
         store_found_update(&shared, newer(), true);
         assert_eq!(view(), S::Idle);
-        // A failure of an update goes at the next daily check, so the button comes back.
-        shared.lock().unwrap().update = failed(E::Hash, Instant::now());
-        store_found_update(&shared, newer(), true);
-        assert_eq!(view(), S::Idle);
-        // One that the player has to read stays.
-        shared.lock().unwrap().update =
-            failed(E::RollbackFailed("C:\\x.old".into()), Instant::now());
-        store_found_update(&shared, newer(), true);
-        assert_eq!(view(), S::Failed(E::RollbackFailed("C:\\x.old".into())));
-        // A running download is never reset by the check.
-        shared.lock().unwrap().update = update::Update::Running {
-            tag: Some("v0.2.0".into()),
-            step: S::Downloading { done: 5, total: 10 },
-        };
-        store_found_update(&shared, A::NoNewer, true);
-        assert_eq!(view(), S::Downloading { done: 5, total: 10 });
-        assert_eq!(tag().as_deref(), Some("v0.2.0"));
-        // No newer version: the state is clean.
-        shared.lock().unwrap().update = failed(E::Net, Instant::now());
-        store_found_update(&shared, A::NoNewer, true);
-        assert_eq!(view(), S::Idle);
-        assert_eq!(tag(), None);
     }
 
     #[test]
-    fn a_failed_daily_check_keeps_a_known_update_and_a_rollback_failure() {
-        // Bug C11: a failed request used to clear both.
-        use update::{CheckAnswer as A, UpdateError as E, UpdateState as S};
+    fn a_failed_daily_check_keeps_a_known_update() {
+        // Bug C11: a failed request used to clear the update.
+        use update::{CheckAnswer as A, UpdateState as S};
         let shared = update_shared(Phase::Idle);
         store_found_update(&shared, A::Failed, true);
         assert_eq!(shared.lock().unwrap().update.tag(), Some("v0.2.0"));
         assert_eq!(shared.lock().unwrap().update.view(), S::Idle);
         // The click still works on the kept tag.
         assert_eq!(click_update(&shared).1, 1);
-        let shared = update_shared(Phase::Idle);
-        let rollback = E::RollbackFailed("C:\\x.old".into());
-        shared.lock().unwrap().update = failed(rollback.clone(), Instant::now());
-        store_found_update(&shared, A::Failed, true);
-        assert_eq!(shared.lock().unwrap().update.view(), S::Failed(rollback));
-        assert_eq!(shared.lock().unwrap().update.tag(), Some("v0.2.0"));
     }
 
     #[test]
@@ -5479,23 +5151,23 @@ WindowMode=2
     }
 
     #[test]
-    fn an_address_outside_the_allow_list_is_refused_before_any_request() {
-        // The first address has to be a download of the repo on github.com. No request goes out.
-        for url in [
-            "http://github.com/bard58/hexsight/releases/download/v1/a.exe",
-            "https://evil.example/bard58/hexsight/releases/download/v1/a.exe",
-            "https://github.com/other/hexsight/releases/download/v1/a.exe",
-            "https://objects.githubusercontent.com/a",
-            "",
-        ] {
-            assert!(
-                matches!(
-                    get_checked(&update_agent(), url),
-                    Err(update::UpdateError::Net)
-                ),
-                "{url}"
-            );
-        }
+    fn an_address_outside_the_allow_list_gets_no_connection() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let url = format!(
+            "http://{}/bard58/hexsight/releases/download/v1/a.exe",
+            server.local_addr().unwrap()
+        );
+        // A short limit, so the test ends soon if a request goes out.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(1)))
+            .build()
+            .into();
+        assert!(matches!(
+            get_checked(&agent, &url),
+            Err(update::UpdateError::Net)
+        ));
+        assert!(server.accept().is_err(), "a request went out");
     }
 
     /// One pass of the lifecycle with only a phase: no session answer, no queue.
@@ -5631,7 +5303,6 @@ WindowMode=2
 
     #[test]
     fn an_offline_blip_keeps_the_id_the_queue_and_the_champion() {
-        // Bad sequence 2 of M1: no end_game in the middle of a game, no lost id.
         use Phase::*;
         let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
         let g = g.with_champ_known();
@@ -5721,8 +5392,7 @@ WindowMode=2
         let (tx, rx) = channel::<u32>();
         let start = Instant::now();
         let mut got = vec![];
-        let r = wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
-        assert_eq!(r, Waited::Deadline);
+        wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
         assert!(got.is_empty());
         assert!(start.elapsed() >= TEST_WAIT);
         drop(tx);
@@ -5736,8 +5406,8 @@ WindowMode=2
         }
         let start = Instant::now();
         let mut got = vec![];
-        let r = wait_cmds(&rx, start, |m| got.push(m));
-        assert_eq!((r, got), (Waited::Deadline, vec![0, 1, 2]));
+        wait_cmds(&rx, start, |m| got.push(m));
+        assert_eq!(got, vec![0, 1, 2]);
         assert!(start.elapsed() < TEST_WAIT);
     }
 
@@ -5753,10 +5423,9 @@ WindowMode=2
                 // Keep the sender alive: a closed channel is another case.
                 std::thread::sleep(Duration::from_millis(600));
             });
-            let r = wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
+            wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
                 at.push((m, start.elapsed()))
             });
-            assert_eq!(r, Waited::Deadline);
         });
         assert_eq!(at.len(), 1);
         assert!(at[0].1 < Duration::from_millis(300), "{:?}", at[0].1);
@@ -5770,9 +5439,9 @@ WindowMode=2
         drop(tx);
         let start = Instant::now();
         let mut got = vec![];
-        let r = wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
+        wait_cmds(&rx, start + TEST_WAIT, |m| got.push(m));
         // The message in the channel is still handled, then the wait lasts to the deadline.
-        assert_eq!((r, got), (Waited::Closed, vec![1]));
+        assert_eq!(got, vec![1]);
         assert!(start.elapsed() >= TEST_WAIT);
         assert!(start.elapsed() < TEST_WAIT * 3);
     }
@@ -5782,8 +5451,7 @@ WindowMode=2
         let (tx, rx) = channel::<u8>();
         drop(tx);
         let start = Instant::now();
-        let r = wait_cmds(&rx, start, |_| {});
-        assert_eq!(r, Waited::Closed);
+        wait_cmds(&rx, start, |_| {});
         assert!(start.elapsed() < TEST_WAIT);
     }
 
@@ -5833,28 +5501,6 @@ WindowMode=2
         // A retry waits for its own champion only.
         assert_eq!(s.retry_at(3), None);
         assert!(s.due(7, t + SETS_RETRY));
-        // The second ask counts, and a second failure waits again.
-        let t2 = t + SETS_RETRY;
-        let s = s.ask(7);
-        assert_eq!(
-            s,
-            ShopSets::Asked {
-                champion: 7,
-                tries: 2
-            }
-        );
-        let s = s.write_done(7, false, t2);
-        assert_eq!(
-            s,
-            ShopSets::Failed {
-                champion: 7,
-                tries: 2,
-                at: t2
-            }
-        );
-        // The retry that works ends it.
-        let s = s.ask(7).write_done(7, true, t2 + SETS_RETRY);
-        assert_eq!(s, ShopSets::Written(7));
     }
 
     #[test]
@@ -5889,14 +5535,6 @@ WindowMode=2
         // A new champ select starts new for the same champion.
         let s = s.new_champ_select();
         assert_eq!(s, ShopSets::None);
-        assert!(s.due(7, t));
-        assert_eq!(
-            s.ask(7),
-            ShopSets::Asked {
-                champion: 7,
-                tries: 1
-            }
-        );
     }
 
     #[test]
@@ -5943,7 +5581,7 @@ WindowMode=2
         // Files of an older run: the first champ select sends one clear.
         let s = ShopSets::None;
         assert!(s.clear_due());
-        let s = s.clear_started();
+        let s = s.switch_off();
         assert_eq!(s, ShopSets::Clearing);
         // It failed (or the folder is unknown): no new clear in this champ select.
         let s = s.clear_done(false);

@@ -41,11 +41,10 @@ for v in $VIEWS; do
     games) phase Lobby; extra=(HEXSIGHT_VIEW=games) ;;
     settings) phase Lobby; extra=(HEXSIGHT_VIEW=settings) ;;
     # In a game the mouse passes to the game, and between pick screens the overlay is a small pill.
-    overlay) phase InProgress; extra=(HEXSIGHT_VIEW=overlay) ;;
+    overlay|overlay-advice) phase InProgress; extra=(HEXSIGHT_VIEW=overlay) ;;
     # Outside a game the overlay takes clicks, and a click on the pill closes it.
     overlay-preview) phase Lobby; extra=(HEXSIGHT_VIEW=overlay) ;;
     overlay-offer) phase InProgress; extra=(HEXSIGHT_VIEW=overlay HEXSIGHT_OFFER=1058,3078,1337 HEXSIGHT_PICKS=1206) ;;
-    overlay-advice) phase InProgress; extra=(HEXSIGHT_VIEW=overlay) ;;
     overlay-black) phase InProgress; extra=(HEXSIGHT_VIEW=overlay HEXSIGHT_CAPTURE_FAULT=black) ;;
     settings-black) phase Lobby; extra=(HEXSIGHT_VIEW=settings HEXSIGHT_CAPTURE_FAULT=black) ;;
     badges) phase InProgress; extra=(HEXSIGHT_VIEW=badges HEXSIGHT_OFFER=1058,3078,1337 HEXSIGHT_PICKS=1206) ;;

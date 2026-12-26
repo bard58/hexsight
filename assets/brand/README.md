@@ -18,7 +18,7 @@ The app uses these files from `assets`:
 
 - `icon.ico`: the exe icon (Explorer, taskbar, Start menu). It has 17 sizes from 16 to 256 px. At
   32 px and less, the center of the star is filled.
-- `icon-16.png` to `icon-256.png`: frames of `icon.ico`. The window uses `icon-64.png`.
+- `icon-64.png`, `icon-128.png`, `icon-256.png`: frames of `icon.ico`. The window uses `icon-64.png`.
 - `logo-mark.png`: the dark mark at 64 px, in the title bar and the overlay header.
 
 ## Rules

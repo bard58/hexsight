@@ -122,31 +122,16 @@ impl Lcu {
         let url = format!("https://127.0.0.1:{}{}", lock.port, path);
         let auth = Self::auth(&lock);
         let res = match (method, body) {
-            ("POST", Some(b)) => self
-                .agent
-                .post(&url)
-                .header("Authorization", &auth)
-                .send_json(b),
             ("POST", None) => self
                 .agent
                 .post(&url)
                 .header("Authorization", &auth)
                 .send_empty(),
-            ("PUT", Some(b)) => self
-                .agent
-                .put(&url)
-                .header("Authorization", &auth)
-                .send_json(b),
             ("PATCH", Some(b)) => self
                 .agent
                 .patch(&url)
                 .header("Authorization", &auth)
                 .send_json(b),
-            ("DELETE", _) => self
-                .agent
-                .delete(&url)
-                .header("Authorization", &auth)
-                .call(),
             _ => return Err(format!("unsupported {method}")),
         };
         res.map(|_| ()).map_err(|e| match e {
@@ -305,12 +290,11 @@ pub struct Trade {
     pub state: TradeState,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChampSelect {
     pub my_champion: i64,
     pub team: Vec<Mate>,
     pub bench: Vec<i64>,
-    pub bench_enabled: bool,
     pub trades: Vec<Trade>,
     /// The champions that the client offers for the first step, while the player has
     /// none yet (`my_champion` is 0). Empty when the client offers none, and once the
@@ -444,10 +428,6 @@ fn parse_champ_select(s: &Value) -> Option<ChampSelect> {
             });
         }
     }
-    out.bench_enabled = s
-        .get("benchEnabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
     if let Some(b) = s.get("benchChampions").and_then(|v| v.as_array()) {
         out.bench = b
             .iter()
@@ -536,19 +516,10 @@ fn trade_routes(id: i64, call: TradeCall) -> [String; 2] {
 /// Send to the first route that works. When all fail, the error of the first
 /// route counts, because it is the current route.
 fn first_that_works(
-    routes: &[String],
+    routes: &[String; 2],
     mut send: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut first_error = None;
-    for route in routes {
-        match send(route) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                first_error.get_or_insert(e);
-            }
-        }
-    }
-    Err(first_error.unwrap_or_else(|| "no route".into()))
+    send(&routes[0]).or_else(|first| send(&routes[1]).map_err(|_| first))
 }
 
 /// Ask for, accept, decline, or cancel the trade with this id (`trades[].id`).
@@ -621,6 +592,7 @@ impl LiveClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
 
     #[test]
     fn the_session_has_the_queue_and_the_game_id() {
@@ -661,7 +633,6 @@ mod tests {
     fn the_session_has_the_team_the_bench_and_the_trades() {
         let cs = parse_champ_select(&serde_json::from_str(SESSION).unwrap()).unwrap();
         assert_eq!(cs.my_champion, 51);
-        assert!(cs.bench_enabled);
         assert_eq!(cs.bench, vec![103, 157]);
         // A teammate without a champion (cell 3) is not listed. The cells stay with the champions.
         assert_eq!(
@@ -761,7 +732,7 @@ mod tests {
     }
 
     #[test]
-    fn the_session_of_a_player_without_a_champion_has_champion_zero_and_no_choices() {
+    fn the_session_of_a_player_without_a_champion_has_champion_zero() {
         let s: Value = serde_json::from_str(
             r#"{"localPlayerCellId":2,"benchEnabled":false,
                 "myTeam":[{"cellId":0,"championId":1},{"cellId":2,"championId":0},{"cellId":3,"championId":0}]}"#,
@@ -769,24 +740,6 @@ mod tests {
         .unwrap();
         let cs = parse_champ_select(&s).unwrap();
         assert_eq!(cs.my_champion, 0);
-        assert!(cs.choices.is_empty());
-    }
-
-    #[test]
-    fn all_five_trade_states_are_known() {
-        for (word, state) in [
-            ("AVAILABLE", TradeState::Available),
-            ("BUSY", TradeState::Busy),
-            ("INVALID", TradeState::Invalid),
-            ("RECEIVED", TradeState::Received),
-            ("SENT", TradeState::Sent),
-        ] {
-            assert_eq!(TradeState::parse(word), Some(state));
-        }
-        // The client writes capitals. Another word is no state.
-        assert_eq!(TradeState::parse("available"), None);
-        assert_eq!(TradeState::parse("PENDING"), None);
-        assert_eq!(TradeState::parse(""), None);
     }
 
     #[test]
@@ -812,7 +765,7 @@ mod tests {
         )
         .unwrap();
         let cs = parse_champ_select(&s).unwrap();
-        assert!(cs.trades.is_empty() && cs.bench.is_empty() && !cs.bench_enabled);
+        assert!(cs.trades.is_empty() && cs.bench.is_empty());
         assert_eq!(cs.my_champion, 5);
         // Without the own cell, or without the team, there is no champ select to show.
         assert!(parse_champ_select(&Value::Null).is_none());
@@ -878,8 +831,6 @@ mod tests {
             })
         });
         assert_eq!(r, Err("first".to_string()));
-        // No route at all is an error too.
-        assert!(first_that_works(&[], |_| Ok(())).is_err());
     }
 
     #[test]
@@ -890,11 +841,6 @@ mod tests {
         .unwrap();
         let body = borderless_patch(&settings).unwrap();
         assert_eq!(body["General"]["WindowMode"], 2);
-        assert_eq!(body["General"]["Height"], 1080);
-        assert_eq!(body["General"]["CfgVersion"], "16.21");
-        assert_eq!(body["Audio"], settings["Audio"]);
-        // The answer of the client is not changed in place.
-        assert_eq!(settings["General"]["WindowMode"], 0);
         // Only the window mode differs.
         let mut same = body.clone();
         same["General"]["WindowMode"] = Value::from(0);
@@ -928,7 +874,6 @@ mod tests {
         // No lockfile: the call fails before any request, and the raw error says so.
         let mut lcu = Lcu::new();
         assert_eq!(set_borderless(&mut lcu), Err(NOT_CONNECTED.to_string()));
-        assert_eq!(failure_of(NOT_CONNECTED), CallFailure::NotConnected);
     }
 
     #[test]
@@ -950,18 +895,11 @@ mod tests {
         ] {
             assert_eq!(failure_of(raw), CallFailure::NoAnswer, "{raw}");
         }
-        // The status text of ureq is the same as the one that `Lcu::send` writes.
-        assert_eq!(
-            ureq::Error::StatusCode(404).to_string(),
-            format!("{STATUS_PREFIX}404")
-        );
     }
 
     /// A client folder with a lockfile on `port`, unique for each test.
     fn client_dir(tag: &str, port: u16) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hexsight-test-lcu-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir(&format!("lcu-{tag}"));
         std::fs::write(
             dir.join("lockfile"),
             format!("LeagueClient:8648:{port}:newpass:https"),

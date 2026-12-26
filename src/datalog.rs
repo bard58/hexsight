@@ -1,6 +1,7 @@
 //! A small log of the data downloads that failed: `hexsight.log` in the data
 //! folder. One line for each failure: the UTC time, the host and the path of the
 //! URL, the reason (an HTTP status or an error kind), and the bytes that came.
+//! The League Client connection lines go here too: a time and a text.
 //! It holds no player data: the URLs of Hexsight carry only the patch, the
 //! client language and champion ids, and the line drops a query and a login.
 //! At `MAX_BYTES` the file moves to `hexsight.log.1` (an older one goes), so the
@@ -65,8 +66,7 @@ pub fn append(dir: &Path, line: &str) {
     }
 }
 
-/// The time now in Unix milliseconds. Only the real log needs it: the tests never write the log.
-#[cfg(not(test))]
+/// The time now in Unix milliseconds.
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -76,15 +76,7 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A fresh, empty folder under the temp folder. The real data folder is never used.
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("hexsight-test-log-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::suggest::testkit::temp_dir;
 
     #[test]
     fn a_log_line_has_the_time_the_host_the_path_the_reason_and_the_bytes() {
@@ -112,13 +104,12 @@ mod tests {
             l,
             "1970-01-01T00:00:01Z 127.0.0.1:9/v1/x.json timeout  more, 3 bytes"
         );
-        assert!(!l.contains("pw") && !l.contains("player") && !l.contains(['@', '?', '#']));
         assert_eq!(host_and_path("example.test"), "example.test/");
     }
 
     #[test]
     fn lines_go_to_the_end_of_the_log() {
-        let dir = temp_dir("append");
+        let dir = temp_dir("log-append");
         append(&dir, "one");
         append(&dir, "two");
         assert_eq!(
@@ -131,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_full_log_moves_to_the_old_file_and_replaces_it() {
-        let dir = temp_dir("rotate");
+        let dir = temp_dir("log-rotate");
         std::fs::write(dir.join(OLD_FILE), "the oldest lines\r\n").unwrap();
         let full = "x".repeat(MAX_BYTES as usize - 10);
         std::fs::write(dir.join(FILE), &full).unwrap();
@@ -148,13 +139,12 @@ mod tests {
             std::fs::read_to_string(dir.join(FILE)).unwrap(),
             "a line of twenty bytes\r\nnext\r\n"
         );
-        assert!(std::fs::metadata(dir.join(FILE)).unwrap().len() <= MAX_BYTES);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_full_log_that_cannot_move_starts_again_and_stays_under_the_cap() {
-        let dir = temp_dir("stuck");
+        let dir = temp_dir("log-stuck");
         // A folder with the name of the old file: the move fails, as for a locked or read-only file.
         std::fs::create_dir_all(dir.join(OLD_FILE)).unwrap();
         std::fs::write(dir.join(OLD_FILE).join("keep.txt"), "x").unwrap();

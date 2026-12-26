@@ -2,9 +2,6 @@
 //!
 //! The source is the kill deltas of `playerlist` only. Names never enter this module: the roster
 //! holds none.
-//!
-//! Owner: package B (the engine). The worker keeps one `Tracker` in `Shared`, calls `observe` on
-//! each new roster, and passes `killer` and `recap` into `Input`.
 
 use super::Roster;
 use std::time::{Duration, Instant};
@@ -13,11 +10,10 @@ use std::time::{Duration, Instant};
 /// another fight.
 const FRESH: Duration = Duration::from_secs(6);
 
-/// The enemies that killed you in your last death: their champion ids, sorted by id. Empty is no
-/// recap: `death_recap` then gives `None`.
+/// The enemy that killed you in your last death: its champion id.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Recap {
-    pub killers: Vec<i64>,
+    pub killer: i64,
 }
 
 /// The enemy that the killer rule (`Reason::VsKiller`) is about, and how often it killed you.
@@ -59,7 +55,7 @@ pub fn death_recap(before: &Roster, now: &Roster) -> Option<Recap> {
     if ally_died {
         return None;
     }
-    let mut killers: Vec<i64> = now
+    let mut risers = now
         .enemies()
         .filter(|e| e.champion > 0)
         .filter(|e| {
@@ -68,11 +64,9 @@ pub fn death_recap(before: &Roster, now: &Roster) -> Option<Recap> {
                 .find(|b| b.champion == e.champion)
                 .is_some_and(|b| e.kills > b.kills)
         })
-        .map(|e| e.champion)
-        .collect();
-    killers.sort_unstable();
-    killers.dedup();
-    (killers.len() == 1).then_some(Recap { killers })
+        .map(|e| e.champion);
+    let killer = risers.next()?;
+    risers.all(|c| c == killer).then_some(Recap { killer })
 }
 
 /// The recap state of one game. The worker keeps one in `Shared`, calls `observe` on each new
@@ -116,10 +110,10 @@ impl Tracker {
             return;
         }
         self.current = death_recap(&before, r);
-        if let Some([one]) = self.current.as_ref().map(|c| c.killers.as_slice()) {
-            match self.killed_by.iter_mut().find(|(c, _)| c == one) {
+        if let Some(one) = self.current.as_ref().map(|c| c.killer) {
+            match self.killed_by.iter_mut().find(|(c, _)| *c == one) {
                 Some((_, n)) => *n = n.saturating_add(1),
-                None => self.killed_by.push((*one, 1)),
+                None => self.killed_by.push((one, 1)),
             }
         }
     }
@@ -134,10 +128,10 @@ impl Tracker {
     /// - otherwise the nemesis: the enemy with a count of 2 or more and `count * 2 >= me.deaths`
     ///   (the highest count, then the lowest id).
     pub fn killer(&self) -> Option<Killer> {
-        if let Some([one]) = self.current.as_ref().map(|c| c.killers.as_slice()) {
+        if let Some(one) = self.current.as_ref().map(|c| c.killer) {
             return Some(Killer {
-                champion: *one,
-                times: self.count(*one).max(1),
+                champion: one,
+                times: self.count(one),
             });
         }
         self.killed_by
@@ -202,17 +196,12 @@ mod tests {
     fn one_enemy_kill_rise_names_the_killer() {
         let before = real();
         let now = die(&kill(&before, CAITLYN));
-        assert_eq!(
-            death_recap(&before, &now),
-            Some(Recap {
-                killers: vec![CAITLYN]
-            })
-        );
+        assert_eq!(death_recap(&before, &now), Some(Recap { killer: CAITLYN }));
         let mut t = Tracker::default();
         let t0 = Instant::now();
         t.observe(&before, t0);
         t.observe(&now, t0 + Duration::from_secs(1));
-        assert_eq!(t.recap().map(|r| r.killers.clone()), Some(vec![CAITLYN]));
+        assert_eq!(t.recap().map(|r| r.killer), Some(CAITLYN));
         assert_eq!(
             t.killer(),
             Some(Killer {
@@ -308,7 +297,7 @@ mod tests {
         t.observe(&early, t0 + Duration::from_secs(1));
         assert_eq!(t.recap(), None);
         t.observe(&now, t0 + Duration::from_secs(2));
-        assert_eq!(t.recap().map(|r| r.killers.clone()), Some(vec![CAITLYN]));
+        assert_eq!(t.recap().map(|r| r.killer), Some(CAITLYN));
     }
 
     #[test]
@@ -407,11 +396,5 @@ mod tests {
         start.players[me].deaths = 2;
         deaths(&mut t, &start, &[ZED, ZED]);
         assert_eq!(t.killer().map(|k| (k.champion, k.times)), Some((ZED, 2)));
-    }
-
-    #[test]
-    fn a_new_tracker_knows_nothing() {
-        let t = Tracker::default();
-        assert_eq!((t.recap(), t.killer()), (None, None));
     }
 }

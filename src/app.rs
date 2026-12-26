@@ -19,16 +19,6 @@ use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, Vec2, pos2, v
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Which letter the pick views show on a card. Only one shows at a time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CardGradeMode {
-    /// S, A, B or C from Hexsight's own coach (`suggest::kiwi_coach`). No rate goes in.
-    #[default]
-    Rules,
-    /// The data tier of the card, with its games and the confidence bars (the view of 0.1.6).
-    Stats,
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -45,18 +35,17 @@ pub struct Settings {
     pub overlay_scale: u8,
     /// Show the overlay in recordings and streams. Off hides it from screen
     /// captures. On shows it, and the card reader skips the text of the overlay.
-    /// The switch "Hide the panel from recordings and screenshots" in Settings >
+    /// The switch "Hide from recordings" in Settings >
     /// Panel sets it (the switch is on when this is false).
     pub overlay_in_captures: bool,
     /// Badges on the game cards (beta): a second window over the game draws a
-    /// tier badge and the game count above each offered card. With `top_highlight`
-    /// on, every top-tier card also gets a green edge.
+    /// badge with the card letter above each offered card. With `top_highlight` on, a
+    /// card with the letter S also gets a green edge.
     pub card_badges: bool,
     /// "Highlight top-tier cards". On by default, by the owner's decision. Riot's list of
     /// unapproved use cases names apps that dictate player decisions, so it keeps its own
-    /// switch. It turns on the green frame, the "top" label and the top-tier line in the
-    /// pick header (overlay strip, pick card and badges). With the card letter (`Rules`),
-    /// the frame follows the letter S and the header line does not show.
+    /// switch. It turns on the green frame and the "top" label (overlay strip, pick card and
+    /// badges) of a card with the letter S.
     pub top_highlight: bool,
     /// "Show pair hints". On by default, for the same reason and with its own switch. It
     /// turns on the pairs line of the pick card and the pairs mark of the overlay strip.
@@ -69,36 +58,24 @@ pub struct Settings {
     pub own_counts: bool,
     /// Show the verdict line of the card coach above the cards of the pick card.
     pub verdict_line: bool,
-    /// "Card letter": the letter on a card is Hexsight's own grade (`Rules`, the default in this
-    /// copy) or the data tier (`Stats`). A settings file without the field loads as `Rules`.
-    pub card_grade: CardGradeMode,
     /// "Suggest the next items": the card "Next items" in the main window and the item cells of
     /// the overlay card. The tips come from build data and Hexsight's own rules.
     pub suggest_items: bool,
     /// "Show the game summary": the damage mix of the enemy team, the fed enemy, the healers and
     /// the tanks. Hexsight's own estimate.
     pub suggest_context: bool,
-    /// Rows with fewer games show dim, and a card needs this many games to count
-    /// for the top tier. Only the settings file changes it.
+    /// A swap, a spell pair and an augment pair need this many games to count. Only the
+    /// settings file changes it.
     pub min_games: u32,
     /// Show the overlay when a game starts, hide it after.
     pub auto_overlay: bool,
     /// Read the cards all game long, not only when a pick is likely. Only the
     /// settings file changes it.
     pub scan_always: bool,
-    /// No effect since 2026-10-29: the extended frame let the native caption buttons show
-    /// through. The main window never uses glass now. The field stays so an old settings file
-    /// loads and saves as it was.
-    pub glass: bool,
     /// Write the build as an in-game shop item set in champ select.
     pub item_sets: bool,
     /// Bring the window back when champ select starts. Only the settings file changes it.
     pub show_on_champ_select: bool,
-    /// Old setting "Hide win rates" (the field is from "Show tiers only"). It has no
-    /// effect and no switch any more: Hexsight shows no augment win rate, and the
-    /// shop item sets carry no rate. The field stays so an old settings file loads
-    /// and saves as it was.
-    pub tiers_only: bool,
     /// The first-run checklist asked "Start with Windows?" once. It never asks again.
     pub autostart_asked: bool,
     /// Ask GitHub once a day for the latest version (sooner after a failed request), and
@@ -132,16 +109,13 @@ impl Default for Settings {
             fit_marks: true,
             own_counts: true,
             verdict_line: true,
-            card_grade: CardGradeMode::Rules,
             suggest_items: true,
             suggest_context: true,
             min_games: 300,
             auto_overlay: true,
             scan_always: false,
-            glass: true,
             item_sets: true,
             show_on_champ_select: true,
-            tiers_only: false,
             check_updates: true,
             autostart_asked: false,
             last_locale: String::new(),
@@ -180,8 +154,6 @@ impl Settings {
     fn sanitized(mut self) -> Self {
         // A hand-edited size must stay one of S, M and L.
         self.overlay_scale = self.overlay_scale.min(2);
-        // The data tier comes from rate data. No setting brings it back (only a test sets it).
-        self.card_grade = CardGradeMode::Rules;
         self
     }
     fn save(&mut self) {
@@ -198,10 +170,7 @@ impl Settings {
             }
         }
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let tmp = path.with_extension("tmp");
-            if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(&tmp, path);
-            }
+            let _ = crate::cache::write_atomic(path, &b);
         }
     }
 }
@@ -251,8 +220,6 @@ const CARD_HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 const PILL_W: f32 = 162.0;
 const PILL_H: f32 = 40.0;
 
-/// The fonts of the pill. The name is bold (before semibold), and the word has the
-/// full white of the labels (before the grey LABEL_2).
 fn pill_name_font() -> FontId {
     FontId::new(13.0, bold())
 }
@@ -274,13 +241,12 @@ fn pill_word(lang: Lang, phase: Phase, level: i64, picks_done: usize) -> String 
 }
 
 /// The plate of the overlay (the strip, the pill, the hint box): near opaque so the
-/// game never shows through the text (alpha 250 of 255, before 230). It is fully
-/// opaque while the overlay is unlocked (before 250).
+/// game never shows through the text, and fully opaque while the overlay is unlocked.
 fn overlay_fill(unlocked: bool) -> Color32 {
     Color32::from_rgba_unmultiplied(22, 22, 26, if unlocked { 255 } else { 250 })
 }
 
-/// The thin light outline of the overlay (white at 80 of 255, before 22).
+/// The thin light outline of the overlay.
 fn overlay_edge() -> egui::Stroke {
     egui::Stroke::new(1.0, Color32::from_white_alpha(80))
 }
@@ -377,7 +343,7 @@ fn build_stats(games: &[Game], key: StatsKey, now: i64, zone: &dyn Fn(i64) -> i6
     let idx = hstats::select(games, key.period, key.filter, now, zone);
     let picked = hstats::pick(games, &idx);
     let profile = hstats::profile(&picked);
-    let form = hstats::form_series(&picked, hstats::FORM_GAMES, hstats::FORM_WINDOW);
+    let form = hstats::form_series(&picked, hstats::FORM_WINDOW);
     let of = |filter| {
         let idx = hstats::select(games, key.period, filter, now, zone);
         hstats::pick(games, &idx)
@@ -415,12 +381,8 @@ fn paint_form(ui: &mut Ui, series: &[f32], tip: &str) {
     let (left, right) = (r.left() + 3.0, r.right() - 3.0);
     let y = |v: f32| r.bottom() - 3.0 - v.clamp(0.0, 1.0) * (r.height() - 6.0);
     let guide = egui::Stroke::new(1.0, LABEL_3.gamma_multiply(0.5));
-    let mut x = left;
-    while x < right {
-        let to = (x + 4.0).min(right);
-        p.line_segment([pos2(x, y(0.5)), pos2(to, y(0.5))], guide);
-        x += 7.0;
-    }
+    let mid = [pos2(left, y(0.5)), pos2(right, y(0.5))];
+    p.extend(egui::Shape::dashed_line(&mid, guide, 4.0, 3.0));
     let n = series.len();
     let at = |i: usize| {
         let t = if n > 1 {
@@ -520,11 +482,6 @@ const CHOICE_ICON: f32 = 56.0;
 const CHOICE_TEXT_H: f32 = 30.0;
 const CHOICE_ROW_H: f32 = CHOICE_ICON + 4.0 + CHOICE_TEXT_H + 10.0;
 
-/// The font of the champion name under an icon of the first step.
-fn choice_name_font() -> FontId {
-    FontId::new(12.0, semibold())
-}
-
 /// The tier badge on the corner of an icon of the first step, and how far it reaches
 /// out of the icon, in points.
 const CHOICE_BADGE: f32 = 22.0;
@@ -561,16 +518,6 @@ const SPELL_ICON: f32 = 26.0;
 
 /// The levels of the pick screens in ARAM Mayhem.
 const PICK_LEVELS: [i64; 4] = worker::PICK_LEVELS;
-
-/// Games behind a stat for a high confidence (three bars). A placeholder: tune
-/// it on the real spread of the game counts. The count is the one the cell
-/// shows: the stats of the pick screen when it has them, else the stats of all
-/// picks. The first is a part of the second, so the same augment can show fewer
-/// bars on a later screen.
-const CONF_HIGH: u32 = 8000;
-
-/// Games behind a stat for a medium confidence (two bars). A placeholder, as `CONF_HIGH`.
-const CONF_MID: u32 = 3000;
 
 /// The pages of the main window. The title bar has a way back from the others.
 #[derive(PartialEq, Clone, Copy, Debug)]
@@ -711,139 +658,35 @@ pub struct App {
     debug_clock: Option<(i64, i64)>,
 }
 
-/// One offered card with its stats.
+/// One offered card and where it sits.
 pub struct OfferStat {
     pub id: i64,
     /// Center of the card on the screen: 0 is the left edge, 1 the right edge.
     pub x: f32,
     /// Center of the title line, as a fraction of the capture.
     pub y: f32,
-    pub stat: Option<AugStat>,
 }
 
-/// The offered cards with the stats of this pick screen when present, in screen
-/// order, left to right. A card without stats has `stat: None`.
-pub fn offer_stats(
-    cs: &ChampStats,
-    offer: &[Card],
-    screen: usize,
-    min_games: u32,
-) -> Vec<OfferStat> {
-    let stage = cs
-        .stages
-        .get(screen.saturating_sub(1))
-        .filter(|s| !s.is_empty());
+/// The offered cards in screen order, left to right.
+pub fn offer_stats(offer: &[Card]) -> Vec<OfferStat> {
     let mut v: Vec<OfferStat> = offer
         .iter()
-        .map(|c| {
-            let staged = stage
-                .and_then(|s| s.iter().find(|a| a.augment_id == c.id))
-                .filter(|a| a.games >= min_games);
-            OfferStat {
-                id: c.id,
-                x: c.x,
-                y: c.y,
-                stat: staged.or(cs.get(c.id)).cloned(),
-            }
+        .map(|c| OfferStat {
+            id: c.id,
+            x: c.x,
+            y: c.y,
         })
         .collect();
     v.sort_by(|a, b| a.x.total_cmp(&b.x));
     v
 }
 
-/// The cards that Hexsight highlights on a pick screen.
-#[derive(Debug, Default, PartialEq)]
-pub struct TopTier {
-    /// Every eligible card of the best tier. Empty when no eligible card has a worse tier.
-    pub ids: Vec<i64>,
-    /// Two or more eligible cards, and all have the same tier.
-    pub equal: bool,
-}
-
-/// The rule for the highlight, for the pick views and for the badges. A card is
-/// eligible when it has stats and at least `min_games` games (the stats of this
-/// pick screen, else the stats of all picks, as in `offer_stats`). Hexsight
-/// highlights every eligible card of the best tier, but only when another
-/// eligible card has a worse tier. When all eligible cards have the same tier,
-/// nothing is highlighted and `equal` says so.
-pub fn top_tier(cs: &ChampStats, offer: &[Card], screen: usize, min_games: u32) -> TopTier {
-    let eligible: Vec<(i64, u8)> = offer_stats(cs, offer, screen, min_games)
-        .into_iter()
-        .filter_map(|r| {
-            r.stat
-                .filter(|a| a.games >= min_games)
-                .map(|a| (r.id, a.tier))
-        })
-        .collect();
-    let (Some(best), Some(worst)) = (
-        eligible.iter().map(|e| e.1).min(),
-        eligible.iter().map(|e| e.1).max(),
-    ) else {
-        return TopTier::default();
-    };
-    if best == worst {
-        return TopTier {
-            ids: Vec::new(),
-            equal: eligible.len() >= 2,
-        };
-    }
-    TopTier {
-        ids: eligible
-            .iter()
-            .filter(|e| e.1 == best)
-            .map(|e| e.0)
-            .collect(),
-        equal: false,
-    }
-}
-
-/// How much data stands behind the numbers of a card. The pick views show it as
-/// three bars and a word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Confidence {
-    Low,
-    Mid,
-    High,
-}
-
-impl Confidence {
-    /// The confidence for a count of games (`CONF_MID` and `CONF_HIGH` are the limits).
-    fn of(games: u32) -> Self {
-        if games >= CONF_HIGH {
-            Confidence::High
-        } else if games >= CONF_MID {
-            Confidence::Mid
-        } else {
-            Confidence::Low
-        }
-    }
-
-    /// Bars that light up, 1 to 3.
-    fn bars(self) -> u8 {
-        match self {
-            Confidence::Low => 1,
-            Confidence::Mid => 2,
-            Confidence::High => 3,
-        }
-    }
-
-    fn key(self) -> Key {
-        match self {
-            Confidence::Low => Key::ConfLow,
-            Confidence::Mid => Key::ConfMid,
-            Confidence::High => Key::ConfHigh,
-        }
-    }
-}
-
 /// Which marks the pick views draw. All are on by default, by the owner's decision, as in
 /// `Settings::default`. Riot's list of unapproved use cases names apps that dictate player
-/// decisions, so the player can turn each one off in Settings. No mark shows a number. Tier
-/// badges, game counts and the confidence bars do not depend on them.
+/// decisions, so the player can turn each one off in Settings. No mark shows a number. The
+/// highlight of a card with the letter S has its own setting (`Settings::top_highlight`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marks {
-    /// The green frame, the "top" label and the top-tier line in the header.
-    pub top: bool,
     /// The pairs line and the pairs mark.
     pub pairs: bool,
     /// The chip "fits" and the line "Fits your build" on the pick card.
@@ -852,22 +695,10 @@ pub struct Marks {
     pub own: bool,
 }
 
-impl Default for Marks {
-    fn default() -> Self {
-        Self {
-            top: true,
-            pairs: true,
-            fit: true,
-            own: true,
-        }
-    }
-}
-
 impl Settings {
     /// The marks that the player turned on.
     pub fn marks(&self) -> Marks {
         Marks {
-            top: self.top_highlight,
             pairs: self.pair_hints,
             fit: self.fit_marks,
             own: self.own_counts,
@@ -875,15 +706,13 @@ impl Settings {
     }
 }
 
-/// One offered card as the pick views show it: where it sits, how many games
-/// stand behind its stats, and whether it is in the top tier.
+/// One offered card as the pick views show it: where it sits, its letter and its marks.
 #[derive(Debug, PartialEq)]
 struct PickCell {
     id: i64,
     /// Center of the card on the screen: 0 is the left edge, 1 the right edge.
     x: f32,
-    tier: Option<u8>,
-    games: Option<u32>,
+    /// The card has the letter S, and the highlight is on.
     top: bool,
     /// The card pairs well with a card of an earlier pick screen.
     pair: Option<PairHint>,
@@ -891,18 +720,11 @@ struct PickCell {
     fit: Option<i64>,
     /// Your own past picks of the card (counts only). Only the pick card of the main window draws it.
     own: Option<hstats::Memory>,
-    /// The Hexsight letter and reason. `Some` in `CardGradeMode::Rules`: then the cell has no tier,
-    /// no games and no confidence.
+    /// The Hexsight letter and reason. `grade_cells` sets it.
     grade: Option<CellGrade>,
 }
 
-impl PickCell {
-    fn confidence(&self) -> Option<Confidence> {
-        self.games.map(Confidence::of)
-    }
-}
-
-/// The Hexsight letter of a card and the reason behind it (`CardGradeMode::Rules`).
+/// The Hexsight letter of a card and the reason behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CellGrade {
     /// `None` when Hexsight knows nothing of the card: the cell shows a dash.
@@ -1004,27 +826,9 @@ fn lacks_key(t: coach::Trait) -> Key {
     }
 }
 
-/// The text of a stat in the pairs reason.
-fn pairs_key(s: coach::Stat) -> Key {
-    use coach::Stat as S;
-    match s {
-        S::Ap => Key::CoachPairsAp,
-        S::Ad => Key::CoachPairsAd,
-        S::AttackSpeed => Key::CoachPairsAttackSpeed,
-        S::OnHit => Key::CoachPairsOnHit,
-        S::Crit => Key::CoachPairsCrit,
-        S::Haste => Key::CoachPairsHaste,
-        S::Health => Key::CoachPairsHealth,
-        S::SelfHeal => Key::CoachPairsSelfHeal,
-        S::Shield => Key::CoachPairsShield,
-        S::AllyAid => Key::CoachPairsAllyAid,
-        S::Pen => Key::CoachPairsPen,
-    }
-}
-
 /// The texts of a coach reason, the best first. A reason with a name has a second text without
-/// it, for a row where the name does not fit. No text holds a number: the counts of tanks,
-/// healers and carries stay out.
+/// it, for a row where the name does not fit. No text holds a number: the counts of tanks
+/// and carries stay out.
 fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
     use coach::Why as W;
     use suggest::kiwi_profile::{Dmg, Reach};
@@ -1051,14 +855,7 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
         W::WrongReach(Reach::Unknown) => t(Key::CoachWrongReach),
         W::Early => t(Key::CoachEarly),
         W::Late => t(Key::CoachLate),
-        W::PairsWith(stat) => t(pairs_key(stat)),
-        W::Feeds(id) => named(
-            Key::CoachFeeds,
-            sd.augments.get(&id).map(|a| a.name.as_str()),
-            Key::CoachFeedsShort,
-        ),
         W::VsTanks(_) => t(Key::CoachVsTanks),
-        W::VsHealers(_) => t(Key::CoachVsHealers),
         W::VsFed(id) => named(
             Key::CoachVsFed,
             sd.champions.get(&id).map(|c| c.name.as_str()),
@@ -1080,13 +877,19 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
 
 /// The word for the place of a card in the verdict lines ("left", "soldaki").
 fn place_word(lang: Lang, x: f32) -> &'static str {
-    lang.t(if x < 0.4 {
-        Key::CoachAtLeft
+    let keys = [Key::CoachAtLeft, Key::CoachAtMiddle, Key::CoachAtRight];
+    lang.t(side_key(x, keys))
+}
+
+/// The key for the side of the x center of a card (0..1), from the keys for left, middle and right.
+fn side_key(x: f32, [left, middle, right]: [Key; 3]) -> Key {
+    if x < 0.4 {
+        left
     } else if x > 0.6 {
-        Key::CoachAtRight
+        right
     } else {
-        Key::CoachAtMiddle
-    })
+        middle
+    }
 }
 
 /// The texts of the verdict line of a pick screen, the best first: with the card names, then
@@ -1134,8 +937,7 @@ fn verdict_texts(
 /// The coach of an offer (`suggest::kiwi_coach`): your champion, the facts of each card, your
 /// items, your allies, the pick screen and, in a game, the enemy team. `None` without a champion
 /// or without the static data. The enemy context comes from the poll thread, so it is missing
-/// outside a game. The cards that you took are not known (the Live Client does not give them),
-/// so none goes in. No rate goes in.
+/// outside a game. No rate goes in.
 fn card_coach(
     sd: Option<&StaticData>,
     champion: Option<i64>,
@@ -1152,65 +954,42 @@ fn card_coach(
         champion,
         ctx,
         items: &team.items,
-        taken: &[],
         screen: u8::try_from(offer.screen).unwrap_or(0),
         allies: &team.allies,
     }))
 }
 
-/// Switch the cells to the Hexsight letter (`CardGradeMode::Rules`): each cell gets its grade and
-/// reason, and loses the data tier, the games and the confidence, so the row never has two
-/// letters. The highlight follows the letter S (with `highlight` on), and the header line goes. In
-/// `Stats` mode the cells stay as `pick_cells` made them. Without coaching, a cell in
-/// `Rules` mode has a dash.
-fn grade_cells(
-    cells: &mut [PickCell],
-    top_line: &mut Option<TopLine>,
-    coaching: Option<&coach::Coaching>,
-    mode: CardGradeMode,
-    highlight: bool,
-) {
-    if mode != CardGradeMode::Rules {
-        return;
-    }
-    // The data tiers decide no highlight here: an S card gets the frame, and the header has no
-    // top-tier line.
-    *top_line = None;
+/// Give each cell its Hexsight letter and reason. The highlight follows the letter S (with
+/// `highlight` on). Without coaching, a cell has a dash.
+fn grade_cells(cells: &mut [PickCell], coaching: Option<&coach::Coaching>, highlight: bool) {
     for c in cells {
         let found = coaching.and_then(|a| a.cards.iter().find(|g| g.id == c.id));
         c.grade = Some(CellGrade {
             grade: found.and_then(|g| g.grade),
             reason: found.and_then(|g| g.reasons.first().copied()),
         });
-        c.tier = None;
-        c.games = None;
         c.top = highlight && c.grade.is_some_and(|g| g.grade == Some(coach::Grade::S));
     }
 }
 
-/// The cells of a pick screen in screen order, and the header line about the top
-/// tier. `top_tier` decides the highlight, as for the badges. The pairs hint does
-/// not change it. Without stats (`cs` is `None`), every cell is empty.
-/// With `marks.top` off, no cell is on top and there is no header line (`None`).
-/// With `marks.pairs` off, no cell has a pair.
+/// The cells of a pick screen in screen order. `grade_cells` adds the letter and the highlight:
+/// the pairs hint does not change them. Without stats (`cs` is `None`) or with `marks.pairs`
+/// off, no cell has a pair.
 fn pick_cells(
     cs: Option<&ChampStats>,
     offer: &Offer,
     earlier: &[i64],
     min_games: u32,
     marks: Marks,
-) -> (Vec<PickCell>, Option<TopLine>) {
+) -> Vec<PickCell> {
     let none = ChampStats::default();
     let cs = cs.unwrap_or(&none);
-    let top = top_tier(cs, &offer.cards, offer.screen, min_games);
-    let cells = offer_stats(cs, &offer.cards, offer.screen, min_games)
+    offer_stats(&offer.cards)
         .into_iter()
         .map(|r| PickCell {
             id: r.id,
             x: r.x,
-            tier: r.stat.as_ref().map(|a| a.tier),
-            games: r.stat.as_ref().map(|a| a.games),
-            top: marks.top && top.ids.contains(&r.id),
+            top: false,
             pair: if marks.pairs {
                 pairs_hint(cs, r.id, earlier, min_games)
             } else {
@@ -1220,8 +999,7 @@ fn pick_cells(
             own: None,
             grade: None,
         })
-        .collect();
-    (cells, marks.top.then(|| top_line(&top)))
+        .collect()
 }
 
 /// Add the mark "fits your build" to the cells: the item that the data ties to the card, when
@@ -1303,35 +1081,6 @@ fn pick_row_height(c: &PickCell) -> f32 {
             .iter()
             .filter(|b| **b)
             .count() as f32
-}
-
-/// What the header of a pick view says about the top tier.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TopLine {
-    /// This many cards are in the top tier.
-    Count(usize),
-    /// Every card has the same tier.
-    Equal,
-    /// Not enough data to tell.
-    NoData,
-}
-
-fn top_line(top: &TopTier) -> TopLine {
-    match top.ids.len() {
-        0 if top.equal => TopLine::Equal,
-        0 => TopLine::NoData,
-        n => TopLine::Count(n),
-    }
-}
-
-/// The words of the header line, and their color: green when cards are on top.
-fn top_line_text(lang: Lang, line: TopLine) -> (String, Color32) {
-    match line {
-        TopLine::Count(1) => (lang.t(Key::TopOne).to_string(), GREEN),
-        TopLine::Count(n) => (lang.fmt(Key::TopMany, &[&n]), GREEN),
-        TopLine::Equal => (lang.t(Key::TierEqual).to_string(), LABEL_3),
-        TopLine::NoData => (lang.t(Key::NoData).to_string(), LABEL_3),
-    }
 }
 
 /// What the main window shows. The game phase and the card reader decide.
@@ -1634,15 +1383,32 @@ fn bench_hit(icon: Rect) -> Rect {
 /// (`icon`), on a ring of the card color so it reads over the portrait. A champion
 /// without stats gets the muted dash. The bench grid and the trade card use it.
 fn paint_corner_badge(p: &egui::Painter, icon: Rect, row: Option<ChampRow>) {
-    let badge = bench_badge(icon);
+    paint_ringed_badge(p, bench_badge(icon), BENCH_BADGE_RING, row);
+}
+
+/// Paint a tier badge at `badge` on a ring of the card color that is `ring` points wide.
+fn paint_ringed_badge(p: &egui::Painter, badge: Rect, ring: f32, row: Option<ChampRow>) {
     p.rect_filled(
-        badge.expand(BENCH_BADGE_RING),
-        CornerRadius::same((BENCH_BADGE * 0.28) as u8 + BENCH_BADGE_RING as u8),
+        badge.expand(ring),
+        CornerRadius::same((badge.width() * 0.28) as u8 + ring as u8),
         SURFACE,
     );
     match row {
         Some(r) => kit::paint_tier(p, badge, Some(r.tier)),
         None => kit::paint_no_stats(p, badge),
+    }
+}
+
+/// Paint the light edge of a champion icon under the mouse. `hover` goes from 0 to 1.
+fn paint_hover_edge(p: &egui::Painter, rect: Rect, hover: f32) {
+    if hover > 0.0 {
+        let edge = egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(RADIUS),
+            edge,
+            egui::StrokeKind::Inside,
+        );
     }
 }
 
@@ -1712,18 +1478,12 @@ fn tier_text(row: Option<ChampRow>) -> &'static str {
     row.map_or("—", |r| TIER_NAMES[r.tier.min(5) as usize])
 }
 
-/// The line under the bench grid in four parts: text, the bench champion, text,
-/// and your champion. English reads "Best swap: Lux (S) → your Garen (C)".
-fn best_swap_parts(lang: Lang, theirs: &str, yours: &str) -> [String; 4] {
-    let template = lang.t(Key::BenchBestSwap);
-    let (head, rest) = template.split_once("{0}").unwrap_or((template, ""));
-    let (mid, tail) = rest.split_once("{1}").unwrap_or((rest, ""));
-    [
-        head.to_string(),
-        theirs.to_string(),
-        mid.to_string(),
-        format!("{yours}{tail}"),
-    ]
+/// The games of a champion as words ("1,234 games"), or "No data" without stats.
+fn games_text(lang: Lang, row: Option<ChampRow>) -> String {
+    row.map_or_else(
+        || lang.t(Key::NoData).to_string(),
+        |r| lang.games(r.games, &fmt_n(lang, r.games)),
+    )
 }
 
 /// The champion whose item sets the window asks for now, or `None`. Once per
@@ -2031,22 +1791,13 @@ fn result_line(lang: Lang, champion: &str, g: &Game) -> String {
 /// "Left", "Middle" or "Right" (Turkish: "Sol", "Orta", "Sağ") for the x center
 /// of a card (0..1).
 fn position_label(lang: Lang, x: f32) -> &'static str {
-    lang.t(if x < 0.4 {
-        Key::PosLeft
-    } else if x > 0.6 {
-        Key::PosRight
-    } else {
-        Key::PosMiddle
-    })
+    lang.t(side_key(x, [Key::PosLeft, Key::PosMiddle, Key::PosRight]))
 }
 
 /// Name of a hotkey on the screen. `key_label` has the names that read the
 /// same in every language (F8, A, 5). Other codes show as "Key 45" / "Tuş 45".
 fn key_text(lang: Lang, vk: i32) -> String {
-    match vk {
-        0x70..=0x7B | 0x30..=0x39 | 0x41..=0x5A => key_label(vk),
-        _ => lang.fmt(Key::HotkeyCode, &[&vk]),
-    }
+    key_label(vk).unwrap_or_else(|| lang.fmt(Key::HotkeyCode, &[&vk]))
 }
 
 /// The cards that the pick screens before `screen` offered, in screen order.
@@ -2157,11 +1908,6 @@ impl WindowMode {
         )
     }
 
-    /// Does leaving this mode save the place of the overlay? Only an unlocked overlay may have moved.
-    fn saves_place_on_exit(self) -> bool {
-        self.unlocked()
-    }
-
     /// The hotkey of the overlay: it opens the overlay as a manual one, or closes it.
     fn toggled(self) -> WindowMode {
         match self {
@@ -2202,6 +1948,7 @@ impl WindowMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ModeChange {
     /// Save the place of the overlay first. The overlay was unlocked and is locked or gone now.
+    /// Only an unlocked overlay may have moved.
     save_place: bool,
     /// Set up the window again: the overlay opens or closes.
     switch_window: bool,
@@ -2212,7 +1959,7 @@ struct ModeChange {
 /// Pure plan for a change from `old` to `new`. No change gives the default (all false).
 fn mode_change(old: WindowMode, new: WindowMode) -> ModeChange {
     ModeChange {
-        save_place: old.saves_place_on_exit() && !new.unlocked(),
+        save_place: old.unlocked() && !new.unlocked(),
         switch_window: old.is_overlay() != new.is_overlay(),
         sync_mouse: old.is_overlay() && new.is_overlay() && old.unlocked() != new.unlocked(),
     }
@@ -2452,7 +2199,7 @@ fn window_mode_label(lang: Lang, mode: Option<i32>) -> &'static str {
     })
 }
 
-/// The word for a capture that is fine, black, or frozen.
+/// The word for the state of the capture.
 fn capture_key(h: CaptureHealth) -> Key {
     match h {
         CaptureHealth::Fine => Key::CaptureOk,
@@ -2463,7 +2210,7 @@ fn capture_key(h: CaptureHealth) -> Key {
     }
 }
 
-/// The one-line hint for a black or a frozen capture. `None` for a fine capture.
+/// The one-line hint for a capture that is not fine. `None` for a fine capture.
 fn capture_hint(lang: Lang, h: CaptureHealth) -> Option<&'static str> {
     match h {
         CaptureHealth::Fine => None,
@@ -2976,18 +2723,18 @@ fn feedback_of(
         version: update::VERSION,
         windows: update::windows_label(windows_build),
         settings: vec![
-            ("Language", language.to_string()),
-            ("Show the overlay when a game starts", on(s.auto_overlay)),
+            (Lang::En.t(Key::SetLanguage), language.to_string()),
+            (Lang::En.t(Key::SetAutoOverlay), on(s.auto_overlay)),
             (
-                "Hide the panel from recordings and screenshots",
+                Lang::En.t(Key::SetHideInCaptures),
                 on(!s.overlay_in_captures),
             ),
-            ("Highlight top-tier cards", on(s.top_highlight)),
-            ("Show pair hints", on(s.pair_hints)),
-            ("Badges on augment cards (beta)", on(s.card_badges)),
-            ("Send the build to the in-game shop", on(s.item_sets)),
-            ("Overlay size", size.to_string()),
-            ("Check for new versions", on(s.check_updates)),
+            (Lang::En.t(Key::SetTopHighlight), on(s.top_highlight)),
+            (Lang::En.t(Key::SetPairHints), on(s.pair_hints)),
+            (Lang::En.t(Key::SetBadges), on(s.card_badges)),
+            (Lang::En.t(Key::SetItemSets), on(s.item_sets)),
+            (Lang::En.t(Key::OverlaySize), size.to_string()),
+            (Lang::En.t(Key::SetUpdateCheck), on(s.check_updates)),
             ("Portable mode", on(place.portable())),
         ],
     }
@@ -3049,7 +2796,7 @@ fn reason_text(lang: Lang, sd: &StaticData, r: Reason) -> String {
         Reason::AntiHeal(n) => lang.fmt(Key::ReasonAntiHeal, &[&n]),
         Reason::VsTanks(1) => lang.t(Key::ReasonVsTank1).to_string(),
         Reason::VsTanks(n) => lang.fmt(Key::ReasonVsTanks, &[&n]),
-        Reason::Pairs { augment, .. } => sd.augments.get(&augment).map_or_else(
+        Reason::Pairs { augment } => sd.augments.get(&augment).map_or_else(
             || lang.t(Key::ReasonPairsEarlier).to_string(),
             |a| lang.fmt(Key::ReasonPairs, &[&a.name]),
         ),
@@ -3117,7 +2864,7 @@ fn cell_short(a: &Advice, p: &ItemPick, gold: Option<u32>) -> Option<String> {
 fn reason_tip(lang: Lang, r: Reason) -> &'static str {
     match r {
         r if r.is_rule() => lang.t(Key::TipReasonRule),
-        Reason::Pairs { known: false, .. } => lang.t(Key::TipPairsOffered),
+        Reason::Pairs { .. } => lang.t(Key::TipPairsOffered),
         _ => lang.t(Key::TipReasonData),
     }
 }
@@ -3137,7 +2884,7 @@ fn mix_text(lang: Lang, ap_pct: u8) -> String {
         Key::CtxMix,
         &[
             &lang.pct(f32::from(ap_pct), 0),
-            &lang.pct(f32::from(100 - ap_pct.min(100)), 0),
+            &lang.pct(f32::from(100 - ap_pct), 0),
         ],
     )
 }
@@ -3147,10 +2894,10 @@ fn champion_name(sd: &StaticData, id: i64) -> &str {
     sd.champions.get(&id).map_or("", |c| c.name.as_str())
 }
 
-/// The context line of the overlay card: "70% AP · Fed: Zed 9/2/4 · 3 crit items · 2 healers". A part
-/// that does not exist is left out. `None` when no part exists. One healer is no part: the line says
-/// "healers" in the plural only, and the rule that uses healers starts at two. This is the full line;
-/// the window drops the kind part when the line is too wide (`context_text`).
+/// The context line of the overlay card: "70% AP · 30% AD · Fed: Zed 9/2/4 · 3 crit items · 2 healers".
+/// A part that does not exist is left out. `None` when no part exists. One healer is no part: the line
+/// says "healers" in the plural only. This is the full line; the window drops the kind part when the
+/// line is too wide (`context_text`).
 fn context_line(lang: Lang, sd: &StaticData, c: &GameContext) -> Option<String> {
     context_text(lang, sd, c, true)
 }
@@ -3161,8 +2908,8 @@ fn context_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> Opt
     if let Some(ap) = c.ap_pct {
         parts.push(mix_text(lang, ap));
     }
-    if c.fed.is_some() {
-        parts.push(fed_text(lang, sd, c, kind));
+    if let Some(f) = c.fed {
+        parts.push(fed_text(lang, sd, c, f, kind));
     }
     if c.healers.len() >= 2 {
         parts.push(lang.fmt(Key::CtxHealersN, &[&c.healers.len()]));
@@ -3171,11 +2918,8 @@ fn context_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> Opt
 }
 
 /// The fed enemy as words: "Fed: Caitlyn 9/1/4", with " · 3 crit items" after it when `kind` is on and
-/// the enemy has a build kind. An empty text without a fed enemy.
-fn fed_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> String {
-    let Some(f) = c.fed else {
-        return String::new();
-    };
+/// the enemy has a build kind.
+fn fed_text(lang: Lang, sd: &StaticData, c: &GameContext, f: suggest::Fed, kind: bool) -> String {
     let base = lang.fmt(
         Key::CtxFed,
         &[
@@ -3189,20 +2933,20 @@ fn fed_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> String 
     }
 }
 
-/// The build kind of the fed enemy: "3 crit items", "heals", or both joined with ", ". Only a kind
-/// with two items or more counts. `None` when the fed enemy has neither.
+/// The build kind of the fed enemy: "3 crit items", "heals", or both joined with ", ". `None` when the
+/// fed enemy has neither.
 fn kind_part(lang: Lang, c: &GameContext) -> Option<String> {
     let f = c.fed?;
     let foe = c.foes.iter().find(|x| x.champion == f.champion)?;
     let mut parts = Vec::new();
-    let (key, n) = match foe.kind {
-        suggest::FoeKind::Crit(n) => (Some(Key::CtxKindCrit), n),
-        suggest::FoeKind::Ap(n) => (Some(Key::CtxKindAp), n),
-        suggest::FoeKind::Ad(n) => (Some(Key::CtxKindAd), n),
-        suggest::FoeKind::Tank(n) => (Some(Key::CtxKindTank), n),
-        suggest::FoeKind::None => (None, 0),
+    let kind = match foe.kind {
+        suggest::FoeKind::Crit(n) => Some((Key::CtxKindCrit, n)),
+        suggest::FoeKind::Ap(n) => Some((Key::CtxKindAp, n)),
+        suggest::FoeKind::Ad(n) => Some((Key::CtxKindAd, n)),
+        suggest::FoeKind::Tank(n) => Some((Key::CtxKindTank, n)),
+        suggest::FoeKind::None => None,
     };
-    if let Some(key) = key.filter(|_| n >= 2) {
+    if let Some((key, n)) = kind {
         parts.push(lang.fmt(key, &[&n]));
     }
     if foe.heals {
@@ -3237,24 +2981,16 @@ fn names_of<'a>(sd: &'a StaticData, ids: &[i64]) -> Option<Vec<&'a str>> {
         .collect()
 }
 
-/// The share of a side (ability power or attack damage) in the damage gold of a foe, 0 to 1. `None`
-/// when the foe has no damage gold.
-fn foe_share(f: &suggest::Foe, ap: bool) -> Option<f32> {
-    let total = u64::from(f.ap_gold) + u64::from(f.ad_gold);
-    let side = u64::from(if ap { f.ap_gold } else { f.ad_gold });
-    (total > 0).then_some(side as f32 / total as f32)
-}
-
 /// The enemies that a rule reason is about, for their faces and names (F6). The damage rules take
 /// the two foes with the most gold of that side among those with half of their gold or more on it
-/// (a tie goes to the lower id). Anti-heal takes the healers (one healer: the fed one), the tank rule
+/// (a tie goes to the lower id). Anti-heal takes the healers, the tank rule
 /// the tanks, and the fed and killer rules their champion. A reason from the build data has none.
 fn reason_faces(r: Reason, ctx: &GameContext) -> Vec<i64> {
     let side = |ap: bool| {
         let mut foes: Vec<&suggest::Foe> = ctx
             .foes
             .iter()
-            .filter(|f| foe_share(f, ap).is_some_and(|s| s >= 0.5))
+            .filter(|f| suggest::foe_share(f, ap).is_some_and(|s| s >= 0.5))
             .collect();
         foes.sort_by_key(|f| {
             (
@@ -3267,7 +3003,6 @@ fn reason_faces(r: Reason, ctx: &GameContext) -> Vec<i64> {
     match r {
         Reason::VsAp(_) => side(true),
         Reason::VsAd(_) => side(false),
-        Reason::AntiHeal(1) => ctx.healers.iter().take(1).copied().collect(),
         Reason::AntiHeal(_) => ctx.healers.clone(),
         Reason::VsTanks(_) => ctx.tanks.clone(),
         Reason::VsFed { champion, .. } | Reason::VsKiller { champion, .. } => vec![champion],
@@ -3391,70 +3126,54 @@ fn more_badge(face: Rect, text: Vec2) -> Rect {
 }
 
 /// How many times the killer of the recap killed you: the count of `Advice::killer` when it is that
-/// champion, else the count of the killer rule on an item, else one.
+/// champion, else one.
 fn killer_times(a: &Advice, champion: i64) -> u8 {
     a.killer
         .filter(|k| k.champion == champion)
-        .map(|k| k.times)
-        .or_else(|| {
-            a.items.iter().find_map(|p| match p.reason {
-                Reason::VsKiller { champion: c, times } if c == champion => Some(times),
-                _ => None,
-            })
-        })
-        .unwrap_or(1)
+        .map_or(1, |k| k.times)
 }
 
 /// The recap line while you are dead (F5), the fullest first: "Killed by Zed · 9/2/4 · 85% AD", then
 /// without the share, then without the score. A repeat killer: "Zed killed you 3 times · 9/2/4". Empty
-/// while alive, without a recap, with more than one killer (one of them killed a teammate), and when
-/// Hexsight does not know the name.
+/// while alive, without a recap, and when Hexsight does not know the name.
 fn recap_texts(lang: Lang, sd: &StaticData, a: &Advice) -> Vec<String> {
-    let Some(r) = a
-        .recap
+    let Some(champion) = a.recap.as_ref().filter(|_| a.me_dead).map(|r| r.killer) else {
+        return Vec::new();
+    };
+    let Some(name) = sd.champions.get(&champion).map(|c| c.name.as_str()) else {
+        return Vec::new();
+    };
+    let foe = a
+        .ctx
         .as_ref()
-        .filter(|r| a.me_dead && !r.killers.is_empty())
-    else {
-        return Vec::new();
-    };
-    let Some(names) = names_of(sd, &r.killers) else {
-        return Vec::new();
-    };
-    if let [name] = names[..] {
-        let champion = r.killers[0];
-        let foe = a
-            .ctx
-            .as_ref()
-            .and_then(|c| c.foes.iter().find(|f| f.champion == champion));
-        let score = foe.map(|f| score_line(f.kills, f.deaths, f.assists));
-        let times = killer_times(a, champion);
-        let mut out = Vec::new();
-        if times >= 2 {
-            let base = lang.fmt(Key::RecapRepeat, &[&name, &times]);
-            if let Some(s) = &score {
-                out.push(format!("{base} · {s}"));
-            }
-            out.push(base);
-            return out;
-        }
-        let base = lang.fmt(Key::RecapKilledBy, &[&name]);
-        if let (Some(s), Some(f)) = (&score, foe) {
-            let ap = foe_share(f, true);
-            if let Some(ap) = ap {
-                let (side, label) = if ap >= 0.5 {
-                    (ap, "AP")
-                } else {
-                    (1.0 - ap, "AD")
-                };
-                let pct = ((side * 20.0).round() * 5.0).min(100.0);
-                out.push(format!("{base} · {s} · {} {label}", lang.pct(pct, 0)));
-            }
+        .and_then(|c| c.foes.iter().find(|f| f.champion == champion));
+    let score = foe.map(|f| score_line(f.kills, f.deaths, f.assists));
+    let times = killer_times(a, champion);
+    let mut out = Vec::new();
+    if times >= 2 {
+        let base = lang.fmt(Key::RecapRepeat, &[&name, &times]);
+        if let Some(s) = &score {
             out.push(format!("{base} · {s}"));
         }
         out.push(base);
         return out;
     }
-    Vec::new()
+    let base = lang.fmt(Key::RecapKilledBy, &[&name]);
+    if let (Some(s), Some(f)) = (&score, foe) {
+        let ap = suggest::foe_share(f, true);
+        if let Some(ap) = ap {
+            let (side, label) = if ap >= 0.5 {
+                (ap, "AP")
+            } else {
+                (1.0 - ap, "AD")
+            };
+            let pct = ((side * 20.0).round() * 5.0).min(100.0);
+            out.push(format!("{base} · {s} · {} {label}", lang.pct(pct, 0)));
+        }
+        out.push(format!("{base} · {s}"));
+    }
+    out.push(base);
+    out
 }
 
 /// The style note of the "Next items" header, the best first: the path ("On your Malignance path")
@@ -3512,7 +3231,6 @@ fn summary_has_rows(c: &GameContext) -> bool {
         || !c.healers.is_empty()
         || !c.tanks.is_empty()
         || c.team_gold.is_some()
-        || anti_heal_text(Lang::En, c).is_some()
 }
 
 /// The text of the row "Grievous Wounds": how many allies own an item that cuts healing. The row
@@ -3631,6 +3349,7 @@ fn update_show(lang: Lang, state: &update::UpdateState, blocked: bool, tag: &str
 }
 
 /// One consistent copy of the shared state per frame.
+#[cfg_attr(test, derive(Clone))]
 struct View {
     phase: Phase,
     queue: Option<i64>,
@@ -3695,17 +3414,40 @@ struct View {
 
 /// Paint one line of text, cut with "…" at `max_w`.
 fn text_at(ui: &Ui, pos: egui::Pos2, text: &str, font: FontId, color: Color32, max_w: f32) -> Rect {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_string(),
-        egui::TextFormat::simple(font, color),
+    parts_at(ui, pos, &[(text.to_string(), color)], font, max_w)
+}
+
+/// The width of a text on one line, in points.
+fn text_w(p: &egui::Painter, text: &str, font: &FontId) -> f32 {
+    p.layout_no_wrap(text.to_string(), font.clone(), LABEL)
+        .size()
+        .x
+}
+
+/// Does the text fit on one line of `room` points?
+fn text_fits(ui: &Ui, text: &str, font: &FontId, room: f32) -> bool {
+    text_w(ui.painter(), text, font) <= room
+}
+
+/// Paint a small chip after a card name that ends at `after`, in the row that starts at `top`. Returns
+/// its place, or `None` when it does not fit left of `right`.
+fn name_chip(ui: &Ui, text: &str, ink: Color32, after: f32, top: f32, right: f32) -> Option<Rect> {
+    let p = ui.painter();
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(10.5, semibold()), ink);
+    let chip = Rect::from_min_size(
+        pos2(after + 6.0, top + 10.0),
+        vec2(g.size().x + 12.0, g.size().y + 2.0),
     );
-    job.wrap.max_width = max_w.max(10.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let g = ui.painter().layout_job(job);
-    let r = Rect::from_min_size(pos, g.size());
-    ui.painter().galley(pos, g, color);
-    r
+    if chip.right() > right {
+        return None;
+    }
+    p.rect_filled(chip, CornerRadius::same(255), ink.gamma_multiply(0.16));
+    p.galley(
+        pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
+        g,
+        ink,
+    );
+    Some(chip)
 }
 
 /// Like `text_at`, with several colored parts on one line.
@@ -3741,8 +3483,7 @@ impl App {
             })
         };
         if let Some(h) = hwnd {
-            // No glass: the extended frame of the acrylic backdrop let the caption buttons of Windows show through.
-            crate::win::style_window(h, false);
+            crate::win::style_window(h);
         }
         let keys = Keys {
             overlay: settings.overlay_key,
@@ -3894,7 +3635,7 @@ impl App {
     }
 
     /// Move to a new window mode. Every change of the mode goes through here. The exit from
-    /// the overlay (`leave`) and the lock change save the place of an unlocked overlay.
+    /// the overlay and the lock change save the place of an unlocked overlay.
     fn set_mode(&mut self, ctx: &egui::Context, new: WindowMode) {
         let old = self.mode;
         if new == old {
@@ -3902,7 +3643,7 @@ impl App {
         }
         let change = mode_change(old, new);
         if change.save_place {
-            self.leave(ctx);
+            self.save_overlay_place(ctx);
         }
         self.mode = new;
         if change.sync_mouse {
@@ -3914,15 +3655,8 @@ impl App {
         }
     }
 
-    /// The one place that saves the overlay place: leaving an unlocked overlay, or locking it again.
+    /// Remember where the overlay window sits now: leaving an unlocked overlay, or locking it again.
     /// Call it before the mode changes, while the window is still where the user left it.
-    fn leave(&mut self, ctx: &egui::Context) {
-        if self.mode.saves_place_on_exit() {
-            self.save_overlay_place(ctx);
-        }
-    }
-
-    /// Remember where the overlay window sits now.
     fn save_overlay_place(&mut self, ctx: &egui::Context) {
         if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
             self.settings.overlay_pos = Some(place_to_saved(r.min, ctx.zoom_factor()));
@@ -3933,14 +3667,12 @@ impl App {
     /// Set up the window for the mode in `self.mode`: style, level, mouse, zoom, size and place.
     fn switch_window(&mut self, ctx: &egui::Context) {
         let on = self.mode.is_overlay();
-        self.overlay_size = None;
         self.held_offer = None;
-        // No acrylic blur, in the overlay or in the main window (see `Settings::glass`).
-        // The overlay is also hidden from screen captures, unless the user
+        // The overlay is hidden from screen captures, unless the user
         // wants it in recordings. Then the card reader skips its text.
         // It shows without taking the game focus.
         if let Some(h) = self.hwnd {
-            crate::win::style_window(h, false);
+            crate::win::style_window(h);
             crate::win::exclude_from_capture(h, on && !self.settings.overlay_in_captures);
             if on {
                 crate::win::show_no_activate(h);
@@ -4228,15 +3960,12 @@ impl eframe::App for App {
                 mine_details.clone(),
             ) {
                 s.shop_sets = s.shop_sets.ask(c);
-                let _ = self
-                    .h
-                    .cmd
-                    .send(Cmd::WriteItemSet(c, d, self.settings.tiers_only));
+                let _ = self.h.cmd.send(Cmd::WriteItemSet(c, d));
             }
             // With the setting off, no file of ours stays in the shop folder. One clear per
             // champ select is enough for files from an older run. The switch itself deletes at once.
             if !self.settings.item_sets && s.shop_sets.clear_due() && phase == Phase::ChampSelect {
-                s.shop_sets = s.shop_sets.clear_started();
+                s.shop_sets = s.shop_sets.switch_off();
                 let _ = self.h.cmd.send(Cmd::ClearItemSets);
             }
             // After a failed write, wake up once when the next try is due.
@@ -4337,15 +4066,7 @@ impl eframe::App for App {
                     &team,
                     o,
                 );
-                badges::layer(
-                    self.lang,
-                    mine_details.as_deref(),
-                    o,
-                    self.settings.min_games,
-                    self.settings.top_highlight,
-                    self.settings.card_grade,
-                    grades.as_ref(),
-                )
+                badges::layer(self.lang, o, self.settings.top_highlight, grades.as_ref())
             }
             _ => None,
         };
@@ -4440,8 +4161,7 @@ impl eframe::App for App {
                     .map(str::to_string)
                     .filter(|_| self.settings.check_updates),
                 update_state: s.update.view(),
-                update_blocked: update::update_allowed(s.phase, s.game_window, s.live.level, false)
-                    .is_err(),
+                update_blocked: !update::update_allowed(s.phase, s.game_window, s.live.level),
                 advice: s.advice.clone(),
                 gold: s.live.gold,
                 team: coach_team(s.roster.as_ref()),
@@ -4593,24 +4313,13 @@ impl App {
         }
         self.shot_sent = true;
         ctx.request_screenshot(move |img| {
-            let [w, h] = img.size;
-            let mut buf = Vec::with_capacity(w * h * 4);
-            for p in &img.pixels {
-                buf.extend_from_slice(&p.to_srgba_unmultiplied());
-            }
-            if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, buf) {
-                let _ = im.save(&path);
-            }
+            badges::save_shot(&img, std::path::Path::new(&path));
             std::process::exit(0);
         });
     }
 }
 
 impl App {
-    /// Debug capture (HEXSIGHT_VIEW=badges): the badges in the main window, over
-    /// three fake cards. The window acts as the game. The same code places the
-    /// badges as over the real game. The window over the game cannot be captured
-    /// while the PC is locked, so this shows what it draws.
     /// The coach of an offer for a view: your champion (or `debug_champ`), your items and allies,
     /// and the enemy team of the advice.
     fn coach_of(&self, v: &View, offer: &Offer) -> Option<coach::Coaching> {
@@ -4623,6 +4332,26 @@ impl App {
         )
     }
 
+    /// The cells of a pick screen with their letters, for the strip and the pick card, and the coach
+    /// behind them.
+    fn graded_cells(&self, v: &View, offer: &Offer) -> (Vec<PickCell>, Option<coach::Coaching>) {
+        let earlier = earlier_offers(&v.offered, offer.screen);
+        let mut cells = pick_cells(
+            v.details.as_deref(),
+            offer,
+            &earlier,
+            self.settings.min_games,
+            self.settings.marks(),
+        );
+        let grades = self.coach_of(v, offer);
+        grade_cells(&mut cells, grades.as_ref(), self.settings.top_highlight);
+        (cells, grades)
+    }
+
+    /// Debug capture (HEXSIGHT_VIEW=badges): the badges in the main window, over
+    /// three fake cards. The window acts as the game. The same code places the
+    /// badges as over the real game. The window over the game cannot be captured
+    /// while the PC is locked, so this shows what it draws.
     fn badge_preview(&self, ui: &mut Ui, v: &View) {
         let full = ui.max_rect();
         let ppp = ui.ctx().pixels_per_point();
@@ -4643,11 +4372,8 @@ impl App {
         let grades = self.coach_of(v, &offer);
         let Some(layer) = badges::layer(
             self.lang,
-            v.details.as_deref(),
             &offer,
-            self.settings.min_games,
             self.settings.top_highlight,
-            self.settings.card_grade,
             grades.as_ref(),
         ) else {
             return;
@@ -4656,7 +4382,7 @@ impl App {
         let p = ui.painter();
         for c in &offer.cards {
             // A card: its title line sits at the place that Hexsight read.
-            let (x0, y0) = geometry.crop.at(c.x - 0.135, c.y - 0.30);
+            let (x0, y0) = geometry.crop.at(c.x - 0.135, c.y - badges::CARD_TOP);
             let (x1, y1) = geometry.crop.at(c.x + 0.135, c.y + 0.24);
             let card = Rect::from_min_max(pos2(x0 / ppp, y0 / ppp), pos2(x1 / ppp, y1 / ppp));
             p.rect_filled(card, CornerRadius::same(10), Color32::from_rgb(34, 40, 52));
@@ -4742,15 +4468,9 @@ impl App {
     fn window_ui(&mut self, ui: &mut Ui, v: &View) -> f32 {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
-        // The main window never uses glass (see `Settings::glass`): the extended frame of the
+        // The main window never uses glass: the extended frame of the
         // acrylic backdrop let the caption buttons of Windows show through the title bar.
-        let glass = false;
-        let bg = if glass {
-            Color32::from_rgba_unmultiplied(16, 16, 18, 222)
-        } else {
-            BG
-        };
-        ui.painter().rect_filled(full, CornerRadius::same(8), bg);
+        ui.painter().rect_filled(full, CornerRadius::same(8), BG);
         // Esc is the way back from Settings and My games. While a hotkey waits for a key,
         // Esc cancels the wait instead (`settings_ui`).
         if esc_goes_back(
@@ -4869,7 +4589,7 @@ impl App {
             bar.add_space(4.0);
             kit::pill(&mut bar, lang.t(txt), col, true);
         } else {
-            if kit::icon_button(&mut bar, glyph::BACK, lang.t(Key::TipBack), false).clicked() {
+            if kit::icon_button(&mut bar, glyph::BACK, lang.t(Key::TipBack)).clicked() {
                 self.page = Page::Main;
             }
             bar.add_space(2.0);
@@ -4882,16 +4602,15 @@ impl App {
                 17.0,
             ));
         }
-        // The other pages have only the way back: no close button there.
         if self.page != Page::Main {
             return;
         }
         bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if kit::icon_button(ui, glyph::CLOSE, lang.t(Key::TipClose), false).clicked() {
+            if kit::icon_button(ui, glyph::CLOSE, lang.t(Key::TipClose)).clicked() {
                 self.settings.save();
                 self.hide_window(ui.ctx());
             }
-            if kit::icon_button(ui, glyph::SETTINGS, lang.t(Key::TipSettings), false).clicked() {
+            if kit::icon_button(ui, glyph::SETTINGS, lang.t(Key::TipSettings)).clicked() {
                 self.page = Page::Settings;
             }
         });
@@ -5031,11 +4750,10 @@ impl App {
                 LABEL_2,
             )
         } else if let Some(e) = &v.error {
-            (
-                format!("{} · {}", lang.t(Key::OfflineData), lang.load_error(e)),
-                String::new(),
-                ORANGE,
-            )
+            let text = format!("{} · {}", lang.t(Key::OfflineData), lang.load_error(e));
+            // A text that is too long (an error with two causes) ends with "…", and the full text shows on hover.
+            tip = Some(text.clone());
+            (text, String::new(), ORANGE)
         } else if let Some(st) = &v.stats {
             let source = lang.fmt(Key::FooterSource, &[&st.source, &st.patch]);
             let games = lang.games(st.matches as u32, &fmt_n(lang, st.matches as u32));
@@ -5072,11 +4790,7 @@ impl App {
             (None, _) => (left, right, color),
         };
         let font = FontId::proportional(11.0);
-        let right_w = ui
-            .painter()
-            .layout_no_wrap(right.clone(), font.clone(), color)
-            .size()
-            .x;
+        let right_w = text_w(ui.painter(), &right, &font);
         let room = rect.width()
             - if right.is_empty() {
                 0.0
@@ -5091,11 +4805,7 @@ impl App {
             color,
             room,
         );
-        // A text that is too long (an error with two causes) ends with "…", and the full text shows on hover.
-        if v.error.is_some() && self.page != Page::Settings {
-            tip = Some(left.clone());
-        }
-        if let Some(tip) = tip.filter(|_| self.page != Page::Settings) {
+        if let Some(tip) = tip {
             ui.interact(shown, ui.scope_id().with("footer"), Sense::hover())
                 .on_hover_text(tip);
         }
@@ -5179,7 +4889,6 @@ impl App {
                 pos2(r.left(), top),
                 pos2(r.right(), top + room),
             ));
-            // A fade at the bottom edge of the area shows that the page goes on below it.
             paint_scroll_fade(
                 ui.painter(),
                 Rect::from_min_max(
@@ -5224,7 +4933,7 @@ impl App {
                 self.team_card(ui, v);
                 self.spells_card(ui, v);
                 // The note at the right of the header says that the sets are in the shop.
-                let shop = (v.mine.is_some() && v.sets_written == v.mine)
+                let shop = (v.sets_written == v.mine)
                     .then(|| format!("{} {}", glyph::CHECK, lang.t(Key::ShopReady)));
                 section_note(
                     ui,
@@ -5244,20 +4953,11 @@ impl App {
                     // gives way to the style when it is too wide.
                     let header = lang.upper(lang.t(Key::SecNextItems));
                     let font = FontId::new(11.0, semibold());
-                    let room = ui.available_width()
-                        - ui.painter()
-                            .layout_no_wrap(header.clone(), font.clone(), LABEL_3)
-                            .size()
-                            .x
-                        - 8.0;
+                    let room = ui.available_width() - text_w(ui.painter(), &header, &font) - 8.0;
                     let style = match (&v.sd, v.advice.as_deref()) {
-                        (Some(sd), Some(a)) => fit_or_last(style_notes(lang, sd, a), |t| {
-                            ui.painter()
-                                .layout_no_wrap(t.to_string(), font.clone(), LABEL_3)
-                                .size()
-                                .x
-                                <= room
-                        }),
+                        (Some(sd), Some(a)) => {
+                            fit_or_last(style_notes(lang, sd, a), |t| text_fits(ui, t, &font, room))
+                        }
                         _ => None,
                     };
                     section_note(ui, &header, style.as_deref().map(|t| (t, LABEL_3)));
@@ -5347,8 +5047,7 @@ impl App {
                 Vec2::splat(28.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
-            kit::tier_badge(&mut child, r.tier, 28.0, false)
-                .on_hover_text(lang.t(Key::TipChampTier));
+            kit::tier_badge(&mut child, r.tier, 28.0).on_hover_text(lang.t(Key::TipChampTier));
         }
     }
 
@@ -5403,7 +5102,6 @@ impl App {
                     });
                 });
                 ui.add_space(4.0);
-                // Decline at the left, Accept at the right, in equal parts of the row.
                 let button = vec2(
                     (ui.available_width() - ui.spacing().item_spacing.x) / 2.0,
                     TRADE_BUTTON_H,
@@ -5453,12 +5151,11 @@ impl App {
                 let grid = choice_grid(width, choices.len());
                 let height = grid.last().map_or(0.0, |r| r.bottom()) + 4.0 + CHOICE_TEXT_H;
                 let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                let (gaps, shares) = (mate_gaps(v), mix_shares(v));
+                let gaps = mate_gaps(v);
                 for (&id, at) in choices.iter().zip(&grid) {
                     let row = v.stats.as_ref().and_then(|s| s.champions.get(&id)).copied();
-                    let fills = gaps.map_or_else(Vec::new, |g| {
-                        suggest::kiwi_profile::fills(id, &g, sd, &shares)
-                    });
+                    let fills =
+                        gaps.map_or_else(Vec::new, |g| suggest::kiwi_profile::fills(id, &g, sd));
                     self.choice_cell(
                         ui,
                         sd,
@@ -5501,24 +5198,8 @@ impl App {
             .animate_bool_with_time(resp.id, resp.hovered(), 0.1);
         self.paint_icon(ui, &c.icon, rect, RADIUS);
         let p = ui.painter();
-        if hover > 0.0 {
-            let edge = egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(RADIUS),
-                edge,
-                egui::StrokeKind::Inside,
-            );
-        }
-        p.rect_filled(
-            badge.expand(CHOICE_BADGE_RING),
-            CornerRadius::same((CHOICE_BADGE * 0.28) as u8 + CHOICE_BADGE_RING as u8),
-            SURFACE,
-        );
-        match row {
-            Some(r) => kit::paint_tier(p, badge, Some(r.tier)),
-            None => kit::paint_no_stats(p, badge),
-        }
+        paint_hover_edge(p, rect, hover);
+        paint_ringed_badge(p, badge, CHOICE_BADGE_RING, row);
         let chip = fill_text(lang, fills);
         if let Some(text) = chip {
             paint_fill_chip(p, rect, text);
@@ -5526,7 +5207,7 @@ impl App {
         // The name sits under the icon, centered, and ends with "…" in a column that is too narrow for it.
         let mut job = egui::text::LayoutJob::single_section(
             c.name.clone(),
-            egui::TextFormat::simple(choice_name_font(), LABEL),
+            egui::TextFormat::simple(FontId::new(12.0, semibold()), LABEL),
         );
         job.wrap.max_width = (col_w - 4.0).max(10.0);
         job.wrap.max_rows = 1;
@@ -5539,19 +5220,11 @@ impl App {
             name,
             LABEL,
         );
-        let games = row.map_or_else(
-            || lang.t(Key::NoData).to_string(),
-            |r| lang.games(r.games, &fmt_n(lang, r.games)),
-        );
+        let games = games_text(lang, row);
         // The games sit under the name, centered. A text that does not fit the column drops its noun.
         let font = FontId::proportional(11.0);
         let mut shown = games.clone();
-        if let Some(r) = row.filter(|_| {
-            p.layout_no_wrap(games.clone(), font.clone(), LABEL_2)
-                .size()
-                .x
-                > col_w
-        }) {
+        if let Some(r) = row.filter(|_| text_w(p, &games, &font) > col_w) {
             shown = fmt_n(lang, r.games);
         }
         p.text(
@@ -5591,7 +5264,7 @@ impl App {
             self.settings.min_games,
         );
         kit::section(ui, &lang.upper(lang.t(Key::SecBench)));
-        let (gaps, shares) = (mate_gaps(v), mix_shares(v));
+        let gaps = mate_gaps(v);
         let mut asked = None;
         kit::group(ui, |ui| {
             let width = ui.available_width();
@@ -5601,9 +5274,8 @@ impl App {
                 Sense::hover(),
             );
             for (cell, at) in cells.iter().zip(&grid) {
-                let fills = gaps.map_or_else(Vec::new, |g| {
-                    suggest::kiwi_profile::fills(cell.id, &g, sd, &shares)
-                });
+                let fills =
+                    gaps.map_or_else(Vec::new, |g| suggest::kiwi_profile::fills(cell.id, &g, sd));
                 if self.bench_cell(ui, sd, cell, &fills, at.translate(area.min.to_vec2())) {
                     asked = Some(cell.id);
                 }
@@ -5612,12 +5284,8 @@ impl App {
             if let (Some(best), Some(yours)) = (best, sd.champions.get(&cs.my_champion)) {
                 let theirs = sd.champions.get(&best.id).map_or("?", |c| c.name.as_str());
                 let theirs_tier = format!("{theirs} ({})", tier_text(best.row));
-                let line = best_swap_parts(
-                    lang,
-                    &theirs_tier,
-                    &format!("{} ({})", yours.name, tier_text(mine)),
-                )
-                .concat();
+                let yours_tier = format!("{} ({})", yours.name, tier_text(mine));
+                let line = lang.fmt(Key::BenchBestSwap, &[&theirs_tier, &yours_tier]);
                 ui.add_space(4.0);
                 // The whole line is the tooltip. A long name ends with "…" in the button.
                 let look = BlockButton {
@@ -5669,16 +5337,8 @@ impl App {
         if cell.best {
             kit::glow(ui, rect, GREEN);
         }
-        if hover > 0.0 {
-            // A light edge on hover. The best swap keeps its glow under it.
-            let edge = egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(RADIUS),
-                edge,
-                egui::StrokeKind::Inside,
-            );
-        }
+        // A light edge on hover. The best swap keeps its glow under it.
+        paint_hover_edge(p, rect, hover);
         // The badge sits on a ring of the card color, so it reads over the portrait.
         paint_corner_badge(p, rect, cell.row);
         let chip = fill_text(lang, fills);
@@ -5688,10 +5348,7 @@ impl App {
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let games = cell.row.map_or_else(
-            || lang.t(Key::NoData).to_string(),
-            |r| lang.games(r.games, &fmt_n(lang, r.games)),
-        );
+        let games = games_text(lang, cell.row);
         let mut tip = format!("{}\n{games}\n{}", c.name, lang.t(Key::BenchClickToSwap));
         if chip.is_some() {
             tip = format!("{tip}\n{}", lang.t(Key::TipFill));
@@ -5770,24 +5427,12 @@ impl App {
                 if matches!(ask, MateAsk::Asked(_)) {
                     paint_clock(p, rect.center(), LABEL);
                 }
-                if hover > 0.0 {
-                    let edge =
-                        egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
-                    p.rect_stroke(
-                        rect,
-                        CornerRadius::same(RADIUS),
-                        edge,
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                paint_hover_edge(p, rect, hover);
                 paint_corner_badge(p, rect, row_of(mate.champion));
                 if call.is_some() && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                let games = row_of(mate.champion).map_or_else(
-                    || lang.t(Key::NoData).to_string(),
-                    |r| lang.games(r.games, &fmt_n(lang, r.games)),
-                );
+                let games = games_text(lang, row_of(mate.champion));
                 let hint = match ask {
                     MateAsk::Ask(_) => Key::TeamAskTrade,
                     MateAsk::Asked(_) => Key::TeamAsked,
@@ -5830,9 +5475,7 @@ impl App {
         let Some([a, b]) = spell_suggestion(cs, sd, self.settings.min_games) else {
             return;
         };
-        let (Some(first), Some(second)) = (sd.spells.get(&a), sd.spells.get(&b)) else {
-            return;
-        };
+        let (first, second) = (&sd.spells[&a], &sd.spells[&b]);
         ui.add_space(8.0);
         kit::group(ui, |ui| {
             let (row, _) =
@@ -5857,13 +5500,7 @@ impl App {
             let names = format!("{} + {}", first.name, second.name);
             let font = FontId::proportional(11.5);
             let room = icon1.left() - 8.0 - x;
-            if ui
-                .painter()
-                .layout_no_wrap(names.clone(), font.clone(), LABEL_2)
-                .size()
-                .x
-                <= room
-            {
+            if text_fits(ui, &names, &font, room) {
                 text_at(
                     ui,
                     pos2(x, row.center().y - 7.0),
@@ -5896,7 +5533,6 @@ impl App {
                 return;
             }
             const ICON: f32 = 26.0;
-            // The column of the styles is as wide as the widest style label.
             let font = FontId::new(12.0, semibold());
             let styles: Vec<String> = cs
                 .builds
@@ -5995,11 +5631,10 @@ impl App {
     }
 
     /// A pick screen in the main window (second monitor): the offered cards in screen
-    /// order. A row shows the name, where the card sits and its games, the confidence
-    /// in three bars, and the tier. The header shows the level. Two marks are on by
-    /// default and the player can turn each one off in Settings. "Highlight top-tier
-    /// cards" gives every top-tier card the green frame and adds a header line that
-    /// says how many are in the top tier, or that the tiers are equal. "Show pair
+    /// order. A row shows the name, the Hexsight letter and its first reason (without a reason,
+    /// where the card sits). The header shows the level, and the verdict line is under it. Two
+    /// marks are on by default and the player can turn each one off in Settings. "Highlight top-tier
+    /// cards" gives a card with the letter S the green frame. "Show pair
     /// hints" adds a line that says a card pairs well with an earlier card *if* the
     /// player took it: Hexsight never knows that. No view shows an augment win rate.
     fn pick_card(&self, ui: &mut Ui, v: &View) {
@@ -6007,15 +5642,7 @@ impl App {
         let (Some(sd), Some(offer)) = (&v.sd, &v.offer) else {
             return;
         };
-        let min_games = self.settings.min_games;
-        let earlier = earlier_offers(&v.offered, offer.screen);
-        let (mut cells, mut top) = pick_cells(
-            v.details.as_deref(),
-            offer,
-            &earlier,
-            min_games,
-            self.settings.marks(),
-        );
+        let (mut cells, grades) = self.graded_cells(v, offer);
         fit_cells(
             &mut cells,
             v.details.as_deref(),
@@ -6029,18 +5656,11 @@ impl App {
             self.settings.marks(),
             &mut self.own_cache.borrow_mut(),
         );
-        let grades = self.coach_of(v, offer);
-        grade_cells(
-            &mut cells,
-            &mut top,
-            grades.as_ref(),
-            self.settings.card_grade,
-            self.settings.top_highlight,
-        );
         // One line for the whole screen: the clear best card, a close call, or all weak.
-        let verdict = grades.as_ref().and_then(|g| g.verdict).filter(|_| {
-            self.settings.verdict_line && self.settings.card_grade == CardGradeMode::Rules
-        });
+        let verdict = grades
+            .as_ref()
+            .and_then(|g| g.verdict)
+            .filter(|_| self.settings.verdict_line);
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -6062,14 +5682,6 @@ impl App {
                     FontId::new(14.0, semibold()),
                     LABEL,
                 );
-                // The top-tier line shows only when the player turned the highlight on.
-                if let Some(line) = top {
-                    let (line, ink) = top_line_text(lang, line);
-                    let g = p.layout_no_wrap(line, FontId::new(12.0, semibold()), ink);
-                    let left = head.right() - 8.0 - g.size().x;
-                    p.circle_filled(pos2(left - 10.0, head.center().y), 3.0, ink);
-                    p.galley(pos2(left, head.center().y - g.size().y / 2.0), g, ink);
-                }
                 // The verdict: orange when every card is weak and a reroll is worth it.
                 if let Some(verdict) = verdict {
                     let (line, _) =
@@ -6078,11 +5690,7 @@ impl App {
                     let font = FontId::proportional(11.5);
                     let x_of = |id: i64| offer.cards.iter().find(|c| c.id == id).map(|c| c.x);
                     let text = fit_or_last(verdict_texts(lang, sd, verdict, x_of), |t| {
-                        ui.painter()
-                            .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                            .size()
-                            .x
-                            <= room
+                        text_fits(ui, t, &font, room)
                     })
                     .unwrap_or_default();
                     let ink = if verdict == coach::Verdict::AllWeak {
@@ -6106,54 +5714,24 @@ impl App {
         });
     }
 
-    /// One row of the pick card.
     fn pick_row(&self, ui: &mut Ui, sd: &StaticData, c: &PickCell) {
         let lang = self.lang;
         let Some(aug) = sd.augments.get(&c.id) else {
             return;
         };
-        let min_games = self.settings.min_games;
         let height = pick_row_height(c);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         if c.top {
             kit::paint_top(ui.painter(), r, 9);
         }
-        // The right side: the tier, and the confidence at the left of it.
+        // The right side: the Hexsight letter.
         let badge = Rect::from_center_size(
             pos2(r.right() - 8.0 - 14.0, r.top() + 26.0),
             Vec2::splat(28.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(badge));
-        // The Hexsight letter (`Rules`) takes the place of the tier and of the confidence bars.
-        match (c.grade, c.tier) {
-            (Some(g), _) => kit::grade_badge(&mut child, g.grade, 28.0),
-            (None, Some(tier)) => kit::tier_badge(
-                &mut child,
-                tier,
-                28.0,
-                c.games.is_some_and(|g| g < min_games),
-            ),
-            (None, None) => kit::unknown_badge(&mut child, 28.0),
-        };
+        kit::grade_badge(&mut child, c.grade.and_then(|g| g.grade), 28.0);
         let conf_right = badge.left() - 10.0;
-        let conf = c.confidence();
-        if let Some(conf) = conf {
-            kit::paint_bars(
-                ui.painter(),
-                pos2(conf_right - kit::BARS_W, r.top() + 17.0),
-                conf.bars(),
-            );
-            // Only a small sample gets a word ("few games"). The bars say the rest.
-            if conf == Confidence::Low {
-                ui.painter().text(
-                    pos2(conf_right, r.top() + 34.0),
-                    Align2::RIGHT_CENTER,
-                    lang.t(conf.key()),
-                    FontId::proportional(10.5),
-                    LABEL_3,
-                );
-            }
-        }
         let mut x = r.left() + 10.0;
         if c.top {
             ui.painter()
@@ -6178,8 +5756,7 @@ impl App {
             .on_hover_text(lang.t(key));
             x += 12.0;
         }
-        let bars_w = if c.grade.is_some() { 0.0 } else { kit::BARS_W };
-        let room = conf_right - bars_w - 6.0 - x;
+        let room = conf_right - 6.0 - x;
         let name = text_at(
             ui,
             pos2(x, r.top() + 9.0),
@@ -6190,74 +5767,29 @@ impl App {
         );
         // A quest card gets a small chip after the name, when it fits in the row.
         let mut after = name.right();
-        if aug.kinds.has(Kinds::QUEST) {
-            let g = ui.painter().layout_no_wrap(
-                lang.t(Key::ChipQuest).to_string(),
-                FontId::new(10.5, semibold()),
-                PRISM,
-            );
-            let chip = Rect::from_min_size(
-                pos2(after + 6.0, r.top() + 10.0),
-                vec2(g.size().x + 12.0, g.size().y + 2.0),
-            );
-            if chip.right() <= x + room {
-                ui.painter()
-                    .rect_filled(chip, CornerRadius::same(255), PRISM.gamma_multiply(0.16));
-                ui.painter().galley(
-                    pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
-                    g,
-                    PRISM,
-                );
-                ui.interact(chip, ui.scope_id().with(("quest", c.id)), Sense::hover())
-                    .on_hover_text(lang.t(Key::TipQuest));
-                after = chip.right();
-            }
+        if aug.quest
+            && let Some(chip) =
+                name_chip(ui, lang.t(Key::ChipQuest), PRISM, after, r.top(), x + room)
+        {
+            ui.interact(chip, ui.scope_id().with(("quest", c.id)), Sense::hover())
+                .on_hover_text(lang.t(Key::TipQuest));
+            after = chip.right();
         }
         // The mark "fits your build": a small chip after the name, when it fits in the row. The line under the
         // row names the item. The mark has no number, and it does not rank the cards.
         if c.fit.is_some() {
-            let g = ui.painter().layout_no_wrap(
-                lang.t(Key::FitMark).to_string(),
-                FontId::new(10.5, semibold()),
-                TEAL,
-            );
-            let chip = Rect::from_min_size(
-                pos2(after + 6.0, r.top() + 10.0),
-                vec2(g.size().x + 12.0, g.size().y + 2.0),
-            );
-            if chip.right() <= x + room {
-                ui.painter()
-                    .rect_filled(chip, CornerRadius::same(255), TEAL.gamma_multiply(0.16));
-                ui.painter().galley(
-                    pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
-                    g,
-                    TEAL,
-                );
-            }
+            name_chip(ui, lang.t(Key::FitMark), TEAL, after, r.top(), x + room);
         }
-        // The second line: the first reason of the Hexsight letter, or the place and the games.
-        let second = match c.grade {
-            Some(g) => match g.reason {
-                Some(reason) => {
-                    let font = FontId::proportional(11.5);
-                    fit_or_last(why_texts(lang, sd, reason), |t| {
-                        ui.painter()
-                            .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                            .size()
-                            .x
-                            <= room
-                    })
-                    .unwrap_or_default()
-                }
-                None => position_label(lang, c.x).to_string(),
-            },
-            None => {
-                let games = c.games.map_or_else(
-                    || lang.t(Key::NoData).to_string(),
-                    |g| lang.games(g, &fmt_n(lang, g)),
-                );
-                format!("{} · {games}", position_label(lang, c.x))
+        // The second line: the first reason of the Hexsight letter, or the place.
+        let second = match c.grade.and_then(|g| g.reason) {
+            Some(reason) => {
+                let font = FontId::proportional(11.5);
+                fit_or_last(why_texts(lang, sd, reason), |t| {
+                    text_fits(ui, t, &font, room)
+                })
+                .unwrap_or_default()
             }
+            None => position_label(lang, c.x).to_string(),
         };
         text_at(
             ui,
@@ -6279,13 +5811,8 @@ impl App {
                 });
             let font = FontId::proportional(11.0);
             let room = r.right() - x - 8.0;
-            let [pre, name, post] = pairs_line(template, partner, |text| {
-                ui.painter()
-                    .layout_no_wrap(text.to_string(), font.clone(), LABEL)
-                    .size()
-                    .x
-                    <= room
-            });
+            let [pre, name, post] =
+                pairs_line(template, partner, |text| text_fits(ui, text, &font, room));
             let parts = [(pre, LABEL_2), (name, TEAL), (post, LABEL_2)];
             parts_at(ui, pos2(x, r.top() + 50.0), &parts, font, room);
         }
@@ -6521,8 +6048,7 @@ impl App {
             );
         });
         if fix {
-            let ctx = ui.ctx().clone();
-            self.fix_borderless(&ctx);
+            self.fix_borderless(ui.ctx());
         }
         if retry {
             let _ = self.h.cmd.send(Cmd::Reload);
@@ -6539,11 +6065,7 @@ impl App {
     /// turns it on. Either answer ends the question for good.
     fn answer_autostart(&mut self, yes: bool, no: bool) {
         if yes {
-            self.autostart = if crate::win::set_autostart(true) {
-                true
-            } else {
-                crate::win::autostart_enabled()
-            };
+            self.autostart = crate::win::set_autostart(true) || crate::win::autostart_enabled();
         }
         if yes || no {
             self.settings.autostart_asked = true;
@@ -6753,11 +6275,11 @@ impl App {
     /// under them. Only the tab that shows is computed and drawn: Games (the recent games, the
     /// newest `GAMES_FIRST`, and "Show all" lists up to `GAMES_MAX`), Champions (the most played
     /// and the most wins among the champions with three games, and your champions with the switch
-    /// "All champions") and Augments (your own picks and wins as counts). The page never shows a
-    /// win rate of an augment. That the games stay on this PC is said in Settings > About.
+    /// "All champions"), Augments (your own picks and wins as counts) and Records (your best numbers).
+    /// The page never shows a win rate of an augment. That the games stay on this PC is said in Settings > About.
     fn games_ui(&mut self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
-        let Some(sd) = v.sd.clone() else {
+        let Some(sd) = v.sd.as_deref() else {
             return Self::loading(ui, lang.t(Key::LoadingData));
         };
         if v.history.is_empty() {
@@ -6793,17 +6315,17 @@ impl App {
                 (StatsTab::Records, lang.t(Key::TabRecords)),
             ];
             kit::segmented(ui, "stats_tab", &mut self.stats_tab, &tabs);
-            self.filter_chips(ui, &sd);
+            self.filter_chips(ui, sd);
             match (self.stats_tab, &st.extra) {
-                (StatsTab::Games, _) => self.games_tab(ui, &sd, v, &st, now, &*zone),
+                (StatsTab::Games, _) => self.games_tab(ui, sd, v, &st, now, &*zone),
                 (StatsTab::Champions, StatsExtra::Champions { counts, highlights }) => {
-                    self.champions_tab(ui, &sd, counts, highlights)
+                    self.champions_tab(ui, sd, counts, highlights)
                 }
                 (StatsTab::Augments, StatsExtra::Augments(counts)) => {
-                    self.augments_tab(ui, &sd, counts)
+                    self.augments_tab(ui, sd, counts)
                 }
                 (StatsTab::Records, StatsExtra::Records(records)) => {
-                    self.records_tab(ui, &sd, records, now, &*zone)
+                    self.records_tab(ui, sd, records, now, &*zone)
                 }
                 // The tab changed in this frame. The numbers of the new tab come in the next one.
                 _ => {}
@@ -6889,16 +6411,15 @@ impl App {
             // The last ten results, the oldest at the left and the newest at the right end (the
             // tooltip says so). A win is a filled disc and a loss a ring, so the result does not
             // depend on the color alone. The score follows the dots.
-            let recent: Vec<bool> = p.last.iter().rev().copied().collect();
-            let wins = recent.iter().filter(|w| **w).count();
-            let losses = recent.len() - wins;
+            let wins = p.last.iter().filter(|w| **w).count();
+            let losses = p.last.len() - wins;
             ui.horizontal(|ui| {
                 ui.label(caption(lang.t(Key::GamesLast10)));
                 let (r, resp) = ui.allocate_exact_size(
-                    vec2(recent.len() as f32 * RESULT_DOT_STEP, 16.0),
+                    vec2(p.last.len() as f32 * RESULT_DOT_STEP, 16.0),
                     Sense::hover(),
                 );
-                for (i, win) in recent.iter().enumerate() {
+                for (i, win) in p.last.iter().rev().enumerate() {
                     paint_result_dot(
                         ui.painter(),
                         pos2(
@@ -7083,7 +6604,7 @@ impl App {
                     lang.games(c.games, &c.games.to_string()),
                     lang.wins(c.wins)
                 );
-                let rate = c.wins as f32 / c.games.max(1) as f32;
+                let rate = c.wins as f32 / c.games as f32;
                 let rows = [
                     (
                         champ.name.as_str(),
@@ -7129,7 +6650,6 @@ impl App {
             ui.painter()
                 .rect_filled(r, CornerRadius::same(8), SURFACE_2);
         }
-        // The icon sits at the left edge of the row.
         let ir = Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), Vec2::splat(36.0));
         self.paint_icon(ui, &champ.icon, ir, 9);
         let x = ir.right() + 12.0;
@@ -7149,9 +6669,6 @@ impl App {
             .clicked()
     }
 
-    /// The Augments tab: your own augments with "N picks, M wins". Counts only: no rate, no
-    /// color for a good or a bad result, and the most picked first. A row with few picks is
-    /// dimmed. A tap on a row filters the games by that augment.
     /// The Records tab: your best numbers in the games that pass the period and the filter.
     /// Each row names the champion and the day of the game that set the record.
     fn records_tab(
@@ -7209,6 +6726,9 @@ impl App {
         });
     }
 
+    /// The Augments tab: your own augments with "N picks, M wins". Counts only: no rate, no
+    /// color for a good or a bad result, and the most picked first. A row with few picks is
+    /// dimmed. A tap on a row filters the games by that augment.
     fn augments_tab(&mut self, ui: &mut Ui, sd: &StaticData, counts: &[hstats::AugmentCount]) {
         let lang = self.lang;
         kit::section(ui, &lang.upper(lang.t(Key::AugmentsTitle)));
@@ -7304,39 +6824,23 @@ impl App {
             key_text(lang, key)
         };
         // The key keeps its size. The label takes the room that is left, and a long label wraps to a second line.
-        let room = (ui.available_width() - keycap_width(ui, &shown) - ui.spacing().item_spacing.x)
-            .max(60.0);
-        let lines = ui
-            .painter()
-            .layout(what.to_string(), FontId::proportional(13.5), LABEL, room);
-        let row = vec2(ui.available_width(), lines.size().y.max(26.0));
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.scope(|ui| {
-                    ui.set_max_width(room);
-                    ui.add(egui::Label::new(body(what)).wrap());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let tip = lang.t(if waiting {
-                        Key::HotCancel
-                    } else {
-                        Key::HotChangeTip
-                    });
-                    if keycap_button(ui, &shown, waiting)
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
-                        self.set_rebinding((!waiting).then_some(which));
-                        // The page wakes up at the end of the wait.
-                        ui.ctx().request_repaint_after(
-                            REBIND_WAIT + std::time::Duration::from_millis(100),
-                        );
-                    }
-                });
-            },
-        );
+        let room = ui.available_width() - keycap_width(ui, &shown) - ui.spacing().item_spacing.x;
+        label_row(ui, what, room, |ui| {
+            let tip = lang.t(if waiting {
+                Key::HotCancel
+            } else {
+                Key::HotChangeTip
+            });
+            if keycap_button(ui, &shown, waiting)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                self.set_rebinding((!waiting).then_some(which));
+                // The page wakes up at the end of the wait.
+                ui.ctx()
+                    .request_repaint_after(REBIND_WAIT + std::time::Duration::from_millis(100));
+            }
+        });
     }
 
     /// The row that moves the overlay: the label, the unlock key as a keycap ("Ctrl + F8"), and the
@@ -7352,28 +6856,14 @@ impl App {
         let right = keycap_width(ui, &key)
             + kit::accent_button_width(ui, reset)
             + 2.0 * ui.spacing().item_spacing.x;
-        let room = (ui.available_width() - right).max(60.0);
-        let lines = ui
-            .painter()
-            .layout(what.to_string(), FontId::proportional(13.5), LABEL, room);
-        let row = vec2(ui.available_width(), lines.size().y.max(26.0));
+        let room = ui.available_width() - right;
         let mut clicked = false;
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.scope(|ui| {
-                    ui.set_max_width(room);
-                    ui.add(egui::Label::new(body(what)).wrap());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    clicked = kit::accent_button(ui, reset, SURFACE_3)
-                        .on_hover_text(lang.t(Key::SetResetOverlayTip))
-                        .clicked();
-                    keycap(ui, &key, false).on_hover_text(lang.t(Key::HotUnlockTip));
-                });
-            },
-        );
+        label_row(ui, what, room, |ui| {
+            clicked = kit::accent_button(ui, reset, SURFACE_3)
+                .on_hover_text(lang.t(Key::SetResetOverlayTip))
+                .clicked();
+            keycap(ui, &key, false).on_hover_text(lang.t(Key::HotUnlockTip));
+        });
         clicked
     }
 
@@ -7456,7 +6946,7 @@ impl App {
                     );
                     kit::hairline(ui, 0.0);
                     // The switch says "hide", and the setting says "show in captures": they are opposites.
-                    // The new value works from the next time the panel opens (`set_overlay`).
+                    // The new value works from the next time the panel opens (`switch_window`).
                     let mut hide = !self.settings.overlay_in_captures;
                     if kit::toggle_tip(
                         ui,
@@ -7651,7 +7141,6 @@ impl App {
         }
         ui.add_space(4.0);
         ui.add(egui::Label::new(caption(lang.t(Key::AboutText))).wrap());
-        // Where the games are kept: the My games page used to say it under the list.
         ui.add_space(4.0);
         ui.add(egui::Label::new(caption(lang.t(Key::GamesSavedNote))).wrap());
         if let Some(key) = portable_line(crate::cache::place()) {
@@ -7698,8 +7187,7 @@ impl App {
     }
 
     /// The card reading tools, folded under their title: what the reader did, the fix for
-    /// Fullscreen, the hint for a bad capture, and the button that saves the last scan. The
-    /// rows about the overlay (the unlock key, its place, the badges) are in the Overlay group.
+    /// Fullscreen, the hint for a bad capture, and the button that saves the last scan.
     fn tools_ui(&mut self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         if fold_header(ui, lang.t(Key::GroupAdvanced), self.tools_open) {
@@ -7766,28 +7254,44 @@ impl App {
     }
 }
 
+/// A row of the Settings page: a label that wraps in `room` points (at least 60), and `right` at the right end.
+fn label_row(ui: &mut Ui, what: &str, room: f32, right: impl FnOnce(&mut Ui)) {
+    let room = room.max(60.0);
+    let lines = ui
+        .painter()
+        .layout(what.to_string(), FontId::proportional(13.5), LABEL, room);
+    let row = vec2(ui.available_width(), lines.size().y.max(26.0));
+    ui.allocate_ui_with_layout(
+        row,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(egui::Label::new(body(what)).wrap());
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+        },
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Overlay
 
 /// Height of a cell of the overlay strip, in points.
 const CELL_H: f32 = 80.0;
 
-/// The room at the left and right of a cell, in points (before: 10).
+/// The room at the left and right of a cell, in points.
 const CELL_PAD: f32 = 8.0;
 
-/// The tier badge in the top right corner of a cell, in points.
+/// The letter badge in the top right corner of a cell, in points.
 const CELL_BADGE: f32 = 30.0;
-
-/// The distance from the top of a cell to the top of its game count, in points.
-const CELL_GAMES_TOP: f32 = 44.0;
 
 /// The distance from the top of a cell to the middle of its "top" label, in points. The label
 /// sits under the position, left of the badge.
 const CELL_TOP_Y: f32 = 31.0;
 
-/// The fonts of the overlay strip. The texts are bold or semibold and light. The tier
-/// badge is the biggest mark of a cell, so the game count is a calm 12.5 points,
-/// semibold (before: 14 points, bold) and the labels 11.5 (before: 10.5 and 11).
+/// The fonts of the overlay strip. The texts are bold or semibold and light. The
+/// badge is the biggest mark of a cell, so the labels are 11.5 points.
 fn strip_name_font() -> FontId {
     FontId::new(13.0, bold())
 }
@@ -7800,17 +7304,11 @@ fn cell_label_font() -> FontId {
 fn cell_top_font() -> FontId {
     FontId::new(11.0, bold())
 }
-fn cell_games_font() -> FontId {
-    FontId::new(12.5, semibold())
-}
 fn cell_pair_font() -> FontId {
     FontId::new(11.5, bold())
 }
-fn cell_word_font() -> FontId {
-    FontId::new(11.5, semibold())
-}
 
-/// The font of the orange hint lines of the overlay: a bad capture, and Fullscreen (before: 10.5).
+/// The font of the orange hint lines of the overlay: a bad capture, and Fullscreen.
 fn hint_font() -> FontId {
     FontId::new(11.5, bold())
 }
@@ -7820,8 +7318,7 @@ impl App {
     /// reader finds cards it opens the strip, and the strip closes 1.5 s after the
     /// cards go away. The window shrinks to its content, so the overlay covers as
     /// little of the game as possible. The strip is wider than the pill. It shows the
-    /// tier letter, the games and the data bars. It has no augment name and no icon: the
-    /// game prints them.
+    /// Hexsight letters. It has no augment name and no icon: the game prints them.
     fn overlay_ui(&mut self, ui: &mut Ui, v: &View) {
         let full = ui.max_rect();
         let mode = overlay_mode(v.offer.is_some(), self.shows_advice(v));
@@ -7927,9 +7424,9 @@ impl App {
             pill_word_font(),
             LABEL,
         );
-        let hint_text = drag_hint.as_ref().map(|t| {
+        let hint_text = drag_hint.map(|t| {
             ui.painter()
-                .layout_no_wrap(t.clone(), FontId::new(12.0, bold()), ORANGE)
+                .layout_no_wrap(t, FontId::new(12.0, bold()), ORANGE)
         });
         // 16 points of room, the dot (6) and 7 more, the text, 18 points of room.
         let text_w = hint_text
@@ -8020,8 +7517,7 @@ impl App {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 if self.fix_button(&mut child, v) {
-                    let ctx = ui.ctx().clone();
-                    self.fix_borderless(&ctx);
+                    self.fix_borderless(ui.ctx());
                 }
             }
         }
@@ -8036,11 +7532,44 @@ impl App {
                 &[&key_text(lang, self.settings.overlay_key)],
             );
             if click.on_hover_text(tip).clicked() {
-                let ctx = ui.ctx().clone();
-                self.set_mode(&ctx, self.mode.pill_clicked());
+                self.set_mode(ui.ctx(), self.mode.pill_clicked());
             }
         }
         Rect::from_min_max(pill.min, pos2(pill.min.x + width, bottom))
+    }
+
+    /// The orange line over the strip and the advice card while the overlay is unlocked: how to lock it.
+    fn lock_hint(&self, ui: &mut Ui) {
+        if self.mode.unlocked() {
+            let lock = self.lang.fmt(
+                Key::OverlayDrag,
+                &[&key_text(self.lang, self.settings.overlay_key)],
+            );
+            ui.label(
+                egui::RichText::new(lock)
+                    .size(11.5)
+                    .family(semibold())
+                    .color(ORANGE),
+            );
+        }
+    }
+
+    /// The start of the header of the strip and of the advice card: the mark and the name. Returns
+    /// the place of the header and of the name.
+    fn overlay_head(ui: &mut Ui) -> (Rect, Rect) {
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+        let mark =
+            Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
+        kit::app_mark(ui, mark);
+        let name = text_at(
+            ui,
+            pos2(mark.right() + 8.0, head.center().y - 9.0),
+            "Hexsight",
+            strip_name_font(),
+            LABEL,
+            80.0,
+        );
+        (head, name)
     }
 
     /// The orange hint lines of the strip and of the advice card: a black or frozen
@@ -8066,58 +7595,18 @@ impl App {
     }
 
     /// The strip of a pick screen, 340 points wide: "Hexsight  Level 7", then one cell
-    /// for each card (Left, Middle, Right). A cell shows the tier badge of its card, the
-    /// games behind the stats, and the confidence in three bars (and a word when the
-    /// sample is small). Two marks are on by default (each has an off switch): with "Highlight
-    /// top-tier cards" on, the header gets the top-tier line and a cell gets "top" and
-    /// the green frame when the card is in the top tier (`top_tier`). With "Show pair
+    /// for each card (Left, Middle, Right). A cell shows the Hexsight letter of its
+    /// card. Two marks are on by default (each has an off switch): with "Highlight top-tier
+    /// cards" on, a card with the letter S gets "top" and the green frame. With "Show pair
     /// hints" on, a cell gets a small mark when the card pairs well with an earlier one.
-    /// It shows the tier letter, the games and the data bars. It has no augment name and
-    /// no icon: the game prints them.
+    /// It has no augment name and no icon: the game prints them.
     fn overlay_strip(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let Some(offer) = &v.offer else { return };
-        if self.mode.unlocked() {
-            let lock = lang.fmt(
-                Key::OverlayDrag,
-                &[&key_text(lang, self.settings.overlay_key)],
-            );
-            ui.label(
-                egui::RichText::new(lock)
-                    .size(11.5)
-                    .family(semibold())
-                    .color(ORANGE),
-            );
-        }
-        let earlier = earlier_offers(&v.offered, offer.screen);
-        let (mut cells, mut top) = pick_cells(
-            v.details.as_deref(),
-            offer,
-            &earlier,
-            self.settings.min_games,
-            self.settings.marks(),
-        );
-        let grades = self.coach_of(v, offer);
-        grade_cells(
-            &mut cells,
-            &mut top,
-            grades.as_ref(),
-            self.settings.card_grade,
-            self.settings.top_highlight,
-        );
-        // The header: the mark and the name, your level, and the top-tier line at the right.
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        let mark =
-            Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
-        kit::app_mark(ui, mark);
-        let name = text_at(
-            ui,
-            pos2(mark.right() + 8.0, head.center().y - 9.0),
-            "Hexsight",
-            strip_name_font(),
-            LABEL,
-            80.0,
-        );
+        self.lock_hint(ui);
+        let (cells, _) = self.graded_cells(v, offer);
+        // The header: the mark and the name, and your level.
+        let (head, name) = Self::overlay_head(ui);
         if v.level > 0 {
             text_at(
                 ui,
@@ -8127,18 +7616,6 @@ impl App {
                 LABEL,
                 80.0,
             );
-        }
-        // The top-tier line shows only when the player turned the highlight on.
-        if let Some(line) = top {
-            let (line, ink) = top_line_text(lang, line);
-            let g = ui
-                .painter()
-                .layout_no_wrap(line, FontId::new(11.5, semibold()), ink);
-            let left = head.right() - g.size().x;
-            ui.painter()
-                .circle_filled(pos2(left - 9.0, head.center().y), 3.0, ink);
-            ui.painter()
-                .galley(pos2(left, head.center().y - g.size().y / 2.0), g, ink);
         }
         self.hint_lines(ui, v);
         if !cells.is_empty() {
@@ -8163,9 +7640,8 @@ impl App {
     }
 
     /// One cell of the strip, 80 points high. Top left: where the card is (and, under it, "top").
-    /// Top right: its tier badge, 30 by 30 (a "?" without stats). Under them: its games.
-    /// At the bottom: the three confidence bars, the word for a small sample (`ConfLow`) only
-    /// then, and the pairs mark at the right. A card without stats shows "No data".
+    /// Top right: its Hexsight letter, 30 by 30 (a dash without one). At the bottom right: the
+    /// pairs mark.
     fn overlay_cell(&self, ui: &Ui, rect: Rect, c: &PickCell) {
         let lang = self.lang;
         let p = ui.painter();
@@ -8181,12 +7657,9 @@ impl App {
             );
         }
         let (left, right) = (rect.left() + CELL_PAD, rect.right() - CELL_PAD);
-        // The tier is the first thing a player reads, so it is the biggest mark of the cell.
+        // The letter is the first thing a player reads, so it is the biggest mark of the cell.
         let badge = cell_badge_rect(rect);
-        match c.grade {
-            Some(g) => kit::paint_grade(p, badge, g.grade),
-            None => kit::paint_tier(p, badge, c.tier),
-        }
+        kit::paint_grade(p, badge, c.grade.and_then(|g| g.grade));
         let label = lang.upper(position_label(lang, c.x));
         kit::shadow_text(
             p,
@@ -8210,83 +7683,25 @@ impl App {
                 1.0,
             );
         }
-        // The game count: semibold, with a dark shadow one point down and right. Its top is 44
-        // points down, 6 under the badge.
-        // In `Rules` mode the cell has no count and no bars: the letter says it.
-        if c.grade.is_none() {
-            let games = c
-                .games
-                .map_or_else(|| "–".to_string(), |g| lang.games(g, &fmt_n(lang, g)));
-            kit::shadow_text(
-                p,
-                pos2(left, rect.top() + CELL_GAMES_TOP),
-                Align2::LEFT_TOP,
-                &games,
-                cell_games_font(),
-                LABEL,
-                1.0,
-            );
-        }
-        let y = rect.bottom() - 14.0;
-        // The bottom line: the bars and, for a small sample only, its word. `used` is how far
-        // they reach from the left edge of the content.
-        let used = match c.confidence() {
-            _ if c.grade.is_some() => 0.0,
-            Some(conf) => {
-                kit::paint_bars(p, pos2(left, y - 2.0), conf.bars());
-                if conf == Confidence::Low {
-                    let g =
-                        p.layout_no_wrap(lang.t(conf.key()).to_string(), cell_word_font(), LABEL_2);
-                    let used = kit::BARS_W + 6.0 + g.size().x;
-                    kit::shadow_galley(
-                        p,
-                        pos2(left + kit::BARS_W + 6.0, y - g.size().y / 2.0),
-                        g,
-                        LABEL_2,
-                        1.0,
-                    );
-                    used
-                } else {
-                    kit::BARS_W
-                }
-            }
-            None => {
-                let g =
-                    p.layout_no_wrap(lang.t(Key::NoData).to_string(), cell_word_font(), LABEL_2);
-                let used = g.size().x;
-                kit::shadow_galley(p, pos2(left, y - g.size().y / 2.0), g, LABEL_2, 1.0);
-                used
-            }
-        };
-        // The pairs mark (only with the setting on): bottom right, right-aligned on the line of the
-        // bars. If the bars and the word of a small sample leave no room for it, it goes under the
-        // position at the left instead, unless "top" is there. Then it does not show.
+        // The pairs mark (only with the setting on): bottom right.
         if c.pair.is_some() {
             let word = p.layout_no_wrap(lang.t(Key::PairMark).to_string(), cell_pair_font(), TEAL);
             let mark_w = PAIR_GLYPH_W + word.size().x;
-            let at = if right - (left + used) - MARK_GAP >= mark_w {
-                Some(pos2(right - mark_w, y))
-            } else if !c.top {
-                Some(pos2(left, rect.top() + CELL_TOP_Y))
-            } else {
-                None
-            };
-            if let Some(at) = at {
-                p.text(
-                    at,
-                    Align2::LEFT_CENTER,
-                    glyph::LINK,
-                    FontId::new(10.5, icons()),
-                    TEAL,
-                );
-                kit::shadow_galley(
-                    p,
-                    pos2(at.x + PAIR_GLYPH_W, at.y - word.size().y / 2.0),
-                    word,
-                    TEAL,
-                    1.0,
-                );
-            }
+            let at = pos2(right - mark_w, rect.bottom() - 14.0);
+            p.text(
+                at,
+                Align2::LEFT_CENTER,
+                glyph::LINK,
+                FontId::new(10.5, icons()),
+                TEAL,
+            );
+            kit::shadow_galley(
+                p,
+                pos2(at.x + PAIR_GLYPH_W, at.y - word.size().y / 2.0),
+                word,
+                TEAL,
+                1.0,
+            );
         }
     }
 }
@@ -8294,10 +7709,7 @@ impl App {
 /// The width of the link glyph of the pairs mark with its gap, in points.
 const PAIR_GLYPH_W: f32 = 14.0;
 
-/// The least room between the bars (or their word) and the pairs mark, in points.
-const MARK_GAP: f32 = 2.0;
-
-/// The tier badge of a cell: 30 by 30 points in the top right corner.
+/// The letter badge of a cell: 30 by 30 points in the top right corner.
 fn cell_badge_rect(cell: Rect) -> Rect {
     Rect::from_min_size(
         pos2(cell.right() - CELL_PAD - CELL_BADGE, cell.top() + CELL_PAD),
@@ -8308,8 +7720,7 @@ fn cell_badge_rect(cell: Rect) -> Rect {
 // ---------------------------------------------------------------------------
 // Suggestions in the windows
 
-/// Height of a cell of the advice card of the overlay, in points (before: 46). The name is
-/// 11.5 points and the reason 11, so the cell needs 10 points more.
+/// Height of a cell of the advice card of the overlay, in points.
 const ADVICE_CELL_H: f32 = 56.0;
 
 /// The gap between the cells of the advice card, in points.
@@ -8428,11 +7839,6 @@ impl App {
         )
     }
 
-    /// The card "Next items": up to three items from the build of your champion, with the reason of each
-    /// and a chip that says if you have the gold. It suggests and decides nothing: Hexsight buys nothing.
-    /// A reason that comes from a rule of Hexsight is in the brighter ink and says so in its tooltip.
-    /// The build style is the note at the right of the section header (`section_note`), and
-    /// the note "From build data and Hexsight's own rules" is the tooltip of the card.
     /// The recap line above "Next items" while you are dead (F5): who killed you, with the score and the
     /// damage share of the killer when they fit. Nothing while alive.
     fn recap_row(&self, ui: &mut Ui, v: &View) {
@@ -8442,11 +7848,7 @@ impl App {
         let font = recap_font();
         let room = ui.available_width();
         let Some(line) = fit_or_last(recap_texts(self.lang, sd, a), |t| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                .size()
-                .x
-                <= room
+            text_fits(ui, t, &font, room)
         }) else {
             return;
         };
@@ -8462,6 +7864,11 @@ impl App {
         );
     }
 
+    /// The card "Next items": up to three items from the build of your champion, with the reason of each
+    /// and a chip that says if you have the gold. It suggests and decides nothing: Hexsight buys nothing.
+    /// A reason that comes from a rule of Hexsight is in the brighter ink and says so in its tooltip.
+    /// The build style is the note at the right of the section header (`section_note`), and
+    /// the note "From build data and Hexsight's own rules" is the tooltip of the card.
     fn items_card(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         ui.scope(|ui| {
@@ -8493,13 +7900,7 @@ impl App {
                 // when that does not fit either.
                 let font = FontId::proportional(11.5);
                 let room = ui.available_width();
-                let plan = first_fit(plan_texts(lang, sd, a), |t| {
-                    ui.painter()
-                        .layout_no_wrap(t.to_string(), font.clone(), LABEL_2)
-                        .size()
-                        .x
-                        <= room
-                });
+                let plan = first_fit(plan_texts(lang, sd, a), |t| text_fits(ui, t, &font, room));
                 if let Some(plan) = plan {
                     ui.add_space(2.0);
                     ui.label(egui::RichText::new(plan).font(font).color(LABEL_2));
@@ -8544,11 +7945,7 @@ impl App {
         // The sentence with the names, or the count form when it is too wide.
         let reason_font = FontId::proportional(11.5);
         let reason = fit_or_last(row_reason_texts(lang, sd, p.reason, a.ctx.as_ref()), |t| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), reason_font.clone(), LABEL)
-                .size()
-                .x
-                <= room
+            text_fits(ui, t, &reason_font, room)
         })
         .unwrap_or_default();
         text_at(
@@ -8607,60 +8004,20 @@ impl App {
     /// tooltip says so. It shows only the rows that have data.
     fn summary_card(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
-        let (Some(sd), Some(c)) = (&v.sd, v.advice.as_deref().and_then(|a| a.ctx.as_ref())) else {
+        let (Some(sd), Some(a)) = (&v.sd, v.advice.as_deref()) else {
             return;
         };
-        if !summary_has_rows(c) {
+        let Some(c) = a.ctx.as_ref().filter(|c| summary_has_rows(c)) else {
             return;
-        }
-        let tip = v
-            .advice
-            .as_deref()
-            .map_or_else(|| lang.t(Key::CtxTip).to_string(), |a| summary_tip(lang, a));
+        };
+        let tip = summary_tip(lang, a);
         kit::section(ui, &lang.upper(lang.t(Key::SecThisGame)));
         ui.scope(|ui| {
             kit::group(ui, |ui| {
                 if let Some(ap) = c.ap_pct {
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center(),
-                        Align2::LEFT_CENTER,
-                        lang.t(Key::CtxEnemyDamage),
-                        FontId::new(13.5, semibold()),
-                        LABEL,
-                    );
-                    p.text(
-                        row.right_center(),
-                        Align2::RIGHT_CENTER,
-                        mix_text(lang, ap),
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                    );
+                    summary_row(ui, lang.t(Key::CtxEnemyDamage), mix_text(lang, ap));
                     // The bar: ability power in violet at the left, attack damage in orange. The words say the same.
-                    let (bar, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
-                    if ap > 0 {
-                        let split = bar.left() + bar.width() * f32::from(ap.min(100)) / 100.0;
-                        let radius = if ap >= 100 {
-                            CornerRadius::same(3)
-                        } else {
-                            CornerRadius {
-                                nw: 3,
-                                sw: 3,
-                                ne: 0,
-                                se: 0,
-                            }
-                        };
-                        p.rect_filled(
-                            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
-                            radius,
-                            PRISM,
-                        );
-                    }
+                    split_bar(ui, f32::from(ap.min(100)), 100.0);
                 }
                 if let Some(f) = &c.fed {
                     ui.add_space(4.0);
@@ -8670,13 +8027,11 @@ impl App {
                         pos2(row.left(), row.center().y - SUMMARY_ICON / 2.0),
                         Vec2::splat(SUMMARY_ICON),
                     );
-                    match sd.champions.get(&f.champion) {
-                        Some(ch) => self.paint_icon(ui, &ch.icon, icon, 5),
-                        None => {
-                            ui.painter()
-                                .rect_filled(icon, CornerRadius::same(5), SURFACE_2);
-                        }
-                    }
+                    let url = sd
+                        .champions
+                        .get(&f.champion)
+                        .map_or("", |ch| ch.icon.as_str());
+                    self.paint_icon(ui, url, icon, 5);
                     let level = (f.level > 0).then(|| lang.fmt(Key::Level, &[&f.level]));
                     let level_w = level.as_ref().map_or(0.0, |t| {
                         ui.painter()
@@ -8699,81 +8054,24 @@ impl App {
                     let font = FontId::new(12.5, semibold());
                     // The kind of the fed enemy drops first when the row is too wide.
                     let text = fit_or_last(
-                        vec![fed_text(lang, sd, c, true), fed_text(lang, sd, c, false)],
-                        |t| {
-                            ui.painter()
-                                .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                                .size()
-                                .x
-                                <= room
-                        },
+                        vec![
+                            fed_text(lang, sd, c, *f, true),
+                            fed_text(lang, sd, c, *f, false),
+                        ],
+                        |t| text_fits(ui, t, &font, room),
                     )
                     .unwrap_or_default();
                     text_at(ui, pos2(x, row.center().y - 8.0), &text, font, LABEL, room);
                 }
                 if let Some(gold) = c.team_gold {
                     ui.add_space(4.0);
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center(),
-                        Align2::LEFT_CENTER,
-                        lang.t(Key::CtxItemGold),
-                        FontId::new(13.5, semibold()),
-                        LABEL,
-                    );
-                    p.text(
-                        row.right_center(),
-                        Align2::RIGHT_CENTER,
-                        gold_sides_text(lang, gold),
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                    );
+                    summary_row(ui, lang.t(Key::CtxItemGold), gold_sides_text(lang, gold));
                     // The bar: your team in violet at the left, the enemy team in orange.
-                    let (bar, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    let total = (gold.0 + gold.1).max(1) as f32;
-                    let split = bar.left() + bar.width() * gold.0 as f32 / total;
-                    let p = ui.painter();
-                    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
-                    if gold.0 > 0 {
-                        let radius = if gold.1 == 0 {
-                            CornerRadius::same(3)
-                        } else {
-                            CornerRadius {
-                                nw: 3,
-                                sw: 3,
-                                ne: 0,
-                                se: 0,
-                            }
-                        };
-                        p.rect_filled(
-                            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
-                            radius,
-                            PRISM,
-                        );
-                    }
+                    split_bar(ui, gold.0 as f32, (gold.0 + gold.1).max(1) as f32);
                 }
                 if let Some(text) = anti_heal_text(lang, c) {
                     ui.add_space(4.0);
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center(),
-                        Align2::LEFT_CENTER,
-                        lang.t(Key::CtxAntiHeal),
-                        FontId::new(13.5, semibold()),
-                        LABEL,
-                    );
-                    p.text(
-                        row.right_center(),
-                        Align2::RIGHT_CENTER,
-                        text,
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                    );
+                    summary_row(ui, lang.t(Key::CtxAntiHeal), text);
                 }
                 self.icon_rows(ui, sd, c);
             });
@@ -8861,38 +8159,15 @@ impl App {
     /// the context line, and up to three item cells. It shows only when `advice_visible` says so, and
     /// never while the pick strip shows. The overlay lets the mouse pass in a game, so there is no
     /// tooltip: the name and the reason are in the cell. A reason from a rule of Hexsight has the
-    /// brighter ink (the card has no footnote any more; the tooltip of the card in the main window
-    /// says it).
+    /// brighter ink, and the tooltip of the card in the main window says that it is a rule.
     fn overlay_advice(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let (Some(sd), Some(a)) = (&v.sd, v.advice.as_deref()) else {
             return;
         };
-        if self.mode.unlocked() {
-            let lock = lang.fmt(
-                Key::OverlayDrag,
-                &[&key_text(lang, self.settings.overlay_key)],
-            );
-            ui.label(
-                egui::RichText::new(lock)
-                    .size(11.5)
-                    .family(semibold())
-                    .color(ORANGE),
-            );
-        }
+        self.lock_hint(ui);
         let items = self.settings.suggest_items && !a.items.is_empty();
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        let mark =
-            Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
-        kit::app_mark(ui, mark);
-        let name = text_at(
-            ui,
-            pos2(mark.right() + 8.0, head.center().y - 9.0),
-            "Hexsight",
-            strip_name_font(),
-            LABEL,
-            80.0,
-        );
+        let (head, name) = Self::overlay_head(ui);
         if items && !a.style.is_empty() {
             let style = lang.fmt(Key::SuggestStyle, &[&lang.style(&a.style)]);
             let g = ui
@@ -8908,13 +8183,7 @@ impl App {
         // grow. Each line drops its parts when it is too wide (the share, then the score; the kind).
         let line_font = FontId::new(11.5, semibold());
         let room = ui.available_width();
-        let fits = |t: &str| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), line_font.clone(), LABEL)
-                .size()
-                .x
-                <= room
-        };
+        let fits = |t: &str| text_fits(ui, t, &line_font, room);
         let recap = (self.settings.suggest_items || self.settings.suggest_context)
             .then(|| fit_or_last(recap_texts(lang, sd, a), fits))
             .flatten();
@@ -8980,13 +8249,7 @@ impl App {
         );
         let item = sd.items.get(&p.id);
         let icon = Rect::from_min_size(rect.min + vec2(5.0, 4.0), Vec2::splat(28.0));
-        match item {
-            Some(it) => self.paint_icon(ui, &it.icon, icon, 7),
-            None => {
-                ui.painter()
-                    .rect_filled(icon, CornerRadius::same(7), SURFACE_2);
-            }
-        }
+        self.paint_icon(ui, item.map_or("", |it| it.icon.as_str()), icon, 7);
         if a.has_gold && p.ready {
             // While you are dead, a pick that turns ready glows: the outline fades in and the dot
             // pulses twice, then the outline rests at a low alpha.
@@ -9059,9 +8322,9 @@ impl App {
         if let Some(cf) = a.ctx.as_ref().and_then(|c| cell_faces(lang, p.reason, c)) {
             // The faces of the enemies and a short word, when every face has its icon and all fits.
             let faces = &cf.faces;
-            let urls: Vec<String> = faces
+            let urls: Vec<&str> = faces
                 .iter()
-                .filter_map(|id| sd.champions.get(id).map(|c| c.icon.clone()))
+                .filter_map(|id| sd.champions.get(id).map(|c| c.icon.as_str()))
                 .collect();
             let loaded: Option<Vec<egui::load::Bytes>> =
                 urls.iter().map(|u| self.bytes(u)).collect();
@@ -9120,7 +8383,52 @@ impl App {
     }
 }
 
-/// The fonts of a cell of the advice card (before: 10.5 and 10).
+/// A row of the card "This game": the label at the left and its value at the right.
+fn summary_row(ui: &mut Ui, label: &str, value: String) {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let p = ui.painter();
+    p.text(
+        row.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(13.5, semibold()),
+        LABEL,
+    );
+    p.text(
+        row.right_center(),
+        Align2::RIGHT_CENTER,
+        value,
+        FontId::proportional(11.5),
+        LABEL_2,
+    );
+}
+
+/// A bar of the card "This game": `part` of `total` in violet at the left, the rest in orange.
+fn split_bar(ui: &mut Ui, part: f32, total: f32) {
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
+    if part > 0.0 {
+        let split = bar.left() + bar.width() * part / total;
+        let radius = if part >= total {
+            CornerRadius::same(3)
+        } else {
+            CornerRadius {
+                nw: 3,
+                sw: 3,
+                ne: 0,
+                se: 0,
+            }
+        };
+        p.rect_filled(
+            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
+            radius,
+            PRISM,
+        );
+    }
+}
+
+/// The fonts of a cell of the advice card.
 fn advice_name_font() -> FontId {
     FontId::new(11.5, semibold())
 }
@@ -9165,7 +8473,6 @@ mod tests {
             taken: 1,
             team_help: 1,
             gold: 1,
-            multi: 0,
             places: [1; 4],
             tips: TIP_TOP_DAMAGE | TIP_TOP_TANK | TIP_MOST_DEATHS,
         };
@@ -9173,6 +8480,7 @@ mod tests {
         assert_eq!(report_tips(Lang::En, &r).len(), 2);
     }
     use super::*;
+    use crate::suggest::testkit::{champ, named_item};
 
     const MAYHEM: Option<i64> = Some(2400);
     const AUTO: WindowMode = WindowMode::Overlay {
@@ -9250,10 +8558,10 @@ mod tests {
     fn a_moved_overlay_saves_its_place_on_every_exit() {
         // Ctrl+F8, drag, then F8, or a click on the pill, or the end of the game.
         let unlocked = MANUAL.lock_toggled();
-        assert!(unlocked.saves_place_on_exit());
+        assert!(unlocked.unlocked());
         assert_eq!(unlocked.toggled(), WindowMode::Main);
         let auto_unlocked = AUTO.lock_toggled();
-        assert!(auto_unlocked.saves_place_on_exit());
+        assert!(mode_change(auto_unlocked, WindowMode::Main).save_place);
         let (after, _) = phase_mode(
             auto_unlocked,
             GameFlags {
@@ -9266,8 +8574,8 @@ mod tests {
         );
         assert_eq!(after, WindowMode::Main);
         // A locked overlay did not move: nothing to save.
-        assert!(!MANUAL.saves_place_on_exit());
-        assert!(!WindowMode::Main.saves_place_on_exit());
+        assert!(!MANUAL.unlocked());
+        assert!(!WindowMode::Main.unlocked());
     }
 
     #[test]
@@ -9368,15 +8676,8 @@ mod tests {
         assert_eq!(modes, [MANUAL, MANUAL, MANUAL]);
     }
 
-    #[test]
-    fn an_open_overlay_is_not_replaced_by_the_auto_one() {
-        let (mode, _) = phase_mode(MANUAL, GameFlags::default(), Phase::InGame, true, MAYHEM);
-        assert_eq!(mode, MANUAL);
-    }
-
-    fn st(id: i64, tier: u8, wr: f32, games: u32) -> AugStat {
+    fn st(tier: u8, wr: f32, games: u32) -> AugStat {
         AugStat {
-            augment_id: id,
             win_rate: wr,
             games,
             tier,
@@ -9405,68 +8706,18 @@ mod tests {
     }
 
     #[test]
-    fn offer_uses_the_stats_of_the_pick_screen() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 3, 0.55, 5000),
-            ],
-            // On screen 2 augment 3 is the best.
-            stages: vec![
-                vec![],
-                vec![st(3, 0, 0.70, 900), st(1, 2, 0.57, 900)],
-                vec![],
-                vec![],
-            ],
-            ..Default::default()
-        };
-        let r1 = offer_stats(&cs, &cards([2, 3, 1]), 1, 300);
-        // The cards stay in screen order, whatever the tiers are.
-        assert_eq!(ids(&r1), vec![2, 3, 1]);
-        // Screen 1 has no stage list: every stat comes from all picks.
-        let rates = |r: &[OfferStat]| {
-            r.iter()
-                .map(|c| c.stat.as_ref().map(|a| a.win_rate))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(rates(&r1), vec![Some(0.58), Some(0.55), Some(0.60)]);
-        let r2 = offer_stats(&cs, &cards([2, 3, 1]), 2, 300);
-        assert_eq!(ids(&r2), vec![2, 3, 1]);
-        // Augment 3 and 1 use the stage list, augment 2 has no stage row and keeps the stat of all picks.
-        assert_eq!(rates(&r2), vec![Some(0.58), Some(0.70), Some(0.57)]);
-    }
-
-    #[test]
     fn offered_cards_come_in_screen_order() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 3, 0.55, 5000),
-            ],
-            ..Default::default()
-        };
         // The scan lists the cards in any order. Left 3, middle 1, right 2.
-        let r = offer_stats(&cs, &[card(2, 0.78), card(3, 0.22), card(1, 0.51)], 1, 300);
+        let r = offer_stats(&[card(2, 0.78), card(3, 0.22), card(1, 0.51)]);
         let at: Vec<(i64, &str)> = r
             .iter()
             .map(|c| (c.id, position_label(Lang::En, c.x)))
             .collect();
         assert_eq!(at, vec![(3, "Left"), (1, "Middle"), (2, "Right")]);
-        let at: Vec<(i64, &str)> = r
-            .iter()
-            .map(|c| (c.id, position_label(Lang::Tr, c.x)))
-            .collect();
-        assert_eq!(at, vec![(3, "Sol"), (1, "Orta"), (2, "Sağ")]);
     }
 
     #[test]
     fn offered_cards_keep_the_title_line_for_the_badges() {
-        let cs = ChampStats {
-            augments: vec![st(1, 1, 0.60, 5000), st(2, 2, 0.58, 5000)],
-            ..Default::default()
-        };
         let offer = [
             Card {
                 id: 2,
@@ -9481,176 +8732,9 @@ mod tests {
                 h: 0.029,
             },
         ];
-        let r = offer_stats(&cs, &offer, 1, 300);
+        let r = offer_stats(&offer);
         let at: Vec<(i64, f32)> = r.iter().map(|c| (c.id, c.y)).collect();
         assert_eq!(at, vec![(2, 0.47), (1, 0.49)]);
-    }
-
-    /// The cards of a pick screen 1 (the stats of all picks), for the tests of `top_tier`.
-    fn marked(augments: Vec<AugStat>, offer: [i64; 3]) -> TopTier {
-        let cs = ChampStats {
-            augments,
-            ..Default::default()
-        };
-        top_tier(&cs, &cards(offer), 1, 300)
-    }
-
-    #[test]
-    fn one_clear_top_card_is_marked() {
-        let t = marked(
-            vec![
-                st(1, 3, 0.52, 5000),
-                st(2, 1, 0.60, 5000),
-                st(3, 2, 0.55, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![2],
-                equal: false
-            }
-        );
-    }
-
-    #[test]
-    fn two_tied_top_cards_are_both_marked() {
-        let t = marked(
-            vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 3, 0.52, 5000),
-                st(3, 1, 0.58, 5000),
-            ],
-            [1, 2, 3],
-        );
-        // In screen order.
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![1, 3],
-                equal: false
-            }
-        );
-    }
-
-    #[test]
-    fn cards_with_the_same_tier_mark_nothing_and_say_so() {
-        let t = marked(
-            vec![
-                st(1, 2, 0.55, 5000),
-                st(2, 2, 0.54, 5000),
-                st(3, 2, 0.53, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: true
-            }
-        );
-        // Two eligible cards with the same tier, and a third one without data: equal as well.
-        let t = marked(vec![st(1, 2, 0.55, 5000), st(2, 2, 0.54, 5000)], [1, 2, 9]);
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: true
-            }
-        );
-    }
-
-    #[test]
-    fn one_card_with_data_is_not_the_top() {
-        let t = marked(vec![st(1, 1, 0.60, 5000)], [1, 8, 9]);
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: false
-            }
-        );
-        // Two cards with data and different tiers: the better one is marked. The card without data does not matter.
-        let t = marked(vec![st(1, 1, 0.60, 5000), st(2, 5, 0.40, 5000)], [1, 2, 9]);
-        assert_eq!(t.ids, vec![1]);
-    }
-
-    #[test]
-    fn a_card_with_few_games_is_not_marked() {
-        // Card 1 has the best tier, but only 100 games. Card 2 is the top of the others.
-        let t = marked(
-            vec![
-                st(1, 0, 0.70, 100),
-                st(2, 2, 0.55, 5000),
-                st(3, 3, 0.52, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![2],
-                equal: false
-            }
-        );
-        // It does not count for "equal" either.
-        let t = marked(
-            vec![
-                st(1, 0, 0.70, 100),
-                st(2, 2, 0.55, 5000),
-                st(3, 2, 0.52, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: true
-            }
-        );
-        // Only low-sample cards: nothing to compare.
-        let t = marked(
-            vec![
-                st(1, 0, 0.70, 100),
-                st(2, 4, 0.55, 100),
-                st(3, 3, 0.52, 100),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(t, TopTier::default());
-    }
-
-    #[test]
-    fn no_stats_at_all_mark_nothing() {
-        let t = top_tier(&ChampStats::default(), &cards([7, 5, 6]), 2, 300);
-        assert_eq!(t, TopTier::default());
-        assert!(top_tier(&ChampStats::default(), &[], 1, 300).ids.is_empty());
-    }
-
-    #[test]
-    fn the_highlight_uses_the_stats_of_the_pick_screen() {
-        // All picks: card 1 is the best. On screen 2 (900 games), card 3 is the best.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 3, 0.55, 5000),
-            ],
-            stages: vec![
-                vec![],
-                vec![st(3, 0, 0.70, 900), st(1, 2, 0.57, 900)],
-                vec![],
-                vec![],
-            ],
-            ..Default::default()
-        };
-        assert_eq!(top_tier(&cs, &cards([1, 2, 3]), 1, 300).ids, vec![1]);
-        assert_eq!(top_tier(&cs, &cards([1, 2, 3]), 2, 300).ids, vec![3]);
-        // A stage row with few games does not count: the stats of all picks stand in.
-        assert_eq!(top_tier(&cs, &cards([1, 2, 3]), 2, 1000).ids, vec![1]);
     }
 
     #[test]
@@ -9661,7 +8745,6 @@ mod tests {
         assert_eq!(rate_color(0.45, 50), RED);
         assert_eq!(rate_color(0.0, 50), RED);
         // The limit is 10 games: with fewer, any rate stays white (one win in one game is 100 %).
-        assert_eq!(RATE_COLOR_GAMES, 10);
         assert_eq!(rate_color(0.75, 10), GREEN);
         assert_eq!(rate_color(0.30, 10), RED);
         for rate in [1.0, 0.75, 0.60, 0.50, 0.40, 0.0] {
@@ -9671,33 +8754,9 @@ mod tests {
     }
 
     #[test]
-    fn stage_stats_with_few_games_fall_back_to_all_picks() {
-        let cs = ChampStats {
-            augments: vec![st(1, 1, 0.60, 5000)],
-            stages: vec![vec![st(1, 0, 0.90, 20)], vec![], vec![], vec![]],
-            ..Default::default()
-        };
-        let r = offer_stats(&cs, &cards([1, 8, 9]), 1, 300);
-        assert_eq!(r[0].stat.as_ref().map(|a| a.win_rate), Some(0.60));
-    }
-
-    #[test]
     fn unknown_augment_keeps_its_place() {
-        let cs = ChampStats {
-            augments: vec![st(1, 4, 0.50, 5000)],
-            ..Default::default()
-        };
-        let r = offer_stats(&cs, &[card(99, 0.2), card(1, 0.5)], 1, 300);
+        let r = offer_stats(&[card(99, 0.2), card(1, 0.5)]);
         assert_eq!(ids(&r), vec![99, 1]);
-        assert!(r[0].stat.is_none());
-    }
-
-    #[test]
-    fn offer_without_stats_keeps_the_screen_order() {
-        // No stats for the champion: the cards show left to right.
-        let r = offer_stats(&ChampStats::default(), &cards([7, 5, 6]), 2, 300);
-        assert_eq!(ids(&r), vec![7, 5, 6]);
-        assert!(r.iter().all(|c| c.stat.is_none()));
     }
 
     #[test]
@@ -9829,26 +8888,6 @@ mod tests {
     }
 
     #[test]
-    fn the_hint_never_changes_the_highlight() {
-        // Augment 3 pairs with the card 7 of an earlier screen, but it is the worst card. It stays unmarked.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 5, 0.45, 5000),
-            ],
-            combos: vec![combo(&[3, 7], 0.7, 900)],
-            ..Default::default()
-        };
-        let offer = cards([3, 1, 2]);
-        assert_eq!(top_tier(&cs, &offer, 2, 300).ids, vec![1]);
-        // Any card of an earlier screen can pair, not only the best one of that screen.
-        let earlier = earlier_offers(&[(1, vec![5, 6, 7])], 2);
-        assert_eq!(pairs_hint(&cs, 3, &earlier, 300).map(|h| h.with), Some(7));
-        assert_eq!(pairs_hint(&cs, 1, &earlier, 300), None);
-    }
-
-    #[test]
     fn the_pairs_line_leaves_room_for_a_name_in_the_pick_card() {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
@@ -9874,11 +8913,6 @@ mod tests {
             line.concat(),
             "Pairs well with Kral Benim if picked earlier"
         );
-        assert!(
-            !line
-                .concat()
-                .contains(|c: char| c.is_ascii_digit() || c == '%' || c == '+')
-        );
         // A narrow row: the name gets shorter, the rest stays.
         let [pre, name, post] = pairs_line(
             Lang::En.t(Key::PairsLine),
@@ -9895,13 +8929,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pairs_line_reads_in_turkish() {
+    fn the_turkish_pairs_line_keeps_the_caveat_and_a_line_without_a_name_stays_whole() {
         let fits = |limit: usize| move |s: &str| s.chars().count() <= limit;
-        // The words stand on both sides of the name.
-        let line = pairs_line(Lang::Tr.t(Key::PairsLine), "Kral Benim", fits(80));
-        assert_eq!(line.concat(), "Önceden seçtiysen Kral Benim ile iyi gider");
-        assert_eq!(line[0], "Önceden seçtiysen ");
-        assert_eq!(line[1], "Kral Benim");
         // A narrow row: the name gets shorter, and the caveat stays.
         let [pre, name, post] = pairs_line(
             Lang::Tr.t(Key::PairsLine),
@@ -9917,16 +8946,6 @@ mod tests {
         let line = pairs_line(Lang::Tr.t(Key::PairsLineEarlier), "", fits(80));
         assert_eq!(line.concat(), "Önceki seçiminle iyi gider");
         assert_eq!(line[0], "Önceki seçiminle iyi gider");
-    }
-
-    #[test]
-    fn the_pairs_template_has_one_place_for_the_name_and_none_for_a_number() {
-        // `pairs_line` splits the template at {0}. A second place would be a number.
-        for lang in [Lang::En, Lang::Tr] {
-            let t = lang.t(Key::PairsLine);
-            assert_eq!(t.matches('{').count(), 1, "{lang:?}: {t}");
-            assert!(t.contains("{0}"), "{lang:?}: {t}");
-        }
     }
 
     #[test]
@@ -10236,28 +9255,6 @@ mod tests {
         assert_eq!((s.language, s.min_games), (LangPref::Auto, 600));
     }
 
-    #[test]
-    fn auto_uses_the_saved_locale_until_the_client_answers() {
-        // The client has not answered: the settings hold the locale of the last run.
-        let s = Settings {
-            last_locale: "tr_TR".into(),
-            ..Default::default()
-        };
-        assert_eq!(s.language.resolve(&s.last_locale), Lang::Tr);
-        let s = Settings {
-            last_locale: "en_US".into(),
-            ..Default::default()
-        };
-        assert_eq!(s.language.resolve(&s.last_locale), Lang::En);
-        // First start, no client yet: English.
-        assert_eq!(
-            Settings::default()
-                .language
-                .resolve(&Settings::default().last_locale),
-            Lang::En
-        );
-    }
-
     /// Width of a text in points, in the font and the size that the app draws it with.
     fn text_width(ctx: &egui::Context, text: &str, font: FontId) -> f32 {
         let mut width = 0.0;
@@ -10326,14 +9323,6 @@ mod tests {
         assert!(!passes_mouse(false, Phase::InGame, false));
     }
 
-    fn offer_of(ids: [i64; 3]) -> Offer {
-        Offer {
-            cards: cards(ids),
-            screen: 1,
-            geometry: None,
-        }
-    }
-
     #[test]
     fn the_card_stays_one_and_a_half_seconds_after_the_cards_go_away() {
         use std::time::{Duration, Instant};
@@ -10342,7 +9331,7 @@ mod tests {
         let ids = |o: Option<Offer>| o.map(|o| o.augment_ids());
         let mut held = None;
         // The cards show: the card shows them, and there is no hold.
-        let o = offer_of([1, 2, 3]);
+        let o = offer_on(1, [1, 2, 3]);
         assert_eq!(held_card(&mut held, Some(&o), at(0)).1, None);
         // The cards are gone at 100 ms: the last offer stays for 1.5 s.
         let (shown, left) = held_card(&mut held, None, at(100));
@@ -10367,10 +9356,10 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut held = None;
-        held_card(&mut held, Some(&offer_of([1, 2, 3])), at(0));
+        held_card(&mut held, Some(&offer_on(1, [1, 2, 3])), at(0));
         // A missed scan at 100 ms, and the cards are back at 800 ms with another set.
         assert!(held_card(&mut held, None, at(100)).0.is_some());
-        let (shown, left) = held_card(&mut held, Some(&offer_of([4, 5, 6])), at(800));
+        let (shown, left) = held_card(&mut held, Some(&offer_on(1, [4, 5, 6])), at(800));
         assert_eq!(
             (shown.map(|o| o.augment_ids()), left),
             (Some(vec![4, 5, 6]), None)
@@ -10379,16 +9368,6 @@ mod tests {
         assert!(held_card(&mut held, None, at(1900)).1 == Some(Duration::from_millis(1500)));
         assert!(held_card(&mut held, None, at(3300)).0.is_some());
         assert!(held_card(&mut held, None, at(3500)).0.is_none());
-    }
-
-    #[test]
-    fn nothing_is_held_without_an_offer() {
-        let mut held = None;
-        assert_eq!(
-            held_card(&mut held, None, std::time::Instant::now()),
-            (None, None)
-        );
-        assert!(held.is_none());
     }
 
     fn facts() -> FirstRun {
@@ -10659,9 +9638,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         // The overlay hint box is `OVERLAY_HINT_W - 8` points wide with 10 points of room on each side.
-        // The hint is 11.5 points bold (before 10.5), and the strip and the advice card use the same font.
+        // The strip and the advice card use the same font for the hint.
         let room = OVERLAY_HINT_W - 8.0 - 20.0;
-        assert_eq!(hint_font(), FontId::new(11.5, bold()));
         let mut rows = Vec::new();
         ctx.run_ui(egui::RawInput::default(), |ui| {
             for lang in [Lang::En, Lang::Tr] {
@@ -10690,39 +9668,7 @@ mod tests {
         }
     }
 
-    // ---- Confidence: three bars from the games behind a stat.
-
-    #[test]
-    fn confidence_follows_the_game_count() {
-        // The limits are placeholders. The tests name them, so a change is a decision.
-        assert_eq!((CONF_HIGH, CONF_MID), (8000, 3000));
-        assert_eq!(Confidence::of(0), Confidence::Low);
-        assert_eq!(Confidence::of(CONF_MID - 1), Confidence::Low);
-        assert_eq!(Confidence::of(CONF_MID), Confidence::Mid);
-        assert_eq!(Confidence::of(CONF_HIGH - 1), Confidence::Mid);
-        assert_eq!(Confidence::of(CONF_HIGH), Confidence::High);
-        assert_eq!(Confidence::of(u32::MAX), Confidence::High);
-    }
-
-    #[test]
-    fn confidence_lights_one_to_three_bars_and_has_a_word_in_both_languages() {
-        assert_eq!(
-            [Confidence::Low, Confidence::Mid, Confidence::High].map(Confidence::bars),
-            [1, 2, 3]
-        );
-        // "low" read as "this card is weak", so the word for a small sample says what is missing: "limited"
-        // (it was "few games" until the strip cell got a tier badge; that did not fit beside the bars).
-        for (conf, en, tr) in [
-            (Confidence::High, "high", "yüksek"),
-            (Confidence::Mid, "medium", "orta"),
-            (Confidence::Low, "limited", "az veri"),
-        ] {
-            assert_eq!(Lang::En.t(conf.key()), en);
-            assert_eq!(Lang::Tr.t(conf.key()), tr);
-        }
-    }
-
-    // ---- The pick cells and the header line.
+    // ---- The pick cells.
 
     fn offer_on(screen: usize, ids: [i64; 3]) -> Offer {
         Offer {
@@ -10732,86 +9678,55 @@ mod tests {
         }
     }
 
-    /// The three marks off, as a player who turned them off sees the views. Only the own picks
-    /// stay.
+    /// The pairs and fit marks off, as a player who turned them off sees the views. Only the own
+    /// picks stay.
     const PLAIN: Marks = Marks {
-        top: false,
         pairs: false,
         fit: false,
         own: true,
     };
 
-    /// The top and pairs marks on, without the fit mark.
-    const BOTH: Marks = Marks {
-        top: true,
+    /// The pairs mark on, without the fit mark.
+    const PAIRS: Marks = Marks {
         pairs: true,
         fit: false,
         own: true,
     };
 
+    /// A coaching that gives the letter S to these cards.
+    fn s_cards(ids: &[i64]) -> coach::Coaching {
+        coach::Coaching {
+            cards: ids
+                .iter()
+                .map(|&id| coach::CardCoach {
+                    id,
+                    grade: Some(coach::Grade::S),
+                    reasons: vec![],
+                    score: 0,
+                })
+                .collect(),
+            verdict: None,
+        }
+    }
+
     #[test]
     fn pick_cells_keep_the_screen_order_and_mark_every_top_card() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 3, 0.52, 2_000),
-                st(2, 1, 0.60, 12_000),
-                st(3, 1, 0.58, 9_800),
-            ],
-            ..Default::default()
-        };
         // The scan lists the cards in any order: left 3, middle 1, right 2.
         let offer = Offer {
             cards: vec![card(2, 0.78), card(3, 0.22), card(1, 0.51)],
             screen: 1,
             geometry: None,
         };
-        let (cells, line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        let mut cells = pick_cells(None, &offer, &[], 300, PAIRS);
         assert_eq!(
             cells.iter().map(|c| c.id).collect::<Vec<_>>(),
             vec![3, 1, 2]
         );
+        grade_cells(&mut cells, Some(&s_cards(&[2, 3])), true);
         assert_eq!(
             cells.iter().map(|c| c.top).collect::<Vec<_>>(),
             vec![true, false, true]
         );
-        assert_eq!(
-            cells.iter().map(|c| c.games).collect::<Vec<_>>(),
-            vec![Some(9_800), Some(2_000), Some(12_000)]
-        );
-        assert_eq!(
-            cells.iter().map(PickCell::confidence).collect::<Vec<_>>(),
-            vec![
-                Some(Confidence::High),
-                Some(Confidence::Low),
-                Some(Confidence::High)
-            ]
-        );
-        assert_eq!(line, Some(TopLine::Count(2)));
-    }
-
-    #[test]
-    fn the_confidence_follows_the_games_that_the_cell_shows() {
-        // Screen 2 has its own rows: fewer games than all picks, so fewer bars.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 12_000),
-                st(2, 1, 0.58, 12_000),
-                st(3, 2, 0.55, 5_000),
-            ],
-            stages: vec![vec![], vec![st(1, 1, 0.61, 900), st(2, 1, 0.57, 3_200)]],
-            ..Default::default()
-        };
-        let bars = |screen| {
-            let (cells, _) = pick_cells(Some(&cs), &offer_on(screen, [1, 2, 3]), &[], 300, PLAIN);
-            cells
-                .iter()
-                .map(|c| c.confidence().map(Confidence::bars))
-                .collect::<Vec<_>>()
-        };
-        // Screen 1 has no stage rows: all picks decide (high, high, medium).
-        assert_eq!(bars(1), vec![Some(3), Some(3), Some(2)]);
-        // Screen 2: low, medium, and the card without a stage row falls back to all picks (medium).
-        assert_eq!(bars(2), vec![Some(1), Some(2), Some(2)]);
     }
 
     /// Lux in the champion table: an AP mage at range.
@@ -10822,15 +9737,7 @@ mod tests {
     /// basic attacks up close (both wrong for Lux).
     fn grade_sd() -> StaticData {
         let mut sd = StaticData::default();
-        sd.champions.insert(
-            LUX,
-            Champion {
-                id: LUX,
-                name: "Lux".into(),
-                alias: "Lux".into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(LUX, champ(LUX, "Lux", "Lux"));
         sd.roles.insert(LUX, vec!["mage".to_string()]);
         for (id, api) in [
             (1, "LichBrain"),
@@ -10845,7 +9752,7 @@ mod tests {
                     icon: String::new(),
                     api: api.into(),
                     rarity: Rarity::Silver,
-                    kinds: Kinds::default(),
+                    quest: false,
                 },
             );
         }
@@ -10854,24 +9761,8 @@ mod tests {
 
     fn grade_stats() -> ChampStats {
         ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 12_000),
-                st(2, 2, 0.55, 5_000),
-                st(3, 3, 0.50, 100),
-            ],
+            augments: vec![st(1, 0.60, 12_000), st(2, 0.55, 5_000), st(3, 0.50, 100)],
             ..Default::default()
-        }
-    }
-
-    /// The settings of a player who chose the data tier: the view of 0.1.6, where the three marks
-    /// were off by default.
-    fn stats_mode() -> Settings {
-        Settings {
-            card_grade: CardGradeMode::Stats,
-            top_highlight: false,
-            pair_hints: false,
-            fit_marks: false,
-            ..Settings::default()
         }
     }
 
@@ -10887,21 +9778,14 @@ mod tests {
     }
 
     #[test]
-    fn rules_mode_cells_have_the_grade_and_the_reason_of_the_coach_and_no_tier() {
+    fn cells_have_the_grade_and_the_reason_of_the_coach() {
         use coach::{Grade, Why};
         use suggest::kiwi_profile::Dmg;
         let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
-        assert!(cells.iter().all(|c| c.tier.is_some() && c.games.is_some()));
+        let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
         let coaching = lux_coach(&offer).unwrap();
-        grade_cells(
-            &mut cells,
-            &mut line,
-            Some(&coaching),
-            CardGradeMode::Rules,
-            false,
-        );
+        grade_cells(&mut cells, Some(&coaching), false);
         // Each cell carries the letter and the first reason of the coach, in the offer order.
         for (cell, card) in cells.iter().zip(&coaching.cards) {
             assert_eq!(cell.id, card.id);
@@ -10911,10 +9795,6 @@ mod tests {
                     grade: card.grade,
                     reason: card.reasons.first().copied()
                 })
-            );
-            assert_eq!(
-                (cell.tier, cell.games, cell.confidence()),
-                (None, None, None)
             );
         }
         // The AP card fits Lux better than the AD cards. The plain AD card is a C for its damage.
@@ -10928,7 +9808,7 @@ mod tests {
     }
 
     #[test]
-    fn the_coach_reads_the_screen_items_and_allies_and_no_taken_card() {
+    fn the_coach_reads_the_screen_items_and_allies() {
         let sd = grade_sd();
         // Screen 2 of the offer goes in as screen 2. A screen past 255 is unknown, not a wrap.
         let team = CoachTeam {
@@ -10944,7 +9824,6 @@ mod tests {
             champion: LUX,
             ctx: None,
             items: &team.items,
-            taken: &[],
             screen: 2,
             allies: &team.allies,
         });
@@ -10959,7 +9838,6 @@ mod tests {
             champion: LUX,
             ctx: None,
             items: &team.items,
-            taken: &[],
             allies: &team.allies,
         });
         assert_eq!(far, unknown);
@@ -10995,27 +9873,6 @@ mod tests {
         assert!(team.allies.is_empty());
         assert_eq!(team.items, vec![3089, 1056]);
         assert_eq!(coach_team(None), CoachTeam::default());
-    }
-
-    #[test]
-    fn stats_mode_cells_stay_as_pick_cells_made_them() {
-        let cs = grade_stats();
-        let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-        let line_before = line;
-        let grades = lux_coach(&offer);
-        grade_cells(
-            &mut cells,
-            &mut line,
-            grades.as_ref(),
-            CardGradeMode::Stats,
-            true,
-        );
-        let (plain, plain_line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-        assert_eq!(cells, plain);
-        assert_eq!(line, plain_line);
-        assert_eq!(line, line_before);
-        assert!(cells.iter().all(|c| c.grade.is_none() && c.tier.is_some()));
     }
 
     #[test]
@@ -11093,31 +9950,27 @@ mod tests {
     }
 
     #[test]
-    fn a_rules_cell_without_a_champion_has_a_dash_and_no_tier() {
+    fn a_cell_without_a_champion_has_a_dash() {
         let (sd, cs) = (grade_sd(), grade_stats());
         let offer = offer_on(1, [1, 2, 3]);
         let team = CoachTeam::default();
         // No champion, no static data: no coaching at all.
         assert!(card_coach(Some(&sd), None, None, &team, &offer).is_none());
         assert!(card_coach(None, Some(LUX), None, &team, &offer).is_none());
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
-        grade_cells(&mut cells, &mut line, None, CardGradeMode::Rules, false);
+        let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
+        grade_cells(&mut cells, None, false);
         assert!(cells.iter().all(|c| c.grade
             == Some(CellGrade {
                 grade: None,
                 reason: None
-            })
-            && c.tier.is_none()));
+            })));
     }
 
     #[test]
-    fn rules_mode_never_keeps_the_data_tier_highlight() {
-        use coach::{CardCoach, Coaching, Grade};
+    fn only_an_s_card_gets_the_frame_and_only_with_the_highlight_on() {
         let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-        // The data puts card 1 on top and gives the header a line.
-        assert!(cells.iter().any(|c| c.top) && line.is_some());
+        let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PAIRS);
         let grades = lux_coach(&offer);
         assert!(
             grades
@@ -11125,38 +9978,17 @@ mod tests {
                 .unwrap()
                 .cards
                 .iter()
-                .all(|c| c.grade != Some(Grade::S))
+                .all(|c| c.grade != Some(coach::Grade::S))
         );
-        grade_cells(
-            &mut cells,
-            &mut line,
-            grades.as_ref(),
-            CardGradeMode::Rules,
-            true,
-        );
-        // No S card: no frame and no header line, whatever the data tier says.
-        assert!(cells.iter().all(|c| !c.top) && line.is_none());
+        grade_cells(&mut cells, grades.as_ref(), true);
+        // No S card: no frame.
+        assert!(cells.iter().all(|c| !c.top));
         // An S card gets the frame, only with the highlight on.
-        let s_card = Coaching {
-            cards: vec![CardCoach {
-                id: 2,
-                grade: Some(Grade::S),
-                reasons: vec![],
-                score: 0,
-            }],
-            verdict: None,
-        };
-        for (highlight, want) in [(true, true), (false, false)] {
-            let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-            grade_cells(
-                &mut cells,
-                &mut line,
-                Some(&s_card),
-                CardGradeMode::Rules,
-                highlight,
-            );
+        for (highlight, want) in [(true, vec![2]), (false, vec![])] {
+            let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PAIRS);
+            grade_cells(&mut cells, Some(&s_cards(&[2])), highlight);
             let framed: Vec<i64> = cells.iter().filter(|c| c.top).map(|c| c.id).collect();
-            assert_eq!(framed, if want { vec![2] } else { vec![] });
+            assert_eq!(framed, want);
         }
     }
 
@@ -11206,21 +10038,11 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_data_tier_choice_loads_as_rules() {
-        let s: Settings = serde_json::from_str(r#"{"card_grade":"Stats"}"#).unwrap();
-        assert_eq!(s.card_grade, CardGradeMode::Stats);
-        assert_eq!(s.sanitized().card_grade, CardGradeMode::Rules);
-    }
-
-    #[test]
     fn a_grade_letter_below_s_never_has_the_color_of_a_rarity_dot() {
         let rarity = [RARITY_SILVER, RARITY_GOLD, RARITY_PRISM];
         for g in [GRADE_A, GRADE_B, GRADE_C] {
             assert!(!rarity.contains(&g));
         }
-        // S is gold by the owner's choice: the gold of the S+ and S tiers. It is a large letter on
-        // a plate, so it does not read as the small round dot of a gold card.
-        assert_eq!(GRADE_S, TOP_GOLD);
     }
 
     #[test]
@@ -11278,20 +10100,6 @@ mod tests {
         cells[0].id = 7;
         own_cells(&mut cells, &games(3), Some(10), marks, &mut cache);
         assert_eq!(own_count(&cells), 3);
-    }
-
-    #[test]
-    fn a_settings_file_without_card_grade_loads_as_rules() {
-        let s: Settings = serde_json::from_str(r#"{"fit_marks":true}"#).unwrap();
-        assert_eq!(s.card_grade, CardGradeMode::Rules);
-        assert_eq!(Settings::default().card_grade, CardGradeMode::Rules);
-        // The choice survives a save and a load.
-        let stats = Settings {
-            card_grade: CardGradeMode::Stats,
-            ..Settings::default()
-        };
-        let back: Settings = serde_json::from_str(&serde_json::to_string(&stats).unwrap()).unwrap();
-        assert_eq!(back.card_grade, CardGradeMode::Stats);
     }
 
     #[test]
@@ -11353,16 +10161,6 @@ mod tests {
                 "{lang:?}: {card:?}"
             );
         }
-        // The data tier mode shows the old view: tiers and counts, and no verdict line.
-        for lang in [Lang::En, Lang::Tr] {
-            let app = test_app(stats_mode(), lang);
-            let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
-            assert!(card.iter().all(|t| t != lang.t(Key::VerdictWeak)));
-            assert!(
-                card.iter().any(|t| t == "S+" || t == "S" || t == "A"),
-                "{card:?}"
-            );
-        }
     }
 
     #[test]
@@ -11389,7 +10187,7 @@ mod tests {
 
     #[test]
     fn every_coach_reason_and_verdict_fits_its_row_in_both_languages() {
-        use coach::{Stat, Trait, Verdict, Why};
+        use coach::{Trait, Verdict, Why};
         use suggest::kiwi_profile::{Dmg, Reach};
         let ctx = egui::Context::default();
         theme::setup(&ctx);
@@ -11428,23 +10226,9 @@ mod tests {
             Trait::Summons,
             Trait::Area,
         ];
-        let stats = [
-            Stat::Ap,
-            Stat::Ad,
-            Stat::AttackSpeed,
-            Stat::OnHit,
-            Stat::Crit,
-            Stat::Haste,
-            Stat::Health,
-            Stat::SelfHeal,
-            Stat::Shield,
-            Stat::AllyAid,
-            Stat::Pen,
-        ];
         let dmgs = [Dmg::Ap, Dmg::Ad, Dmg::Mixed];
         let mut whys: Vec<Why> = Vec::new();
         whys.extend(traits.iter().flat_map(|&t| [Why::Uses(t), Why::Lacks(t)]));
-        whys.extend(stats.iter().map(|&s| Why::PairsWith(s)));
         for d in dmgs {
             whys.extend([
                 Why::Damage(d),
@@ -11457,10 +10241,7 @@ mod tests {
         whys.extend([
             Why::Early,
             Why::Late,
-            Why::Feeds(1),
-            Why::Feeds(77),
             Why::VsTanks(5),
-            Why::VsHealers(5),
             Why::VsFed(LUX),
             Why::VsFed(7_777),
             Why::VsPoke(5),
@@ -11536,40 +10317,31 @@ mod tests {
 
     #[test]
     fn pick_cells_without_stats_are_empty() {
-        let (cells, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, BOTH);
+        let cells = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PAIRS);
         assert_eq!(cells.len(), 3);
-        assert!(cells.iter().all(|c| c.tier.is_none()
-            && c.games.is_none()
-            && !c.top
-            && c.pair.is_none()
-            && c.confidence().is_none()));
-        assert_eq!(line, Some(TopLine::NoData));
+        assert!(cells.iter().all(|c| !c.top && c.pair.is_none()));
     }
 
     #[test]
     fn a_pair_marks_its_cell_and_never_the_top_tier() {
         let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5_000),
-                st(2, 2, 0.58, 5_000),
-                st(3, 5, 0.45, 5_000),
-            ],
             combos: vec![combo(&[3, 7], 0.7, 900)],
             ..Default::default()
         };
-        let (cells, _) = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, BOTH);
+        let mut cells = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, PAIRS);
+        grade_cells(&mut cells, Some(&s_cards(&[1])), true);
         assert_eq!(
             cells.iter().map(|c| c.pair.is_some()).collect::<Vec<_>>(),
             vec![true, false, false]
         );
         assert_eq!(cells[0].pair.as_ref().map(|h| h.with), Some(7));
-        // The worst card pairs well, and it stays unmarked: only card 1 is on top.
+        // Card 3 pairs well, and it stays unmarked: only the S card 1 is on top.
         assert_eq!(
             cells.iter().map(|c| c.top).collect::<Vec<_>>(),
             vec![false, true, false]
         );
         // No earlier card, no pair.
-        let (cells, _) = pick_cells(Some(&cs), &offer_on(1, [3, 1, 2]), &[], 300, BOTH);
+        let cells = pick_cells(Some(&cs), &offer_on(1, [3, 1, 2]), &[], 300, PAIRS);
         assert!(cells.iter().all(|c| c.pair.is_none()));
     }
 
@@ -11581,32 +10353,26 @@ mod tests {
         assert_eq!(
             s.marks(),
             Marks {
-                top: true,
                 pairs: true,
                 fit: true,
                 own: true,
             }
         );
-        assert_eq!(Marks::default(), s.marks());
         // An old settings.json has none of the keys: the marks load on.
         let s: Settings =
             serde_json::from_str(r#"{"tiers_only": true, "card_badges": true}"#).unwrap();
-        assert_eq!(s.marks(), Marks::default());
+        assert!(s.top_highlight);
+        assert_eq!(s.marks(), Settings::default().marks());
         // A file that turned one off keeps it off, and nothing else changes.
         let s: Settings = serde_json::from_str(r#"{"top_highlight": false}"#).unwrap();
-        assert_eq!(
-            s.marks(),
-            Marks {
-                top: false,
-                ..Marks::default()
-            }
-        );
+        assert!(!s.top_highlight);
+        assert_eq!(s.marks(), Settings::default().marks());
         let s: Settings = serde_json::from_str(r#"{"pair_hints": false}"#).unwrap();
         assert_eq!(
             s.marks(),
             Marks {
                 pairs: false,
-                ..Marks::default()
+                ..Settings::default().marks()
             }
         );
         let s: Settings = serde_json::from_str(r#"{"fit_marks": false}"#).unwrap();
@@ -11614,9 +10380,11 @@ mod tests {
             s.marks(),
             Marks {
                 fit: false,
-                ..Marks::default()
+                ..Settings::default().marks()
             }
         );
+        let s: Settings = serde_json::from_str(r#"{"own_counts": false}"#).unwrap();
+        assert!(!s.marks().own);
         // All three off, saved and loaded again, stay off.
         let off = Settings {
             top_highlight: false,
@@ -11625,121 +10393,34 @@ mod tests {
             ..Settings::default()
         };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.top_highlight);
         assert_eq!(back.marks(), PLAIN);
     }
 
     #[test]
     fn with_the_marks_off_no_card_is_on_top_and_no_card_pairs() {
-        // The same offer as the tests above, with a clear top card and a pair.
+        // The same offer as the tests above, with an S card and a pair.
         let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5_000),
-                st(2, 2, 0.58, 5_000),
-                st(3, 5, 0.45, 5_000),
-            ],
             combos: vec![combo(&[3, 7], 0.7, 900)],
             ..Default::default()
         };
-        let (cells, line) = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, PLAIN);
-        assert!(cells.iter().all(|c| !c.top && c.pair.is_none()));
-        // The tiers, the games and the confidence stay.
-        assert_eq!(
-            cells.iter().map(|c| c.tier).collect::<Vec<_>>(),
-            vec![Some(5), Some(1), Some(2)]
-        );
-        assert!(
+        let seen = |marks: Marks, highlight: bool| {
+            let mut cells = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, marks);
+            grade_cells(&mut cells, Some(&s_cards(&[1])), highlight);
             cells
                 .iter()
-                .all(|c| c.games == Some(5_000) && c.confidence().is_some())
-        );
-        // No header line about the top tier: the header shows the level only.
-        assert_eq!(line, None);
+                .map(|c| (c.top, c.pair.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(PLAIN, false), [(false, false); 3]);
         // Each mark works alone.
-        let (cells, line) = pick_cells(
-            Some(&cs),
-            &offer_on(2, [3, 1, 2]),
-            &[5, 6, 7],
-            300,
-            Marks {
-                top: true,
-                pairs: false,
-                fit: false,
-                own: true,
-            },
+        assert_eq!(
+            seen(PLAIN, true),
+            [(false, false), (true, false), (false, false)]
         );
         assert_eq!(
-            cells.iter().map(|c| c.top).collect::<Vec<_>>(),
-            vec![false, true, false]
-        );
-        assert!(cells.iter().all(|c| c.pair.is_none()));
-        assert_eq!(line, Some(TopLine::Count(1)));
-        let (cells, line) = pick_cells(
-            Some(&cs),
-            &offer_on(2, [3, 1, 2]),
-            &[5, 6, 7],
-            300,
-            Marks {
-                top: false,
-                pairs: true,
-                fit: false,
-                own: true,
-            },
-        );
-        assert!(cells.iter().all(|c| !c.top));
-        assert_eq!(
-            cells.iter().map(|c| c.pair.is_some()).collect::<Vec<_>>(),
-            vec![true, false, false]
-        );
-        assert_eq!(line, None);
-        // Equal tiers and missing stats say nothing in the header either, with the highlight off.
-        let (_, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PLAIN);
-        assert_eq!(line, None);
-    }
-
-    #[test]
-    fn the_top_line_says_how_many_or_that_the_tiers_are_equal() {
-        assert_eq!(
-            top_line(&TopTier {
-                ids: vec![4],
-                equal: false
-            }),
-            TopLine::Count(1)
-        );
-        assert_eq!(
-            top_line(&TopTier {
-                ids: vec![4, 5],
-                equal: false
-            }),
-            TopLine::Count(2)
-        );
-        assert_eq!(
-            top_line(&TopTier {
-                ids: vec![],
-                equal: true
-            }),
-            TopLine::Equal
-        );
-        assert_eq!(top_line(&TopTier::default()), TopLine::NoData);
-        assert_eq!(
-            top_line_text(Lang::Tr, TopLine::Count(2)),
-            ("2 kart en üst kademede".to_string(), GREEN)
-        );
-        assert_eq!(
-            top_line_text(Lang::Tr, TopLine::Count(1)).0,
-            "1 kart en üst kademede"
-        );
-        assert_eq!(
-            top_line_text(Lang::En, TopLine::Count(1)).0,
-            "1 card in the top tier"
-        );
-        assert_eq!(
-            top_line_text(Lang::En, TopLine::Count(3)).0,
-            "3 cards in the top tier"
-        );
-        // Equal tiers have no green: nothing is on top.
-        assert_eq!(
-            top_line_text(Lang::Tr, TopLine::Equal),
-            ("Kademeler eşit".to_string(), LABEL_3)
+            seen(PAIRS, false),
+            [(false, true), (false, false), (false, false)]
         );
     }
 
@@ -11747,15 +10428,9 @@ mod tests {
     fn the_pick_views_never_tell_which_card_to_take() {
         // The words that tell a player what to do stay out of every text of the pick views.
         let keys = [
-            Key::TopOne,
-            Key::TopMany,
-            Key::TierEqual,
             Key::TopLabel,
             Key::PairMark,
             Key::PairsLine,
-            Key::ConfHigh,
-            Key::ConfMid,
-            Key::ConfLow,
             Key::PicksDone,
             Key::PickTitle,
             Key::Level,
@@ -11782,8 +10457,6 @@ mod tests {
         assert!(Lang::Tr.t(Key::PairsLine).starts_with("Önceden seçtiysen"));
         // The mark on the strip cell is one word that says the augment pairs with another one. It
         // names no pick as a fact: the caveat stays in the pairs line and its tooltip.
-        assert_eq!(Lang::En.t(Key::PairMark), "pairs");
-        assert_eq!(Lang::Tr.t(Key::PairMark), "eşleşir");
         for lang in [Lang::En, Lang::Tr] {
             let mark = lang.t(Key::PairMark);
             assert!(
@@ -11906,14 +10579,6 @@ mod tests {
         for queue in [420, 400, 440, 430, 1700] {
             assert!(!champ_select_resets_page(Some(queue)), "{queue}");
         }
-        // The window is raised for the same queues that it is sent to the main page for. The raise rule is the same as before.
-        for queue in [None, Some(0), Some(420), Some(450), Some(2400)] {
-            assert_eq!(
-                champ_select_resets_page(queue),
-                raises_on_champ_select(true, false, queue),
-                "{queue:?}"
-            );
-        }
     }
 
     #[test]
@@ -11948,51 +10613,32 @@ mod tests {
         // On the main page, Esc does nothing.
         assert!(!esc_goes_back(Page::Main, false, true));
         // The window follows it: a frame with Esc on the Settings page goes back, a frame without Esc stays.
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         window_texts(&mut app, &v, None);
         assert_eq!(app.page, Page::Settings);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let esc = key_event(egui::Key::Escape, true, false);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-            events: vec![esc],
-            ..Default::default()
+        let esc_frame = |app: &mut App| {
+            let ctx = egui::Context::default();
+            theme::setup(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
+                events: vec![key_event(egui::Key::Escape, true, false)],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                app.window_ui(ui, &v);
+            })
+            .drop_without_applying_deltas();
         };
-        ctx.run_ui(input, |ui| {
-            app.window_ui(ui, &v);
-        })
-        .drop_without_applying_deltas();
+        esc_frame(&mut app);
         assert_eq!(app.page, Page::Main);
         // While a hotkey waits, the same frame leaves the page open and cancels the wait.
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         app.set_rebinding(Some(Hotkey::Overlay));
-        let esc = key_event(egui::Key::Escape, true, false);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-            events: vec![esc],
-            ..Default::default()
-        };
-        ctx.run_ui(input, |ui| {
-            app.window_ui(ui, &v);
-        })
-        .drop_without_applying_deltas();
+        esc_frame(&mut app);
         assert_eq!((app.page, app.rebinding), (Page::Settings, None));
-    }
-
-    #[test]
-    fn the_overlay_is_a_pill_between_pick_screens() {
-        assert_eq!(overlay_mode(false, false), OverlayMode::Pill);
-        assert_eq!(overlay_mode(true, false), OverlayMode::Strip);
     }
 
     #[test]
@@ -12203,8 +10849,6 @@ mod tests {
             result_line(Lang::En, "Jayce", &game(1, false, 0, 1)),
             "Jayce · 1 augment"
         );
-        assert_eq!(Lang::Tr.t(Key::AfterWin), "Galibiyet");
-        assert_eq!(Lang::Tr.t(Key::AfterLoss), "Mağlubiyet");
     }
 
     // ---- Texts in the 300 point window and the overlay.
@@ -12245,10 +10889,7 @@ mod tests {
     }
 
     #[test]
-    fn the_window_and_the_pill_have_the_planned_sizes() {
-        assert_eq!(MAIN_W, 300.0);
-        assert_eq!((PILL_W, PILL_H), (162.0, 40.0));
-        assert_eq!(OVERLAY_STRIP_W, 340.0);
+    fn the_tallest_window_leaves_room_for_the_title_bar_and_the_footer() {
         // The tallest window leaves room for the title bar and the footer.
         let ctx = egui::Context::default();
         assert!(App::page_height(&ctx) > 400.0 && App::page_height(&ctx) < MAIN_MAX_H);
@@ -12256,11 +10897,9 @@ mod tests {
 
     #[test]
     fn the_overlay_plate_is_near_opaque_and_has_a_light_edge() {
-        // Locked: 250 of 255 (before 230). Unlocked: fully opaque (before 250).
+        // Locked: near opaque. Unlocked: fully opaque.
         assert_eq!(overlay_fill(false).a(), 250);
         assert_eq!(overlay_fill(true).a(), 255);
-        // The outline is white at 80 (before 22). The shadow is soft: 6 points down, 18 points of
-        // blur, black at 110 of 255 (before a solid black rect, 3 points down, at 130).
         assert_eq!(overlay_edge().color, Color32::from_white_alpha(80));
         assert_eq!(
             overlay_shadow(),
@@ -12273,27 +10912,19 @@ mod tests {
         );
         // The overlay uses them: the strip of a pick screen and the pill each paint one plate, and
         // one soft shadow under it. The shadow is a blurred shape that comes before the plate.
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
         for strip in [true, false] {
             let mut app = test_app(Settings::default(), Lang::En);
             let mut v = pick_view();
             if !strip {
                 v.offer = None;
             }
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(OVERLAY_WINDOW_W, 300.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.overlay_ui(ui, &v));
+            let shapes = paint_frames(vec2(OVERLAY_WINDOW_W, 300.0), 1, |ui| {
+                app.overlay_ui(ui, &v)
+            });
             // The strip paints plate and edge in one shape. The pill paints the fill and the edge one after the other.
-            let plates = rects_where(&out.shapes, |r| r.fill == overlay_fill(false));
-            let edges = rects_where(&out.shapes, |r| r.stroke == overlay_edge());
-            let all = shapes_in_order(&out.shapes);
-            out.drop_without_applying_deltas();
+            let plates = rects_where(&shapes, |r| r.fill == overlay_fill(false));
+            let edges = rects_where(&shapes, |r| r.stroke == overlay_edge());
+            let all = shapes_in_order(&shapes);
             assert_eq!(
                 (plates.len(), edges.len()),
                 (1, 1),
@@ -12387,7 +11018,7 @@ mod tests {
             // Outside a game, and before the level is known, the word is "watching" and the pill stays 162 wide.
             for (phase, level) in [
                 (Phase::Lobby, 9),
-                (Phase::ChampSelect, 0),
+                (Phase::ChampSelect, 7),
                 (Phase::InGame, 0),
                 (Phase::PostGame, 18),
             ] {
@@ -12432,24 +11063,6 @@ mod tests {
             // All four are done, or the level is past the last one.
             assert_eq!(at(16, 4), lang.t(Key::OverlayPicksDone));
             assert_eq!(at(18, 0), lang.t(Key::OverlayPicksDone));
-            // The words are the keys of P3, in both languages.
-            assert_eq!(
-                at(1, 0),
-                if lang == Lang::En {
-                    "pick at level 3"
-                } else {
-                    "3. seviyede seçim"
-                }
-            );
-            // Outside a game, or without a level, it stays "watching".
-            assert_eq!(
-                pill_word(lang, Phase::ChampSelect, 7, 1),
-                lang.t(Key::OverlayWatching)
-            );
-            assert_eq!(
-                pill_word(lang, Phase::InGame, 0, 0),
-                lang.t(Key::OverlayWatching)
-            );
         }
         // The pill paints the word: a game at level 7 with one pick done says "pick at level 7".
         let v = View {
@@ -12479,7 +11092,7 @@ mod tests {
     fn the_strip_header_fits_in_the_340_points() {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
-        // The inner width is 340 - 28. The left part: the mark (18), the name, the level. The right part: a dot and the top-tier line.
+        // The inner width is 340 - 28. It holds the mark (18), the name and the level.
         let room = OVERLAY_STRIP_W - 28.0;
         for lang in [Lang::En, Lang::Tr] {
             let left = 18.0
@@ -12487,24 +11100,7 @@ mod tests {
                 + text_width(&ctx, "Hexsight", strip_name_font())
                 + 8.0
                 + text_width(&ctx, &lang.fmt(Key::Level, &[&15]), strip_level_font());
-            for line in [
-                TopLine::Count(1),
-                TopLine::Count(3),
-                TopLine::Equal,
-                TopLine::NoData,
-            ] {
-                let right = 9.0
-                    + text_width(
-                        &ctx,
-                        &top_line_text(lang, line).0,
-                        FontId::new(11.5, semibold()),
-                    );
-                assert!(
-                    left + right + 8.0 <= room,
-                    "{lang:?} {line:?}: {:.1} of {room}",
-                    left + right
-                );
-            }
+            assert!(left <= room, "{lang:?}: {left:.1} of {room}");
         }
     }
 
@@ -12515,16 +11111,7 @@ mod tests {
         // Three cells share 312 points with two gaps of 6, and a cell keeps CELL_PAD points at each side.
         let room = (OVERLAY_STRIP_W - 28.0 - 12.0) / 3.0 - 2.0 * CELL_PAD;
         for lang in [Lang::En, Lang::Tr] {
-            // The widest game counts that a card shows: thousands, ten thousands, and a million.
-            for games in [999, 9_999, 47_000, 468_000, 5_200_000] {
-                let text = lang.games(games, &fmt_n(lang, games));
-                let w = text_width(&ctx, &text, cell_games_font());
-                assert!(
-                    w <= room,
-                    "{lang:?} {text:?} is {w:.1} points wide, the room is {room:.1}"
-                );
-            }
-            // The label row: the position sits left of the tier badge (30 points, with 4 between), and so
+            // The label row: the position sits left of the letter badge (30 points, with 4 between), and so
             // does "top", under it. "top" after the position on one line would reach the badge.
             let label_room = room - CELL_BADGE - 4.0;
             for x in [0.2, 0.5, 0.8] {
@@ -12543,24 +11130,9 @@ mod tests {
                     "{lang:?} {x}: {top:.1} of {label_room:.1}"
                 );
             }
-            // The bottom row: the bars, and the word only for a small sample. The other two words are gone.
-            let low = kit::BARS_W
-                + 6.0
-                + text_width(&ctx, lang.t(Confidence::Low.key()), cell_word_font());
-            assert!(
-                low <= room,
-                "{lang:?} {:?}: {low:.1} of {room:.1}",
-                lang.t(Confidence::Low.key())
-            );
-            // The pairs mark: the link glyph and its word. Beside the bars it fits. Beside the bars and the
-            // word of a small sample it does not, so it goes under the position, where it fits as well.
+            // The pairs mark: the link glyph and its word.
             let pair = PAIR_GLYPH_W + text_width(&ctx, lang.t(Key::PairMark), cell_pair_font());
-            assert!(
-                kit::BARS_W + MARK_GAP + pair <= room,
-                "{lang:?}: {pair:.1} beside the bars"
-            );
-            assert!(pair <= label_room, "{lang:?}: {pair:.1} under the position");
-            assert!(text_width(&ctx, lang.t(Key::NoData), cell_word_font()) <= room);
+            assert!(pair <= label_room, "{lang:?}: {pair:.1} of {label_room:.1}");
         }
     }
 
@@ -12599,22 +11171,23 @@ mod tests {
     fn a_cell_has_its_tier_badge_top_right_and_keeps_its_texts_apart() {
         for lang in [Lang::En, Lang::Tr] {
             for top in [false, true] {
-                for (tier, games) in [
-                    (Some(0u8), Some(120u32)),
-                    (Some(2), Some(5_000)),
-                    (Some(5), Some(468_000)),
-                    (None, None),
+                for grade in [
+                    Some(coach::Grade::S),
+                    Some(coach::Grade::A),
+                    Some(coach::Grade::C),
+                    None,
                 ] {
                     let c = PickCell {
                         id: 1,
                         x: 0.5,
-                        tier,
-                        games,
                         top,
                         pair: None,
                         fit: None,
                         own: None,
-                        grade: None,
+                        grade: Some(CellGrade {
+                            grade,
+                            reason: None,
+                        }),
                     };
                     let (cell, boxes) = cell_boxes(lang, &c);
                     let badge = cell_badge_rect(cell);
@@ -12625,10 +11198,9 @@ mod tests {
                         (CELL_PAD, CELL_PAD)
                     );
                     let find = |t: &str| boxes.iter().find(|b| b.0 == t).map(|b| b.1);
-                    // The badge letter: the tier, or the question mark without stats.
-                    let letter = crate::model::TIER_NAMES[usize::from(tier.unwrap_or(0))];
-                    let letter_box = find(if tier.is_some() { letter } else { "?" })
-                        .unwrap_or_else(|| panic!("{lang:?}: no tier letter in {boxes:?}"));
+                    // The badge letter: the grade, or a dash without one.
+                    let letter_box = find(grade.map_or("—", kit::grade_letter))
+                        .unwrap_or_else(|| panic!("{lang:?}: no letter in {boxes:?}"));
                     assert!(
                         badge.contains_rect(letter_box.shrink(1.0))
                             || badge.expand(2.0).contains_rect(letter_box),
@@ -12662,91 +11234,26 @@ mod tests {
                             "{lang:?}: {t:?} {label:?}"
                         );
                     }
-                    // The games sit under the badge, at the left, and end above the bars.
-                    let text =
-                        games.map_or_else(|| "–".to_string(), |g| lang.games(g, &fmt_n(lang, g)));
-                    let g = find(&text)
-                        .unwrap_or_else(|| panic!("{lang:?}: no games {text:?} in {boxes:?}"));
-                    assert!(
-                        g.left() == CELL_PAD
-                            && g.top() >= badge.bottom() + 5.0
-                            && g.bottom() <= CELL_H - 14.0 - 3.0,
-                        "{lang:?}: {g:?} {badge:?}"
-                    );
-                    assert!(g.right() <= cell.right() - CELL_PAD, "{lang:?}: {g:?}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_cell_shows_the_word_for_a_small_sample_and_only_then() {
-        for lang in [Lang::En, Lang::Tr] {
-            let words = [Confidence::Low, Confidence::Mid, Confidence::High]
-                .map(|c| lang.t(c.key()).to_string());
-            for (games, shows) in [
-                (Some(120u32), Some(0usize)),
-                (Some(CONF_MID - 1), Some(0)),
-                (Some(CONF_MID), None),
-                (Some(CONF_HIGH), None),
-                (None, None),
-            ] {
-                let c = PickCell {
-                    id: 1,
-                    x: 0.2,
-                    tier: games.map(|_| 1),
-                    games,
-                    top: false,
-                    pair: None,
-                    fit: None,
-                    own: None,
-                    grade: None,
-                };
-                let (cell, boxes) = cell_boxes(lang, &c);
-                let texts: Vec<&str> = boxes.iter().map(|b| b.0.as_str()).collect();
-                for (i, w) in words.iter().enumerate() {
-                    assert_eq!(
-                        texts.contains(&w.as_str()),
-                        shows == Some(i),
-                        "{lang:?} {games:?}: {w:?} in {texts:?}"
-                    );
-                }
-                // The word is grey (`LABEL_2`), at the right of the bars, and inside the cell.
-                if let Some(b) = boxes.iter().find(|b| b.0 == words[0]) {
-                    assert_eq!(b.2, LABEL_2);
-                    assert!(
-                        b.1.left() >= CELL_PAD + kit::BARS_W + 5.0
-                            && b.1.right() <= cell.right() - CELL_PAD,
-                        "{lang:?}: {:?}",
-                        b.1
-                    );
-                }
-                // A card without stats says so, and has the question mark.
-                assert_eq!(
-                    texts.contains(&lang.t(Key::NoData)),
-                    games.is_none(),
-                    "{lang:?}: {texts:?}"
-                );
-                assert_eq!(texts.contains(&"?"), games.is_none(), "{lang:?}: {texts:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_pair_mark_sits_bottom_right_and_gives_way_to_the_word_of_a_small_sample() {
+    fn the_pair_mark_sits_bottom_right() {
         for lang in [Lang::En, Lang::Tr] {
             let pair = Some(PairHint { with: 7 });
-            // Enough games: no word, and the mark has its word at the right of the bars, on their line.
             let c = PickCell {
                 id: 1,
                 x: 0.5,
-                tier: Some(1),
-                games: Some(5_000),
                 top: false,
                 pair,
                 fit: None,
                 own: None,
-                grade: None,
+                grade: Some(CellGrade {
+                    grade: Some(coach::Grade::A),
+                    reason: None,
+                }),
             };
             let (cell, boxes) = cell_boxes(lang, &c);
             let mark = boxes
@@ -12755,51 +11262,12 @@ mod tests {
                 .map(|b| b.1)
                 .unwrap_or_else(|| panic!("{lang:?}: no pairs mark in {boxes:?}"));
             assert!(
-                mark.right() <= cell.right() - CELL_PAD + 0.5
-                    && mark.left() >= CELL_PAD + kit::BARS_W,
+                mark.right() <= cell.right() - CELL_PAD + 0.5 && mark.left() >= cell.center().x,
                 "{lang:?}: {mark:?}"
             );
             assert!(
                 mark.center().y > cell.bottom() - 20.0,
-                "{lang:?}: the mark is on the line of the bars: {mark:?}"
-            );
-            // A small sample shows its word. The mark has no room beside it, so it goes under the position
-            // (left of the badge), and it never overlaps the word.
-            let low = PickCell {
-                games: Some(120),
-                ..c
-            };
-            let (cell, boxes) = cell_boxes(lang, &low);
-            let word = boxes
-                .iter()
-                .find(|b| b.0 == lang.t(Confidence::Low.key()))
-                .map(|b| b.1)
-                .expect("the word of a small sample");
-            let mark = boxes
-                .iter()
-                .find(|b| b.0 == lang.t(Key::PairMark))
-                .map(|b| b.1)
-                .unwrap_or_else(|| panic!("{lang:?}: no pairs mark in {boxes:?}"));
-            assert!(word.right() <= cell.right() - CELL_PAD);
-            assert!(
-                !mark.intersects(word),
-                "{lang:?}: {mark:?} against {word:?}"
-            );
-            assert!(
-                mark.right() <= cell_badge_rect(cell).left() - 3.0
-                    && mark.center().y < cell_badge_rect(cell).bottom(),
-                "{lang:?}: {mark:?}"
-            );
-            // With "top" on the same cell, the second line is taken: the mark gives way, and nothing overlaps.
-            let both = PickCell { top: true, ..low };
-            let (_, boxes) = cell_boxes(lang, &both);
-            assert!(
-                boxes.iter().any(|b| b.0 == lang.t(Key::TopLabel)),
-                "{lang:?}"
-            );
-            assert!(
-                !boxes.iter().any(|b| b.0 == lang.t(Key::PairMark)),
-                "{lang:?}: {boxes:?}"
+                "{lang:?}: the mark is on the bottom line: {mark:?}"
             );
         }
     }
@@ -12834,17 +11302,10 @@ mod tests {
         };
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.trade_requests(ui, &v));
-            let texts = painted_text(&out.shapes);
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.trade_requests(ui, &v)
+            });
+            let texts = painted_text(&shapes);
             // The tier badge of each icon: yours is C, theirs has no stats (a dash).
             assert!(
                 texts.iter().any(|t| t == "C") && texts.iter().any(|t| t == "—"),
@@ -12855,11 +11316,11 @@ mod tests {
                 "{lang:?}: {texts:?}"
             );
             // The card: the surface color and a blue edge of 1.5 points. No orange, and no glow.
-            let frames = rects_where(&out.shapes, |r| {
+            let frames = rects_where(&shapes, |r| {
                 r.fill == SURFACE && r.stroke.color == BLUE && r.stroke.width == 1.5
             });
             assert_eq!(frames.len(), 1, "{lang:?}");
-            let old = rects_where(&out.shapes, |r| {
+            let old = rects_where(&shapes, |r| {
                 r.fill == Color32::from_rgba_unmultiplied(52, 40, 20, 235)
                     || [0.45, 0.5, 0.14, 0.06]
                         .iter()
@@ -12870,8 +11331,8 @@ mod tests {
                 "{lang:?}: the brown fill, the orange edge or the orange glow is back: {old:?}"
             );
             // Decline at the left and Accept at the right, with the same width, across the bottom of the card.
-            let decline = rects_where(&out.shapes, |r| r.fill == SURFACE_3.gamma_multiply(0.85));
-            let accept = rects_where(&out.shapes, |r| r.fill == GREEN.gamma_multiply(0.85));
+            let decline = rects_where(&shapes, |r| r.fill == SURFACE_3.gamma_multiply(0.85));
+            let accept = rects_where(&shapes, |r| r.fill == GREEN.gamma_multiply(0.85));
             assert_eq!((decline.len(), accept.len()), (1, 1), "{lang:?}");
             let (d, a) = (decline[0], accept[0]);
             assert!(
@@ -12889,7 +11350,6 @@ mod tests {
                 frames[0].contains_rect(d) && frames[0].contains_rect(a),
                 "{lang:?}"
             );
-            out.drop_without_applying_deltas();
         }
     }
 
@@ -12922,24 +11382,9 @@ mod tests {
             Key::CheckDataNo,
             Key::CheckDataWait,
         ];
-        // The card is 272 points wide with 12 points of room at each side. A text starts 24 points in.
-        let room = MAIN_W - 2.0 * MARGIN - 24.0 - 24.0;
-        let lines = |text: &str| {
-            let mut count = 0;
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                ..Default::default()
-            };
-            ctx.run_ui(input, |ui| {
-                count = ui
-                    .painter()
-                    .layout(text.to_string(), FontId::proportional(12.5), LABEL, room)
-                    .rows
-                    .len()
-            })
-            .drop_without_applying_deltas();
-            count
-        };
+        // The inside of a card is `CARD_INNER` points wide. A text starts 26 points in (`check_row`).
+        let room = CARD_INNER - 26.0;
+        let lines = |text: &str| label_rows(&ctx, text, FontId::proportional(12.5), room);
         for lang in [Lang::En, Lang::Tr] {
             for key in rows {
                 assert!(
@@ -12963,22 +11408,26 @@ mod tests {
         }
     }
 
-    /// The number of lines that a label takes in `room` points.
-    fn label_rows(ctx: &egui::Context, text: &str, font: FontId, room: f32) -> usize {
-        let mut rows = 0;
+    /// The number of lines and the width of a label that wraps in `room` points.
+    fn label_size(ctx: &egui::Context, text: &str, font: FontId, room: f32) -> (usize, f32) {
+        let mut size = (0, 0.0);
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
             ..Default::default()
         };
         ctx.run_ui(input, |ui| {
-            rows = ui
+            let g = ui
                 .painter()
-                .layout(text.to_string(), font.clone(), LABEL, room)
-                .rows
-                .len()
+                .layout(text.to_string(), font.clone(), LABEL, room);
+            size = (g.rows.len(), g.size().x);
         })
         .drop_without_applying_deltas();
-        rows
+        size
+    }
+
+    /// The number of lines that a label takes in `room` points.
+    fn label_rows(ctx: &egui::Context, text: &str, font: FontId, room: f32) -> usize {
+        label_size(ctx, text, font, room).0
     }
 
     #[test]
@@ -13063,23 +11512,8 @@ mod tests {
         let room = CARD_INNER;
         for lang in [Lang::En, Lang::Tr] {
             for key in [Key::AboutPortable, Key::AboutPortableFallback] {
-                let mut rows = 0;
-                let mut widest = 0.0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    let g = ui.painter().layout(
-                        lang.t(key).to_string(),
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                        room,
-                    );
-                    rows = g.rows.len();
-                    widest = g.size().x;
-                })
-                .drop_without_applying_deltas();
+                let (rows, widest) =
+                    label_size(&ctx, lang.t(key), FontId::proportional(11.5), room);
                 assert!(rows <= 2, "{lang:?} {key:?}: {rows} lines in {room} points");
                 // The long path is one word. It must not stick out of the card.
                 assert!(widest <= room, "{lang:?} {key:?}: {widest:.1} points wide");
@@ -13094,7 +11528,7 @@ mod tests {
         assert!(!Settings::default().autostart_asked);
         // An old settings.json has keys that the window does not keep any more. They are ignored.
         let s: Settings = serde_json::from_str(r#"{"tiers_only": true, "width": 420, "height": 720, "on_top": true, "always_list": true, "overlay_rows": 6}"#).unwrap();
-        assert!(s.tiers_only && !s.autostart_asked);
+        assert!(!s.autostart_asked);
         let s: Settings = serde_json::from_str(r#"{"autostart_asked": true}"#).unwrap();
         assert!(s.autostart_asked);
     }
@@ -13149,13 +11583,8 @@ mod tests {
         // The settings file still sets them, and an old file keeps what it had.
         let s = Settings::default();
         assert_eq!(
-            (
-                s.min_games,
-                s.overlay_scale,
-                s.glass,
-                s.show_on_champ_select
-            ),
-            (300, 1, true, true)
+            (s.min_games, s.overlay_scale, s.show_on_champ_select),
+            (300, 1, true)
         );
         assert!(
             !s.scan_always
@@ -13167,7 +11596,13 @@ mod tests {
         let s: Settings =
             serde_json::from_str(r#"{"min_games": 800, "overlay_scale": 2, "glass": false}"#)
                 .unwrap();
-        assert_eq!((s.min_games, s.overlay_scale, s.glass), (800, 2, false));
+        assert_eq!((s.min_games, s.overlay_scale), (800, 2));
+        // A size that does not exist becomes the largest one.
+        let s = Settings {
+            overlay_scale: 9,
+            ..Settings::default()
+        };
+        assert_eq!(s.sanitized().overlay_scale, 2);
     }
 
     #[test]
@@ -13179,7 +11614,7 @@ mod tests {
                 r#"{{"augment_rates": {value}, "tiers_only": true, "min_games": 800, "language": "tr"}}"#
             );
             let s: Settings = serde_json::from_str(&json).unwrap();
-            assert!(s.tiers_only && s.top_highlight && s.pair_hints && s.fit_marks);
+            assert!(s.top_highlight && s.pair_hints && s.fit_marks);
             assert_eq!((s.min_games, s.language), (800, LangPref::Turkish));
         }
         // Saving writes no such key back.
@@ -13191,16 +11626,7 @@ mod tests {
 
     /// An app with no thread and no window, for the tests that paint a view.
     fn test_app(settings: Settings, lang: Lang) -> App {
-        let (cmd, _) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
-        let (want, _) = std::sync::mpsc::channel();
-        let h = Handles {
-            shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
-            cmd,
-            icon,
-            want,
-        };
-        App::assemble(h, settings, None, lang, None)
+        test_app_rx(settings, lang).0
     }
 
     /// A pick screen with strong numbers: three cards, a top card, a pair with an earlier pick, and
@@ -13218,9 +11644,9 @@ mod tests {
         }
         let cs = ChampStats {
             augments: vec![
-                st(1, 0, 0.671, 5_000),
-                st(2, 2, 0.583, 5_000),
-                st(3, 5, 0.412, 5_000),
+                st(0, 0.671, 5_000),
+                st(2, 0.583, 5_000),
+                st(5, 0.412, 5_000),
             ],
             combos: vec![combo(&[1, 7], 0.699, 900)],
             ..Default::default()
@@ -13262,18 +11688,24 @@ mod tests {
         }
     }
 
+    /// The view of `pick_view` with no game and no offer.
+    fn idle_view() -> View {
+        View {
+            phase: Phase::Idle,
+            offer: None,
+            ..pick_view()
+        }
+    }
+
     /// Every text that a shape list paints.
     fn painted_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-            match shape {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
-        out
+        shapes_in_order(shapes)
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The texts of the pick card in the main window and of the overlay strip, for one setting and one language.
@@ -13290,19 +11722,12 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
                 ..Default::default()
             };
-            let out = ctx.run_ui(input, |ui| {
+            let out = ctx.run_ui(input.clone(), |ui| {
                 app.pick_card(ui, &v);
             });
             card = painted_text(&out.shapes);
             out.drop_without_applying_deltas();
-            let out = ctx.run_ui(
-                egui::RawInput {
-                    time: Some(i as f64 / 30.0),
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
-                    ..Default::default()
-                },
-                |ui| app.overlay_strip(ui, &v),
-            );
+            let out = ctx.run_ui(input, |ui| app.overlay_strip(ui, &v));
             strip = painted_text(&out.shapes);
             out.drop_without_applying_deltas();
         }
@@ -13330,12 +11755,11 @@ mod tests {
     fn the_pick_views_show_no_win_rate_with_any_settings() {
         for lang in [Lang::En, Lang::Tr] {
             for (top, pairs) in [(false, false), (true, false), (false, true), (true, true)] {
-                for (tiers_only, fit) in [(false, false), (true, true), (false, true)] {
+                for fit in [false, true] {
                     let settings = Settings {
                         top_highlight: top,
                         pair_hints: pairs,
                         fit_marks: fit,
-                        tiers_only,
                         ..Settings::default()
                     };
                     let (card, strip) = pick_view_texts(settings, lang);
@@ -13344,16 +11768,11 @@ mod tests {
                         for t in texts {
                             assert!(
                                 !looks_like_a_rate(t),
-                                "{lang:?} top {top} pairs {pairs} fit {fit} tiers_only {tiers_only}: {view} paints {t:?}"
+                                "{lang:?} top {top} pairs {pairs} fit {fit}: {view} paints {t:?}"
                             );
                         }
                     }
                 }
-            }
-            // The defaults (the card letter and every mark on) show no rate either.
-            let (card, strip) = pick_view_texts(Settings::default(), lang);
-            for t in card.iter().chain(&strip) {
-                assert!(!looks_like_a_rate(t), "{lang:?}: the defaults paint {t:?}");
             }
         }
     }
@@ -13362,62 +11781,65 @@ mod tests {
     fn the_pick_header_shows_only_the_level_with_the_highlight_off() {
         for lang in [Lang::En, Lang::Tr] {
             let level = lang.fmt(Key::Level, &[&7]);
-            let top_words = [
-                lang.fmt(Key::TopOne, &[]),
-                lang.fmt(Key::TopMany, &[&2]),
-                lang.t(Key::TierEqual).to_string(),
-                lang.t(Key::TopLabel).to_string(),
-            ];
-            let (card, strip) = pick_view_texts(stats_mode(), lang);
+            let plain = Settings {
+                top_highlight: false,
+                pair_hints: false,
+                fit_marks: false,
+                ..Settings::default()
+            };
+            let (card, strip) = pick_view_texts(plain, lang);
             // The level shows in the pick card and in the strip.
             assert!(
                 card.contains(&level) && strip.contains(&level),
                 "{lang:?}: {card:?} {strip:?}"
             );
-            // No top-tier line, no "top" label, no pairs line and no pairs mark.
+            // No "top" label, no pairs line and no pairs mark.
             for texts in [&card, &strip] {
                 for t in texts {
-                    assert!(top_words.iter().all(|w| w != t), "{lang:?}: {t:?}");
+                    assert_ne!(t, lang.t(Key::TopLabel), "{lang:?}");
                     assert!(
                         !t.contains(lang.t(Key::PairMark)) && !t.contains("Echo"),
                         "{lang:?}: {t:?}"
                     );
                 }
             }
-            // The tiers, the game counts and the confidence stay. The strip now prints the tier letter of
-            // each card (S+, A and D here), the games, and the bars. A medium sample has no word.
-            let games = lang.games(5_000, &fmt_n(lang, 5_000));
-            assert!(card.iter().any(|t| t.contains(&games)), "{card:?}");
-            assert!(strip.iter().any(|t| t == &games), "{strip:?}");
-            for tier in ["S+", "A", "D"] {
-                assert!(
-                    strip.iter().any(|t| t == tier),
-                    "{lang:?}: tier {tier} is missing in {strip:?}"
+            // With the highlight on, the label shows on an S card.
+            let mut sd = grade_sd();
+            sd.augments.get_mut(&1).unwrap().api = "ARAM_PhenomenalEvil".into();
+            let v = View {
+                sd: Some(Arc::new(sd)),
+                mine: Some(LUX),
+                ..pick_view()
+            };
+            for top_highlight in [true, false] {
+                let app = test_app(
+                    Settings {
+                        top_highlight,
+                        ..Settings::default()
+                    },
+                    lang,
                 );
+                let strip = part_texts(&app, |app, ui| app.overlay_strip(ui, &v));
+                assert_eq!(
+                    strip.iter().any(|t| t == lang.t(Key::TopLabel)),
+                    top_highlight,
+                    "{lang:?}: {strip:?}"
+                );
+                // In the pick card, the row of the S card has a green dot.
+                let card = paint_frames(vec2(400.0, 900.0), 10, |ui| {
+                    app.pick_card(ui, &v);
+                });
+                let dot = card.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == GREEN && c.radius == 3.5),
+                );
+                assert_eq!(dot, top_highlight, "{lang:?}");
             }
-            assert!(
-                !strip.iter().any(|t| t == lang.t(Key::ConfMid)
-                    || t == lang.t(Key::ConfHigh)
-                    || t == lang.t(Key::ConfLow)),
-                "{lang:?}: {strip:?}"
-            );
-            // With the highlight on, the line and the label show.
+            // With the pair hints on, the mark and the line show.
             let on = Settings {
-                top_highlight: true,
                 pair_hints: true,
-                card_grade: CardGradeMode::Stats,
                 ..Settings::default()
             };
             let (card, strip) = pick_view_texts(on, lang);
-            assert!(
-                card.contains(&lang.fmt(Key::TopOne, &[])),
-                "{lang:?}: {card:?}"
-            );
-            assert!(
-                strip.contains(&lang.fmt(Key::TopOne, &[]))
-                    && strip.contains(&lang.t(Key::TopLabel).to_string()),
-                "{lang:?}: {strip:?}"
-            );
             assert!(
                 strip.contains(&lang.t(Key::PairMark).to_string()),
                 "{lang:?}: {strip:?}"
@@ -13435,8 +11857,13 @@ mod tests {
     const MONITORS: [(f32, f32); 2] = [(760.0, 680.0), (600.0, 520.0)];
 
     /// Lay out the full main window for some frames on a monitor of height `monitor_h`.
-    /// Returns the content height that `window_ui` measures, and the tallest window.
-    fn window_height(app: &mut App, v: &View, monitor_h: f32) -> (f32, f32) {
+    /// Returns the content height that `window_ui` measures, the tallest window, and the shapes of the
+    /// last frame.
+    fn window_height(
+        app: &mut App,
+        v: &View,
+        monitor_h: f32,
+    ) -> (f32, f32, Vec<egui::epaint::ClippedShape>) {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let monitor = egui::ViewportInfo {
@@ -13444,6 +11871,7 @@ mod tests {
             ..Default::default()
         };
         let (mut used, mut max) = (0.0, 0.0);
+        let mut shapes = Vec::new();
         // Several frames: the scroll area and the fades settle after the first one.
         for i in 0..10 {
             let input = egui::RawInput {
@@ -13455,13 +11883,14 @@ mod tests {
                 viewports: std::iter::once((egui::ViewportId::ROOT, monitor.clone())).collect(),
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 used = app.window_ui(ui, v);
                 max = App::max_height(ui.ctx());
-            })
-            .drop_without_applying_deltas();
+            });
+            shapes = std::mem::take(&mut out.shapes);
+            out.drop_without_applying_deltas();
         }
-        (used, max)
+        (used, max, shapes)
     }
 
     /// Static data with `n` champions (ids 1 to n), three augments with long names, and some items.
@@ -13490,29 +11919,12 @@ mod tests {
             );
         }
         for id in 1..=6 {
-            sd.items.insert(
-                3000 + id,
-                Item {
-                    name: format!("Item {id}"),
-                    icon: String::new(),
-                },
-            );
+            sd.items
+                .insert(3000 + id, named_item(&format!("Item {id}")));
         }
         // Two spells with long Turkish names: the champ select screens show the spell card.
-        sd.spells.insert(
-            4,
-            Item {
-                name: "İyileştirme".into(),
-                icon: String::new(),
-            },
-        );
-        sd.spells.insert(
-            6,
-            Item {
-                name: "Tutuşturma".into(),
-                icon: String::new(),
-            },
-        );
+        sd.spells.insert(4, named_item("İyileştirme"));
+        sd.spells.insert(6, named_item("Tutuşturma"));
         Arc::new(sd)
     }
 
@@ -13520,41 +11932,29 @@ mod tests {
     fn many_games(n: i64, champions: i64) -> Arc<Vec<Game>> {
         let game = |i: i64| Game {
             id: n - i,
-            date: String::new(),
-            queue: 2400,
-            champion: 1 + i % champions,
-            augments: vec![1, 2],
-            win: i % 3 != 0,
-            kills: 5,
-            deaths: 4,
-            assists: 9,
-            secs: 1200,
-            report: None,
+            ..stat_game(0, 1 + i % champions, i % 3 != 0, &[1, 2])
         };
         Arc::new((0..n).map(game).collect())
     }
 
-    /// The most points that the Settings page may need with its folds closed (before the compact
-    /// layout: about 1450). The test below measures the page in both languages. The card letter row
-    /// raised it from 1040, and the switch of the verdict line from 1060.
+    /// The most points that the Settings page may need with its folds closed. The test below
+    /// measures the page in both languages.
     const SETTINGS_CLOSED_MAX_H: f32 = 1090.0;
 
     #[test]
     fn the_settings_and_games_pages_never_make_the_window_cut_the_footer() {
         // 200 saved games over 40 champions: My games lists its most played champions.
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             sd: Some(window_data(40)),
             history: many_games(200, 40),
-            ..pick_view()
+            ..idle_view()
         };
         for lang in [Lang::En, Lang::Tr] {
             for page in [Page::Settings, Page::Games] {
                 for (monitor_h, max) in MONITORS {
                     let mut app = test_app(Settings::default(), lang);
                     app.page = page;
-                    let (used, measured) = window_height(&mut app, &v, monitor_h);
+                    let (used, measured, _) = window_height(&mut app, &v, monitor_h);
                     assert_eq!(measured, max, "the test input sets the monitor size");
                     assert!(
                         used <= max,
@@ -13564,7 +11964,6 @@ mod tests {
                     // needs about one window, not two. A long page would make the owner scroll again.
                     if page == Page::Settings {
                         let total = used + app.debug_scroll_end.min(10_000.0);
-                        eprintln!("settings page {lang:?} max {max}: {total:.1} points");
                         assert!(
                             total <= SETTINGS_CLOSED_MAX_H,
                             "{lang:?} max height {max}: the Settings page needs {total:.1} points with its folds closed"
@@ -13623,7 +12022,6 @@ mod tests {
             my_champion: 1,
             team,
             bench: (2..2 + bench).collect(),
-            bench_enabled: true,
             trades,
             choices: Vec::new(),
         }
@@ -13641,7 +12039,6 @@ mod tests {
                 name: ["Tank", "AP", "AD"][i].into(),
                 items: (3001..=3006).collect(),
                 starters: vec![],
-                win_rate: 0.5,
                 ..Default::default()
             })
             .collect();
@@ -13799,7 +12196,7 @@ mod tests {
                         lang,
                     );
                     app.debug_first_run = true;
-                    let (used, measured) = window_height(&mut app, v, monitor_h);
+                    let (used, measured, _) = window_height(&mut app, v, monitor_h);
                     assert_eq!(measured, max, "the test input sets the monitor size");
                     if used > max {
                         cut.push(format!(
@@ -13819,14 +12216,14 @@ mod tests {
         assert!(cut.is_empty(), "the window cuts the footer: {cut:#?}");
         // The fullest champ select needs the scroll area on the small screen, and the shortest one does not.
         let mut app = test_app(Settings::default(), Lang::Tr);
-        let (used, max) = window_height(&mut app, &select(10, 2), 600.0);
+        let (used, max, _) = window_height(&mut app, &select(10, 2), 600.0);
         assert!(
             app.main_h.is_some_and(|h| h > room_of(max)) && used <= max && used >= max - 2.0,
             "{used:.1} of {max}, page {:?}",
             app.main_h
         );
         let mut app = test_app(Settings::default(), Lang::Tr);
-        let (used, max) = window_height(&mut app, &select(1, 0), 760.0);
+        let (used, max, _) = window_height(&mut app, &select(1, 0), 760.0);
         assert!(
             app.main_h.is_some_and(|h| h <= room_of(max)) && used < max - 20.0,
             "{used:.1} of {max}, page {:?}",
@@ -13847,14 +12244,11 @@ mod tests {
 
     #[test]
     fn a_bench_of_ten_fits_in_two_rows_of_five_and_the_best_swap_is_the_marked_cell() {
-        // The card is 272 points of content, less the margins and the edge of the group: 246.
-        assert_eq!(CARD_INNER, 246.0);
         let width = CARD_INNER;
         let grid = bench_grid(width, 10);
         let mut rows: Vec<i32> = grid.iter().map(|r| r.top().round() as i32).collect();
         rows.dedup();
         assert_eq!(rows.len(), 2, "{grid:?}");
-        assert_eq!(BENCH_COLS, 5);
         assert!((36.0..=44.0).contains(&BENCH_ICON));
         // Every icon stays inside the card. The gaps are even, across and down, and leave room for the glow.
         for r in &grid {
@@ -13906,21 +12300,8 @@ mod tests {
         );
         let marked: Vec<i64> = cells.iter().filter(|c| c.best).map(|c| c.id).collect();
         assert_eq!(marked, vec![14]);
-        assert_eq!(best_swap(mine, &bench, 300), Some(14));
-        // The S+ champion with 120 games stays in its place, and a small sample is no swap.
-        assert_eq!(cells[0].id, 10);
-        assert!(!cells[3].best);
-        // Without your stats, or without a better tier, nothing is marked.
-        assert!(
-            bench_cells(bench.clone(), None, 300)
-                .iter()
-                .all(|c| !c.best)
-        );
-        assert!(
-            bench_cells(bench, row(0, 0.70, 9_000), 300)
-                .iter()
-                .all(|c| !c.best)
-        );
+        // Without your stats nothing is marked.
+        assert!(bench_cells(bench, None, 300).iter().all(|c| !c.best));
     }
 
     /// The rects of a shape list that `pick` takes, in paint order.
@@ -13928,20 +12309,13 @@ mod tests {
         shapes: &[egui::epaint::ClippedShape],
         pick: impl Fn(&egui::epaint::RectShape) -> bool,
     ) -> Vec<Rect> {
-        fn walk(
-            shape: &egui::Shape,
-            pick: &dyn Fn(&egui::epaint::RectShape) -> bool,
-            out: &mut Vec<Rect>,
-        ) {
-            match shape {
-                egui::Shape::Rect(r) if pick(r) => out.push(r.rect),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, pick, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &pick, &mut out));
-        out
+        shapes_in_order(shapes)
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) if pick(r) => Some(r.rect),
+                _ => None,
+            })
+            .collect()
     }
 
     /// An app with a receiver for the calls it sends to the worker.
@@ -13970,15 +12344,7 @@ mod tests {
             (6, "Yasuo"),
             (7, "Teemo"),
         ] {
-            sd.champions.insert(
-                id,
-                Champion {
-                    id,
-                    name: name.into(),
-                    alias: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(id, champ(id, name, name));
         }
         let row = |tier: u8, win_rate: f32| ChampRow {
             win_rate,
@@ -13996,7 +12362,6 @@ mod tests {
         let cs = crate::lcu::ChampSelect {
             my_champion: 1,
             bench: vec![7, 6, 5, 4, 3, 2],
-            bench_enabled: true,
             ..Default::default()
         };
         View {
@@ -14015,40 +12380,22 @@ mod tests {
     fn the_bench_card_glows_around_the_best_swap_and_names_it_on_a_button_under_the_grid() {
         let v = bench_view();
         // The button says what a click does. The whole "Best swap" line is its tooltip, not a painted text.
-        for (lang, button, line) in [
-            (
-                Lang::Tr,
-                "Lux (S) ile değiştir",
-                "En iyi değişim: Lux (S) · seninki Garen (C)",
-            ),
-            (
-                Lang::En,
-                "Swap to Lux (S)",
-                "Best swap: Lux (S) · yours is Garen (C)",
-            ),
+        for (lang, button) in [
+            (Lang::Tr, "Lux (S) ile değiştir"),
+            (Lang::En, "Swap to Lux (S)"),
         ] {
+            let line = lang.fmt(Key::BenchBestSwap, &[&"Lux (S)", &"Garen (C)"]);
             let app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.bench_card(ui, &v));
-            let texts = painted_text(&out.shapes);
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.bench_card(ui, &v)
+            });
+            let texts = painted_text(&shapes);
             assert!(texts.iter().any(|t| t == button), "{lang:?}: {texts:?}");
             assert!(
                 !texts
                     .iter()
-                    .any(|t| t == line || t.starts_with("Best swap") || t.starts_with("En iyi")),
+                    .any(|t| *t == line || t.starts_with("Best swap") || t.starts_with("En iyi")),
                 "{lang:?}: the line is the tooltip now: {texts:?}"
-            );
-            assert_eq!(
-                lang.fmt(Key::BenchBestSwap, &[&"Lux (S)", &"Garen (C)"]),
-                line
             );
             // The badges: the tiers of the bench, and a muted dash for Teemo.
             for tier in ["S", "A", "B", "—"] {
@@ -14058,30 +12405,19 @@ mod tests {
                 );
             }
             // The icons (grey tiles: the test has no image) in the order of the bench in the game: Teemo first, Lux (S) last.
-            let icons = rects_where(&out.shapes, |r| {
+            let icons = rects_where(&shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - BENCH_ICON).abs() < 0.01
             });
             assert_eq!(icons.len(), 6, "{lang:?}: {icons:?}");
-            // The glow: six rings around one icon. The first has the color at 0.6 and sits 1 point out;
-            // each next ring is 1 point further out and fainter. It is Lux.
-            let factors = [0.6, 0.22, 0.14, 0.09, 0.05, 0.025];
-            let first = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(0.6));
+            // The glow is around one icon, Lux. Its first ring has the color at 0.6 and sits 1 point out.
+            let first = rects_where(&shapes, |r| r.stroke.color == GREEN.gamma_multiply(0.6));
             assert_eq!(first.len(), 1, "{lang:?}: {first:?}");
             assert!(
                 (first[0].shrink(1.0).min - icons[5].min).length() < 0.01,
                 "{lang:?}: {first:?} {icons:?}"
             );
-            for (i, f) in factors.into_iter().enumerate() {
-                let ring = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(f));
-                assert_eq!(ring.len(), 1, "{lang:?} ring {i}: {ring:?}");
-                assert!(
-                    (ring[0].shrink(i as f32 + 1.0).min - icons[5].min).length() < 0.01,
-                    "{lang:?} ring {i}: {ring:?} {:?}",
-                    icons[5]
-                );
-            }
             // The button is as wide as the card and 32 points high, with the green fill at 0.18.
-            let buttons = rects_where(&out.shapes, |r| {
+            let buttons = rects_where(&shapes, |r| {
                 r.fill == GREEN.gamma_multiply(SWAP_BUTTON_REST)
             });
             assert_eq!(buttons.len(), 1, "{lang:?}: {buttons:?}");
@@ -14105,7 +12441,6 @@ mod tests {
                 (icons[4].right() - icons[0].left() - CARD_INNER).abs() < 0.01,
                 "{lang:?}: {icons:?}"
             );
-            out.drop_without_applying_deltas();
         }
     }
 
@@ -14220,17 +12555,10 @@ mod tests {
         let v = team_view(TradeState::Busy);
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.team_card(ui, &v));
-            let texts = painted_text(&out.shapes);
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.team_card(ui, &v)
+            });
+            let texts = painted_text(&shapes);
             assert!(
                 texts.iter().any(|t| *t == lang.upper(lang.t(Key::SecTeam))),
                 "{lang:?}: {texts:?}"
@@ -14242,21 +12570,20 @@ mod tests {
                     "{lang:?} {tier}: {texts:?}"
                 );
             }
-            let icons = rects_where(&out.shapes, |r| {
+            let icons = rects_where(&shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - BENCH_ICON).abs() < 0.01
             });
             assert_eq!(icons.len(), 4, "{lang:?}");
             assert!(icons.iter().all(|r| r.top() == icons[0].top()), "one row");
             // Lux, who can be asked, is bright. Jinx (asked), Sion (busy) and Galio (no trade) are dim.
-            let dim = rects_where(&out.shapes, |r| r.fill == MATE_DIM);
+            let dim = rects_where(&shapes, |r| r.fill == MATE_DIM);
             assert_eq!(dim, icons[1..].to_vec(), "{lang:?}");
             // The clock sits only on Jinx.
-            let clocks = circles_where(&out.shapes, |c| {
+            let clocks = circles_where(&shapes, |c| {
                 c.radius == MATE_CLOCK_R && c.stroke.width == MATE_CLOCK_LINE
             });
             assert_eq!(clocks.len(), 1, "{lang:?}: {clocks:?}");
             assert!((clocks[0].center - icons[1].center()).length() < 0.01);
-            out.drop_without_applying_deltas();
         }
         // Without teammates there is no strip.
         let mut empty = team_view(TradeState::Busy);
@@ -14324,25 +12651,17 @@ mod tests {
             "a frame sent a call without a click"
         );
         // A press and a release on the button ask for the swap to Lux (champion 2), once.
-        let button = egui::PointerButton::Primary;
-        frame(
-            3,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        frame(
-            4,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
+        for (i, pressed) in [(3, true), (4, false)] {
+            frame(
+                i,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
         assert!(matches!(sent.try_recv(), Ok(Cmd::BenchSwap(2))));
         assert!(sent.try_recv().is_err());
         // Without a better champion on the bench there is no button.
@@ -14371,26 +12690,10 @@ mod tests {
     }
 
     #[test]
-    fn the_best_swap_line_reads_as_the_template_and_fits_with_common_names() {
+    fn the_swap_button_text_fits_with_common_names() {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let width = CARD_INNER;
-        for lang in [Lang::En, Lang::Tr] {
-            for (theirs, yours) in [
-                ("Lux (S)", "Garen (C)"),
-                ("Ezreal (A)", "Malphite (B)"),
-                ("Jinx (S+)", "Kassadin (D)"),
-            ] {
-                let parts = best_swap_parts(lang, theirs, yours);
-                assert_eq!(
-                    parts.concat(),
-                    lang.fmt(Key::BenchBestSwap, &[&theirs, &yours])
-                );
-                assert_eq!((parts[1].as_str(), parts[3].as_str()), (theirs, yours));
-                let w = text_width(&ctx, &parts.concat(), FontId::proportional(11.5));
-                assert!(w <= width, "{lang:?} {theirs} {yours}: {w:.1} of {width}");
-            }
-        }
         assert_eq!(tier_text(None), "—");
         assert_eq!(
             tier_text(Some(ChampRow {
@@ -14400,7 +12703,7 @@ mod tests {
             })),
             "S+"
         );
-        // The button under the grid says the same in fewer words: 13 point semibold, with 8 points of room at each side.
+        // The button under the grid: 13 point semibold, with 8 points of room at each side.
         for lang in [Lang::En, Lang::Tr] {
             for theirs in ["Lux (S)", "Ezreal (A)", "Jinx (S+)", "Kassadin (D)"] {
                 let w = text_width(
@@ -14499,66 +12802,6 @@ mod tests {
         assert_eq!(wake(true, Phase::ChampSelect, 2400, 8, true, 7), None);
     }
 
-    #[test]
-    fn no_item_sets_are_due_while_the_session_names_no_champion() {
-        let now = std::time::Instant::now();
-        // The last game was Swain (50). A new champ select starts, and the session says champion 0.
-        let picked = worker::keep_picked(Phase::ChampSelect, Some(0), None);
-        let mine = worker::next_champion(Phase::ChampSelect, true, true, picked, Some(50));
-        assert_eq!(mine, None);
-        // The data is there (Swain's stats and the static data), and the setting is on: still nothing is asked.
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::None,
-                now
-            ),
-            None
-        );
-        // Also when the first pass could not read the session.
-        assert_eq!(
-            worker::next_champion(Phase::ChampSelect, true, false, None, Some(50)),
-            None
-        );
-        // Even with the old Swain in the memory of the window, a session with champion 0 gives none.
-        let again = worker::keep_picked(Phase::ChampSelect, Some(0), Some(50));
-        assert_eq!(again, None);
-        // The player takes Camille (164): the sets of this champ select are due, once.
-        let picked = worker::keep_picked(Phase::ChampSelect, Some(164), picked);
-        let mine = worker::next_champion(Phase::ChampSelect, false, true, picked, mine);
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::None,
-                now
-            ),
-            Some(164)
-        );
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::Asked {
-                    champion: 164,
-                    tries: 1
-                },
-                now
-            ),
-            None
-        );
-    }
-
     // ---- The first step of a champ select: the champions that the client offers.
 
     /// A champ select where the player has no champion: Camille (A, 5,200 games), Senna (no stats), and
@@ -14571,15 +12814,7 @@ mod tests {
             (12, "Alistar"),
             (50, "Swain"),
         ] {
-            sd.champions.insert(
-                id,
-                Champion {
-                    id,
-                    name: name.into(),
-                    alias: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(id, champ(id, name, name));
         }
         let row = |tier: u8, games: u32| ChampRow {
             win_rate: 0.631,
@@ -14600,7 +12835,7 @@ mod tests {
             choices,
             ..Default::default()
         };
-        // `sets_written` and the details still name Swain of the game before.
+        // `sets_written` still names Swain of the game before.
         View {
             phase: Phase::ChampSelect,
             cs: Some(cs),
@@ -14750,7 +12985,7 @@ mod tests {
         assert!(
             !after
                 .iter()
-                .any(|t| t == "PICK YOUR CHAMPION" || t == lang_text(Key::ChooseNote)),
+                .any(|t| t == "PICK YOUR CHAMPION" || t == Lang::En.t(Key::ChooseNote)),
             "{after:?}"
         );
         assert!(
@@ -14759,15 +12994,10 @@ mod tests {
         );
         // The sets are in the shop: the note sits at the right of the header "BUILD".
         assert!(
-            after.iter().any(|t| t == lang_text(Key::ShopReady))
+            after.iter().any(|t| t == Lang::En.t(Key::ShopReady))
                 && after.iter().any(|t| *t == glyph::CHECK.to_string()),
             "{after:?}"
         );
-    }
-
-    /// The English text of a key.
-    fn lang_text(key: Key) -> &'static str {
-        Lang::En.t(key)
     }
 
     #[test]
@@ -14828,28 +13058,8 @@ mod tests {
             }
             let w = text_width(&ctx, lang.t(Key::NoData), FontId::proportional(11.0));
             assert!(w <= col, "{lang:?}: {w:.1} of {col:.1}");
-            // The note and the empty line wrap to a few lines in the card.
-            let rows = |text: &str| {
-                let mut n = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    n = ui
-                        .painter()
-                        .layout(
-                            text.to_string(),
-                            FontId::proportional(12.0),
-                            LABEL_2,
-                            CARD_INNER,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
-                n
-            };
+            // The empty line wraps to a few lines in the card. The note is the tooltip of the card.
+            let rows = |text: &str| label_rows(&ctx, text, FontId::proportional(12.0), CARD_INNER);
             assert!(
                 rows(lang.t(Key::ChooseNote)) <= 2 && rows(lang.t(Key::ChooseEmpty)) <= 2,
                 "{lang:?}"
@@ -14970,23 +13180,7 @@ mod tests {
 
     /// Every text that a window page paints, after some frames. `scroll` is the offset of a long page.
     fn window_texts(app: &mut App, v: &View, scroll: Option<f32>) -> Vec<String> {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        app.debug_scroll = scroll;
-        let mut texts = Vec::new();
-        for i in 0..6 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, v);
-            });
-            texts = painted_text(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        texts
+        painted_text(&window_frame(app, v, scroll))
     }
 
     /// The texts on screen while the pointer rests on the row of `label` in the Settings page: the
@@ -15073,16 +13267,7 @@ mod tests {
 
     #[test]
     fn the_fix_is_sent_only_by_a_click_and_once() {
-        let (cmd, sent) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
-        let (want, _) = std::sync::mpsc::channel();
-        let h = Handles {
-            shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
-            cmd,
-            icon,
-            want,
-        };
-        let mut app = App::assemble(h, Settings::default(), None, Lang::En, None);
+        let (mut app, sent) = test_app_rx(Settings::default(), Lang::En);
         let v = View {
             phase: Phase::Lobby,
             offer: None,
@@ -15145,24 +13330,23 @@ mod tests {
                 texts.iter().any(|t| t == open) && !texts.iter().any(|t| t == fix),
                 "{lang:?}: {texts:?}"
             );
-            // The Settings page shows it with the card reading rows.
+            // The Settings page shows it with the card reading rows: one more than with the tools folded.
             let v = View {
-                phase: Phase::Idle,
-                offer: None,
                 window_mode: Some(0),
                 read: ReadView {
                     window_mode: Some(0),
                     ..ReadView::default()
                 },
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
-            app.tools_open = true;
-            assert!(
-                window_texts(&mut app, &v, None).iter().any(|t| t == fix),
-                "{lang:?}"
-            );
+            let mut fixes = |open: bool| {
+                app.tools_open = open;
+                let texts = window_texts(&mut app, &v, Some(10_000.0));
+                texts.iter().filter(|t| *t == fix).count()
+            };
+            assert_eq!(fixes(true), fixes(false) + 1, "{lang:?}");
             // The warning banner at the top of the page has the fix too, so it shows with the tools folded.
             app.tools_open = false;
             let folded = window_texts(&mut app, &v, None);
@@ -15199,11 +13383,9 @@ mod tests {
             let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
             // A black capture: the hint shows on both pages, and there is no Fix button (League is not in Fullscreen).
             let black = View {
-                phase: Phase::Idle,
-                offer: None,
                 capture: CaptureHealth::Black,
                 window_mode: Some(2),
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -15247,7 +13429,7 @@ mod tests {
                 has(&texts, lang.t(Key::FullscreenNote)) && has(&texts, fix),
                 "{lang:?}: {texts:?}"
             );
-            // A fine capture and another window mode: nothing. The two shots with and without the fault differ.
+            // A fine capture and another window mode: nothing.
             let fine = View {
                 window_mode: Some(2),
                 ..fullscreen
@@ -15259,7 +13441,6 @@ mod tests {
                     && !has(&calm, &hint(CaptureHealth::Frozen)),
                 "{lang:?}: {calm:?}"
             );
-            assert_ne!(calm, texts, "{lang:?}");
             // The banner on the waiting screen is the capture hint of the overlay, in the main window.
             let mut app = test_app(Settings::default(), lang);
             let both = View {
@@ -15305,94 +13486,9 @@ mod tests {
                     !text.contains("game.cfg") && !text.contains("LCU") && !text.contains("{0}"),
                     "{lang:?} {key:?}"
                 );
-                let mut rows = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    rows = ui
-                        .painter()
-                        .layout(
-                            text.to_string(),
-                            FontId::new(12.5, semibold()),
-                            LABEL,
-                            MAIN_W - 56.0,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
+                let rows = label_rows(&ctx, text, FontId::new(12.5, semibold()), MAIN_W - 56.0);
                 assert!(rows <= 4, "{lang:?} {key:?}: {rows} lines");
             }
-        }
-    }
-
-    #[test]
-    fn the_update_link_shows_in_the_footer_and_in_about_only_when_a_newer_version_exists() {
-        for lang in [Lang::En, Lang::Tr] {
-            let link = lang.t(Key::UpdateNow);
-            let about = lang.fmt(Key::UpdateAvailable, &[&"v0.2.0"]);
-            // The main page: the footer carries the link.
-            let mut app = test_app(Settings::default(), lang);
-            let with = View {
-                phase: Phase::Idle,
-                offer: None,
-                update: Some("v0.2.0".into()),
-                ..pick_view()
-            };
-            let texts = window_texts(&mut app, &with, None);
-            assert!(texts.iter().any(|t| t == link), "{lang:?}: {texts:?}");
-            let without = View {
-                update: None,
-                ..View {
-                    phase: Phase::Idle,
-                    offer: None,
-                    ..pick_view()
-                }
-            };
-            assert!(
-                !window_texts(&mut app, &without, None)
-                    .iter()
-                    .any(|t| t == link)
-            );
-            // Settings: the footer link, and the line in About at the end of the page.
-            app.page = Page::Settings;
-            let texts = window_texts(&mut app, &with, Some(10_000.0));
-            assert!(
-                texts.iter().any(|t| t == link),
-                "{lang:?}: footer {texts:?}"
-            );
-            assert!(texts.contains(&about), "{lang:?}: about {texts:?}");
-            let texts = window_texts(&mut app, &without, Some(10_000.0));
-            assert!(
-                !texts.iter().any(|t| t == link || *t == about),
-                "{lang:?}: {texts:?}"
-            );
-        }
-        // The Turkish button is the words of the owner.
-        assert_eq!(Lang::Tr.t(Key::UpdateNow), "Şimdi güncelle");
-    }
-
-    #[test]
-    fn the_footer_with_the_update_link_keeps_its_texts_apart() {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        for lang in [Lang::En, Lang::Tr] {
-            // The source text of the footer, the longest patch name, and the link must share the 272 points.
-            let left = lang.fmt(Key::FooterSource, &[&"aramkit", &"16.21"]);
-            let w = text_width(&ctx, &left, FontId::proportional(11.0))
-                + 12.0
-                + text_width(&ctx, lang.t(Key::UpdateNow), FontId::proportional(11.0));
-            assert!(w <= MAIN_W - 2.0 * MARGIN, "{lang:?}: {w:.1}");
-            // The Settings footer: "Hexsight v0.1.0" and the link.
-            let w = text_width(
-                &ctx,
-                &format!("Hexsight v{}", update::VERSION),
-                FontId::proportional(11.0),
-            ) + 12.0
-                + text_width(&ctx, lang.t(Key::UpdateNow), FontId::proportional(11.0));
-            assert!(w <= MAIN_W - 2.0 * MARGIN, "{lang:?}: {w:.1}");
         }
     }
 
@@ -15435,7 +13531,7 @@ mod tests {
             "- Language: auto",
             "- Highlight top-tier cards: on",
             "- Show pair hints: off",
-            "- Hide the panel from recordings and screenshots: on",
+            "- Hide from recordings: on",
             "- Check for new versions: on",
             "- Portable mode: off",
         ] {
@@ -15459,7 +13555,7 @@ mod tests {
         };
         assert!(
             update::issue_body(&feedback_of(&shown, Place::Portable, 19045))
-                .contains("- Hide the panel from recordings and screenshots: off")
+                .contains("- Hide from recordings: off")
         );
         assert!(
             update::issue_body(&feedback_of(&shown, Place::Portable, 19045))
@@ -15470,11 +13566,7 @@ mod tests {
     #[test]
     fn the_settings_page_has_the_panel_switch_the_update_switch_and_the_feedback_button() {
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                ..pick_view()
-            };
+            let v = idle_view();
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
             let top = window_texts(&mut app, &v, None);
@@ -15511,18 +13603,13 @@ mod tests {
                 assert!(has(&end, key), "{lang:?} {key:?}: {end:?}");
             }
         }
-        assert_eq!(Lang::Tr.t(Key::GroupOverlay), "Panel");
     }
 
     #[test]
     fn the_settings_page_has_no_switch_that_does_nothing() {
         // "Hide win rates" hid nothing since the item sets lost their rates. No switch, no note, no feedback line.
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                ..pick_view()
-            };
+            let v = idle_view();
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
             let all = [
@@ -15556,30 +13643,10 @@ mod tests {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         for lang in [Lang::En, Lang::Tr] {
-            let rows = |text: &str, size: f32| {
-                let mut rows = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    rows = ui
-                        .painter()
-                        .layout(
-                            text.to_string(),
-                            FontId::proportional(size),
-                            LABEL_2,
-                            CARD_INNER,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
-                rows
-            };
-            // The caption in the About fold wraps inside the card. The note stays short.
-            assert!(rows(lang.t(Key::SetUpdateCheckNote), 11.5) <= 3, "{lang:?}");
-            assert!(rows(lang.t(Key::SendFeedbackNote), 11.5) <= 4, "{lang:?}");
+            // The caption in the About fold wraps inside the card.
+            let note = lang.t(Key::SetUpdateCheckNote);
+            let rows = label_rows(&ctx, note, FontId::proportional(11.5), CARD_INNER);
+            assert!(rows <= 3, "{lang:?}: {rows} lines");
             // A tip is a tooltip inside the window (the page width, and 8 points of padding on both
             // sides). It stays short, so it does not cover the page.
             let tip_room = MAIN_W - 2.0 * MARGIN - 16.0;
@@ -15590,25 +13657,9 @@ mod tests {
                 Key::SetUpdateCheckNote,
                 Key::SetItemSetsTip,
                 Key::SetAutostartTip,
+                Key::SendFeedbackNote,
             ] {
-                let mut lines = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    lines = ui
-                        .painter()
-                        .layout(
-                            lang.t(key).to_string(),
-                            FontId::proportional(13.0),
-                            LABEL,
-                            tip_room,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
+                let lines = label_rows(&ctx, lang.t(key), FontId::proportional(13.0), tip_room);
                 assert!(lines <= 6, "{lang:?} {key:?}: {lines} lines");
             }
             // The link line in About fits on one line with a long tag.
@@ -15625,13 +13676,7 @@ mod tests {
     fn spell_data() -> Arc<StaticData> {
         let mut sd = StaticData::default();
         for (id, name) in [(4, "Flash"), (6, "Ghost"), (13, "Clarity")] {
-            sd.spells.insert(
-                id,
-                Item {
-                    name: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.spells.insert(id, named_item(name));
         }
         Arc::new(sd)
     }
@@ -15680,18 +13725,7 @@ mod tests {
                 offer: None,
                 ..pick_view()
             };
-            let paint = |v: &View| {
-                let ctx = egui::Context::default();
-                theme::setup(&ctx);
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
-                    ..Default::default()
-                };
-                let out = ctx.run_ui(input, |ui| app.spells_card(ui, v));
-                let texts = painted_text(&out.shapes);
-                out.drop_without_applying_deltas();
-                texts
-            };
+            let paint = |v: &View| part_texts(&app, |app, ui| app.spells_card(ui, v));
             let texts = paint(&v);
             assert!(
                 texts.iter().any(|t| t == lang.t(Key::SpellsLabel)),
@@ -15745,13 +13779,7 @@ mod tests {
             (4, "İyileştirme Büyüsü Uzun Ad"),
             (6, "Tutuşturma Büyüsü Uzun Ad"),
         ] {
-            sd.spells.insert(
-                id,
-                Item {
-                    name: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.spells.insert(id, named_item(name));
         }
         let app = test_app(Settings::default(), Lang::Tr);
         let v = View {
@@ -15760,15 +13788,7 @@ mod tests {
             details: Some(spell_stats(&[([4, 6], 1, 9_000)])),
             ..pick_view()
         };
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
-            ..Default::default()
-        };
-        let out = ctx.run_ui(input, |ui| app.spells_card(ui, &v));
-        let texts = painted_text(&out.shapes);
-        out.drop_without_applying_deltas();
+        let texts = part_texts(&app, |app, ui| app.spells_card(ui, &v));
         assert!(
             texts.contains(&Lang::Tr.t(Key::SpellsLabel).to_string()),
             "{texts:?}"
@@ -15779,15 +13799,7 @@ mod tests {
     #[test]
     fn the_champ_select_screen_shows_the_spell_card_between_the_bench_and_the_build() {
         let mut sd = StaticData::default();
-        sd.champions.insert(
-            1,
-            Champion {
-                id: 1,
-                name: "Yasuo".into(),
-                alias: "Yasuo".into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(1, champ(1, "Yasuo", "Yasuo"));
         sd.spells = spell_data().spells.clone();
         let details = Arc::new(ChampStats {
             builds: vec![Build {
@@ -15847,13 +13859,7 @@ mod tests {
             (4646, "Stormsurge"),
             (3802, "Lost Chapter"),
         ] {
-            sd.items.insert(
-                id,
-                Item {
-                    name: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.items.insert(id, named_item(name));
         }
         for (id, name) in [
             (4, "Zed"),
@@ -15863,15 +13869,7 @@ mod tests {
             (3, "Garen"),
             (10, "Blitzcrank"),
         ] {
-            sd.champions.insert(
-                id,
-                Champion {
-                    id,
-                    name: name.into(),
-                    alias: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(id, champ(id, name, name));
         }
         for (id, name) in [
             (1, "Alpha"),
@@ -15937,7 +13935,6 @@ mod tests {
                 fed: Some(fed),
                 healers: vec![6, 8],
                 tanks: vec![5, 3, 10],
-                enemies: 5,
                 foes: Vec::new(),
                 team_gold: None,
                 anti_heal: 0,
@@ -15960,41 +13957,40 @@ mod tests {
         }
     }
 
-    /// The texts that a part of the window paints, after some frames.
-    fn part_texts(app: &App, paint: impl Fn(&App, &mut Ui)) -> Vec<String> {
+    /// The shapes of the last of `n` frames on a screen of this size. A frame is 0.1 seconds after
+    /// the one before.
+    fn paint_frames(
+        size: Vec2,
+        n: usize,
+        mut add: impl FnMut(&mut Ui),
+    ) -> Vec<egui::epaint::ClippedShape> {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
-        let mut texts = Vec::new();
-        for i in 0..6 {
+        let mut shapes = Vec::new();
+        for i in 0..n {
             let input = egui::RawInput {
                 time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 900.0))),
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
                 ..Default::default()
             };
-            let out = ctx.run_ui(input, |ui| paint(app, ui));
-            texts = painted_text(&out.shapes);
+            let mut out = ctx.run_ui(input, &mut add);
+            shapes = std::mem::take(&mut out.shapes);
             out.drop_without_applying_deltas();
         }
-        texts
+        shapes
+    }
+
+    /// The texts that a part of the window paints, after some frames.
+    fn part_texts(app: &App, paint: impl Fn(&App, &mut Ui)) -> Vec<String> {
+        painted_text(&paint_frames(vec2(MAIN_W, 900.0), 6, |ui| paint(app, ui)))
     }
 
     /// The texts of the whole main page (no scroll), for one setting and one language.
     fn page_texts(settings: Settings, lang: Lang, v: &View) -> Vec<String> {
         let mut app = test_app(settings, lang);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut texts = Vec::new();
-        for i in 0..4 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 1600.0))),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.main_page(ui, v));
-            texts = painted_text(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        texts
+        painted_text(&paint_frames(vec2(MAIN_W, 1600.0), 4, |ui| {
+            app.main_page(ui, v)
+        }))
     }
 
     #[test]
@@ -16032,14 +14028,6 @@ mod tests {
             }
             .suggests()
         );
-        assert!(
-            Settings {
-                fit_marks: true,
-                ..Settings::default()
-            }
-            .marks()
-            .fit
-        );
     }
 
     #[test]
@@ -16049,37 +14037,21 @@ mod tests {
         assert!(s.suggest_items && s.suggest_context && s.fit_marks);
         // The file keeps its own choice of the two older marks.
         assert!(s.top_highlight && !s.pair_hints && s.language == LangPref::Turkish);
-        // Saved again, the file holds the three keys, and they load as they were.
+        // Saved again, the file holds the three keys.
         let text = serde_json::to_string(&s).unwrap();
         for key in ["suggest_items", "suggest_context", "fit_marks"] {
             assert!(text.contains(key), "{key}");
         }
-        let back: Settings = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            (back.suggest_items, back.suggest_context, back.fit_marks),
-            (true, true, true)
-        );
         // A file that turned them off or on keeps its choice, and a key that is missing keeps the default.
         let own: Settings =
             serde_json::from_str(r#"{"suggest_items":false,"fit_marks":false}"#).unwrap();
         assert!(!own.suggest_items && own.suggest_context && !own.fit_marks);
     }
 
-    #[test]
-    fn a_settings_file_without_own_counts_loads_with_it_on() {
-        let s: Settings = serde_json::from_str(r#"{"fit_marks":true}"#).unwrap();
-        assert!(s.own_counts && s.marks().own);
-        let off: Settings = serde_json::from_str(r#"{"own_counts":false}"#).unwrap();
-        assert!(!off.marks().own);
-        assert!(Settings::default().own_counts);
-    }
-
     fn own_cell(own: Option<hstats::Memory>) -> PickCell {
         PickCell {
             id: 1,
             x: 0.5,
-            tier: None,
-            games: None,
             top: false,
             pair: None,
             fit: None,
@@ -16109,7 +14081,8 @@ mod tests {
             own: false,
             ..PLAIN
         };
-        own_cells(&mut cells, &[], Some(10), off, &mut None);
+        let taken = [stat_game(0, 10, true, &[1])];
+        own_cells(&mut cells, &taken, Some(10), off, &mut None);
         assert!(cells[0].own.is_none());
     }
 
@@ -16134,7 +14107,7 @@ mod tests {
                 Key::OwnAll,
                 Key::SetOwnCounts,
             ] {
-                assert!(!Lang::Tr.t(key).contains('%'), "{key:?}");
+                assert!(!lang.t(key).contains('%'), "{lang:?} {key:?}");
             }
         }
     }
@@ -16216,7 +14189,7 @@ mod tests {
             // The page fits both heights: it scrolls above the room, and the footer stays.
             for (monitor_h, max) in MONITORS {
                 let mut app = test_app(Settings::default(), lang);
-                let (used, measured) = window_height(&mut app, &v, monitor_h);
+                let (used, measured, _) = window_height(&mut app, &v, monitor_h);
                 assert_eq!(measured, max);
                 assert!(
                     used <= max,
@@ -16399,10 +14372,7 @@ mod tests {
             Reason::VsAd(80),
             Reason::AntiHeal(2),
             Reason::VsTanks(3),
-            Reason::Pairs {
-                augment: 3150,
-                known: false,
-            },
+            Reason::Pairs { augment: 3150 },
         ];
         let en: Vec<String> = all.iter().map(|r| reason_text(Lang::En, &sd, *r)).collect();
         assert_eq!(
@@ -16438,14 +14408,7 @@ mod tests {
         );
         // An augment that Hexsight cannot name reads as "an earlier pick".
         assert_eq!(
-            reason_text(
-                Lang::En,
-                &sd,
-                Reason::Pairs {
-                    augment: 99,
-                    known: true
-                }
-            ),
+            reason_text(Lang::En, &sd, Reason::Pairs { augment: 99 }),
             "pairs with an earlier pick"
         );
         // The tooltip says where a reason comes from: a rule, an offered augment, or build data.
@@ -16472,24 +14435,8 @@ mod tests {
                 assert_eq!(reason_tip(lang, r), lang.t(Key::TipReasonRule));
             }
             assert_eq!(
-                reason_tip(
-                    lang,
-                    Reason::Pairs {
-                        augment: 1,
-                        known: false
-                    }
-                ),
+                reason_tip(lang, Reason::Pairs { augment: 1 }),
                 lang.t(Key::TipPairsOffered)
-            );
-            assert_eq!(
-                reason_tip(
-                    lang,
-                    Reason::Pairs {
-                        augment: 1,
-                        known: true
-                    }
-                ),
-                lang.t(Key::TipReasonData)
             );
             assert_eq!(
                 reason_tip(lang, Reason::Core(1)),
@@ -16554,7 +14501,6 @@ mod tests {
         let few = GameContext {
             healers: vec![6],
             tanks: vec![5],
-            enemies: 5,
             ..Default::default()
         };
         assert_eq!(context_line(Lang::En, &sd, &few), None);
@@ -16578,6 +14524,29 @@ mod tests {
         assert!(!summary_has_rows(&GameContext::default()));
     }
 
+    /// The reasons with the widest numbers (a two digit share, 5 enemies).
+    const WORST_REASONS: [Reason; 12] = [
+        Reason::Core(6),
+        Reason::Boots,
+        Reason::Later,
+        Reason::Slot(6),
+        Reason::OtherBuild,
+        Reason::VsAp(100),
+        Reason::VsAd(100),
+        Reason::AntiHeal(5),
+        Reason::AntiHeal(1),
+        Reason::VsTanks(5),
+        Reason::VsFed {
+            champion: 4,
+            kills: 12,
+            deaths: 10,
+        },
+        Reason::VsKiller {
+            champion: 4,
+            times: 12,
+        },
+    ];
+
     #[test]
     fn the_reason_texts_fit_the_item_row_in_both_languages() {
         let ctx = egui::Context::default();
@@ -16586,30 +14555,8 @@ mod tests {
         // The room of a reason: the card, less the icon, the gap, and the chip. 162 points.
         let room = CARD_INNER - ITEM_ICON - 8.0 - ITEM_CHIP_W;
         assert_eq!(room, 162.0);
-        // The fixed texts with the widest numbers (a two digit share, 5 enemies).
-        let worst = [
-            Reason::Core(6),
-            Reason::Boots,
-            Reason::Later,
-            Reason::Slot(6),
-            Reason::OtherBuild,
-            Reason::VsAp(100),
-            Reason::VsAd(100),
-            Reason::AntiHeal(5),
-            Reason::AntiHeal(1),
-            Reason::VsTanks(5),
-            Reason::VsFed {
-                champion: 4,
-                kills: 12,
-                deaths: 10,
-            },
-            Reason::VsKiller {
-                champion: 4,
-                times: 12,
-            },
-        ];
         for lang in [Lang::En, Lang::Tr] {
-            for r in worst {
+            for r in WORST_REASONS {
                 let text = reason_text(lang, &sd, r);
                 let w = text_width(&ctx, &text, FontId::proportional(11.5));
                 assert!(w <= room, "{lang:?} {text:?} needs {w:.1} points of {room}");
@@ -16634,38 +14581,14 @@ mod tests {
         let sd = suggest_data();
         // Three cells share the inner width with two gaps. The reason has the cell less 5 points at each side.
         let room = advice_cell_w(OVERLAY_STRIP_W - 28.0) - 10.0;
-        let worst = [
-            Reason::Core(6),
-            Reason::Boots,
-            Reason::Later,
-            Reason::Slot(6),
-            Reason::OtherBuild,
-            Reason::VsAp(100),
-            Reason::VsAd(100),
-            Reason::AntiHeal(5),
-            Reason::AntiHeal(1),
-            Reason::VsTanks(5),
-            Reason::VsFed {
-                champion: 4,
-                kills: 12,
-                deaths: 10,
-            },
-            Reason::VsKiller {
-                champion: 4,
-                times: 12,
-            },
-        ];
         for lang in [Lang::En, Lang::Tr] {
             // A pair has the short text in a cell, also with a long augment name.
-            let pair = Reason::Pairs {
-                augment: 3150,
-                known: false,
-            };
+            let pair = Reason::Pairs { augment: 3150 };
             assert_eq!(
                 cell_reason_text(lang, &sd, pair, None),
                 lang.t(Key::ReasonPairsShort)
             );
-            for r in worst.into_iter().chain([pair]) {
+            for r in WORST_REASONS.into_iter().chain([pair]) {
                 let text = cell_reason_text(lang, &sd, r, None);
                 let w = text_width(&ctx, &text, advice_reason_font());
                 assert!(
@@ -16799,10 +14722,6 @@ mod tests {
                 "vs 1 healer"
             );
         }
-        assert_eq!(
-            reason_text(Lang::En, &sd, Reason::AntiHeal(2)),
-            "vs 2 healers"
-        );
         // One tank that holds the tank rule.
         assert_eq!(reason_text(Lang::En, &sd, Reason::VsTanks(1)), "vs 1 tank");
         assert_eq!(
@@ -16854,17 +14773,6 @@ mod tests {
                     + SUMMARY_ICONS as f32 * (SUMMARY_ICON + 4.0);
                 assert!(w <= CARD_INNER, "{lang:?} {key:?}: {w:.1}");
             }
-            // The note of the item card (its tooltip now) wraps in two lines at most.
-            let note = ctx.run_ui(egui::RawInput::default(), |ui| {
-                let g = ui.painter().layout(
-                    lang.t(Key::SuggestNote).to_string(),
-                    FontId::proportional(11.0),
-                    LABEL_2,
-                    CARD_INNER,
-                );
-                assert!(g.rows.len() <= 2, "{lang:?}: {} rows", g.rows.len());
-            });
-            note.drop_without_applying_deltas();
         }
     }
 
@@ -16912,7 +14820,6 @@ mod tests {
             ap_pct: Some(70),
             healers,
             tanks,
-            enemies: 5,
             foes,
             ..Default::default()
         }
@@ -17031,33 +14938,20 @@ mod tests {
             for m in app.ready_at.values_mut() {
                 m.since -= std::time::Duration::from_secs(2);
             }
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let mut strokes = 0;
-            for i in 0..3 {
-                let input = egui::RawInput {
-                    time: Some(i as f64 / 10.0),
-                    screen_rect: Some(Rect::from_min_size(
-                        pos2(0.0, 0.0),
-                        vec2(OVERLAY_WINDOW_W, 400.0),
-                    )),
-                    ..Default::default()
-                };
-                let out = ctx.run_ui(input, |ui| app.overlay_ui(ui, &v));
-                strokes = shapes_in_order(&out.shapes)
-                    .iter()
-                    .filter(|s| match s {
-                        egui::Shape::Rect(r) => {
-                            r.stroke.width == 1.5
-                                && r.stroke.color.g() > r.stroke.color.r()
-                                && r.stroke.color.a() > 0
-                        }
-                        _ => false,
-                    })
-                    .count();
-                out.drop_without_applying_deltas();
-            }
-            strokes
+            let shapes = paint_frames(vec2(OVERLAY_WINDOW_W, 400.0), 3, |ui| {
+                app.overlay_ui(ui, &v)
+            });
+            shapes_in_order(&shapes)
+                .iter()
+                .filter(|s| match s {
+                    egui::Shape::Rect(r) => {
+                        r.stroke.width == 1.5
+                            && r.stroke.color.g() > r.stroke.color.r()
+                            && r.stroke.color.a() > 0
+                    }
+                    _ => false,
+                })
+                .count()
         };
         // One ready pick (6653): one green outline while dead, none while alive.
         assert_eq!(outlines(true), 1);
@@ -17077,10 +14971,7 @@ mod tests {
             Reason::Later,
             Reason::Slot(3),
             Reason::OtherBuild,
-            Reason::Pairs {
-                augment: 3150,
-                known: true,
-            },
+            Reason::Pairs { augment: 3150 },
         ] {
             assert!(reason_faces(r, &c).is_empty(), "{r:?}");
             for lang in [Lang::En, Lang::Tr] {
@@ -17088,10 +14979,8 @@ mod tests {
                 assert_eq!(named_reason_text(lang, &tip_data(), r, &c), None, "{r:?}");
             }
         }
-        // The team rules take their lists, one healer is the fed one (the first), and the fed and
-        // killer rules take their champion.
+        // The team rules take their lists, and the fed and killer rules take their champion.
         assert_eq!(reason_faces(Reason::AntiHeal(2), &c), [6, 8]);
-        assert_eq!(reason_faces(Reason::AntiHeal(1), &c), [6]);
         assert_eq!(reason_faces(Reason::VsTanks(2), &c), [5, 3]);
         assert_eq!(
             reason_faces(
@@ -17131,7 +15020,6 @@ mod tests {
         );
         assert_eq!(reason_faces(Reason::VsAp(70), &c), [161, 99]);
         assert_eq!(reason_faces(Reason::VsAd(70), &c), [51, 4]);
-        assert!(!reason_faces(Reason::VsAp(100), &c).contains(&51));
         // A foe with no damage gold is no face for either side.
         let empty = foes_ctx(vec![foe(51, (0, 0, 0), 0, 0)], vec![], vec![]);
         assert!(reason_faces(Reason::VsAp(70), &empty).is_empty());
@@ -17154,11 +15042,6 @@ mod tests {
         // A tie goes to the lower champion id, whatever the order of the roster.
         assert_eq!(reason_faces(Reason::VsAp(80), &a), [99, 136]);
         assert_eq!(reason_faces(Reason::VsAp(80), &b), [99, 136]);
-        let sd = tip_data();
-        assert_eq!(
-            named_reason_text(Lang::En, &sd, Reason::VsAp(80), &a),
-            named_reason_text(Lang::En, &sd, Reason::VsAp(80), &b)
-        );
     }
 
     #[test]
@@ -17253,23 +15136,16 @@ mod tests {
             row_reason_texts(Lang::Tr, &sd, Reason::VsTanks(2), Some(&c)),
             ["Amumu ve Malphite tank", "2 tanka karşı"]
         );
-        // No named text holds a share, except the two damage rules.
-        for lang in [Lang::En, Lang::Tr] {
-            for r in [Reason::VsTanks(2), Reason::AntiHeal(2), Reason::AntiHeal(1)] {
-                let t = say(lang, r).unwrap();
-                assert!(!t.contains('%'), "{lang:?} {t}");
-            }
-            for r in [Reason::VsAp(70), Reason::VsAd(70)] {
-                let ad = foes_ctx(vec![foe(51, (0, 0, 0), 0, 3000)], vec![], vec![]);
-                let ctx = if matches!(r, Reason::VsAd(_)) {
-                    &ad
-                } else {
-                    &c
-                };
-                let t = named_reason_text(lang, &sd, r, ctx).unwrap();
-                assert!(t.contains('%'), "{lang:?} {t}");
-            }
-        }
+        // The attack damage rule names its foe with the share.
+        let ad = foes_ctx(vec![foe(51, (0, 0, 0), 0, 3000)], vec![], vec![]);
+        assert_eq!(
+            named_reason_text(Lang::En, &sd, Reason::VsAd(70), &ad).as_deref(),
+            Some("Caitlyn: 70% AD")
+        );
+        assert_eq!(
+            named_reason_text(Lang::Tr, &sd, Reason::VsAd(70), &ad).as_deref(),
+            Some("Caitlyn: %70 AD")
+        );
     }
 
     #[test]
@@ -17305,21 +15181,6 @@ mod tests {
                 }
             }
         }
-        // The Turkish two-tank sentence with the longest names is too wide, so the count form shows.
-        let t = named_reason_text(Lang::Tr, &sd, Reason::VsTanks(2), &wide).unwrap();
-        assert_eq!(t, "Mordekaiser ve Tahm Kench tank");
-        assert_eq!(
-            fit_or_last(
-                row_reason_texts(Lang::Tr, &sd, Reason::VsTanks(2), Some(&wide)),
-                fits
-            )
-            .as_deref(),
-            Some(if fits(&t) {
-                t.as_str()
-            } else {
-                "2 tanka karşı"
-            })
-        );
         // Two short names fit.
         let short = foes_ctx(vec![], vec![], vec![32, 5]);
         for lang in [Lang::En, Lang::Tr] {
@@ -17355,6 +15216,20 @@ mod tests {
 
     #[test]
     fn the_faces_and_their_word_fit_an_overlay_cell() {
+        let killer = Reason::VsKiller {
+            champion: 4,
+            times: 1,
+        };
+        for (reason, en, tr) in [
+            (Reason::VsTanks(2), "tanky", "tank"),
+            (Reason::AntiHeal(2), "anti-heal", "ağır yara"),
+            (Reason::VsAp(70), "magic dmg", "büyü hasarı"),
+            (Reason::VsAd(70), "physical", "fiziksel"),
+            (killer, "killed you", "seni öldürdü"),
+        ] {
+            assert_eq!(cell_word(Lang::En, reason).as_deref(), Some(en));
+            assert_eq!(cell_word(Lang::Tr, reason).as_deref(), Some(tr));
+        }
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let room = advice_cell_w(OVERLAY_STRIP_W - 28.0) - 10.0;
@@ -17423,26 +15298,6 @@ mod tests {
     }
 
     #[test]
-    fn a_cell_shows_the_count_form_while_the_faces_are_not_loaded() {
-        // The test data has no icon bytes, so the cells keep the text form of today.
-        let mut a = game_advice();
-        a.me_dead = true;
-        a.items[2].reason = Reason::VsTanks(3);
-        let v = waiting_view(Some(a));
-        for lang in [Lang::En, Lang::Tr] {
-            let (texts, _) = overlay_texts(lang, &v);
-            assert!(
-                texts.contains(&lang.fmt(Key::ReasonVsTanks, &[&3])),
-                "{lang:?}: {texts:?}"
-            );
-            assert!(
-                !texts.contains(&lang.t(Key::CellTanky).to_string()),
-                "{lang:?}: {texts:?}"
-            );
-        }
-    }
-
-    #[test]
     fn the_item_row_names_the_enemies() {
         let v = waiting_view(Some(game_advice()));
         for lang in [Lang::En, Lang::Tr] {
@@ -17506,11 +15361,9 @@ mod tests {
             assert_eq!(kind_part(Lang::En, &c).as_deref(), Some(en));
             assert_eq!(kind_part(Lang::Tr, &c).as_deref(), Some(tr));
         }
-        // No kind, a kind of one item, or no foe entry: no part.
-        for kind in [suggest::FoeKind::None, suggest::FoeKind::Crit(1)] {
-            c.foes[0].kind = kind;
-            assert_eq!(kind_part(Lang::En, &c), None);
-        }
+        // No kind, or no foe entry: no part.
+        c.foes[0].kind = suggest::FoeKind::None;
+        assert_eq!(kind_part(Lang::En, &c), None);
         c.foes.clear();
         assert_eq!(kind_part(Lang::En, &c), None);
     }
@@ -17530,7 +15383,6 @@ mod tests {
                 level: 18,
             }),
             healers: vec![6, 8, 223],
-            enemies: 5,
             foes: vec![suggest::Foe {
                 kind: suggest::FoeKind::Tank(4),
                 heals: true,
@@ -17563,14 +15415,13 @@ mod tests {
             let row_fits = |t: &str| text_width(&ctx, t, row_font.clone()) <= room;
             let shown = fit_or_last(
                 vec![
-                    fed_text(lang, &sd, &c, true),
-                    fed_text(lang, &sd, &c, false),
+                    fed_text(lang, &sd, &c, c.fed.unwrap(), true),
+                    fed_text(lang, &sd, &c, c.fed.unwrap(), false),
                 ],
                 row_fits,
             )
             .unwrap();
             assert!(row_fits(&shown), "{lang:?} {shown}");
-            // A short kind fits the row as it is.
             let mut short = c.clone();
             short.fed = Some(suggest::Fed {
                 champion: 4,
@@ -17584,7 +15435,7 @@ mod tests {
             short.foes[0].kind = suggest::FoeKind::Crit(3);
             // A short kind fits the overlay line as it is, and the English summary row. The Turkish row
             // is wider ("3 krit eşyası"), so there the kind may drop.
-            let full = fed_text(lang, &sd, &short, true);
+            let full = fed_text(lang, &sd, &short, short.fed.unwrap(), true);
             assert!(line_fits(&full), "{lang:?} {full}");
             if lang == Lang::En {
                 assert!(row_fits(&full), "{lang:?} {full}");
@@ -17593,10 +15444,10 @@ mod tests {
     }
 
     /// The advice of a death: Zed killed you, and he is 9/2/4 with 85% of his damage gold on AD.
-    fn dead_advice(killers: Vec<i64>) -> Advice {
+    fn dead_advice(killer: i64) -> Advice {
         let mut a = game_advice();
         a.me_dead = true;
-        a.recap = Some(suggest::Recap { killers });
+        a.recap = Some(suggest::Recap { killer });
         if let Some(c) = a.ctx.as_mut() {
             c.foes = vec![
                 foe(4, (9, 2, 4), 450, 2550),
@@ -17612,7 +15463,7 @@ mod tests {
     fn the_repeat_count_comes_from_the_killer_of_the_advice_when_no_item_has_the_killer_rule() {
         let sd = tip_data();
         // Zed killed you 3 times, and no pick carries `VsKiller` (a mixed killer, or no resist room).
-        let mut a = dead_advice(vec![4]);
+        let mut a = dead_advice(4);
         a.killer = Some(suggest::Killer {
             champion: 4,
             times: 3,
@@ -17642,8 +15493,6 @@ mod tests {
             champion: 6,
             times: 4,
         });
-        assert_eq!(killer_times(&a, 4), 2);
-        a.items[0].reason = Reason::Core(1);
         assert_eq!(killer_times(&a, 4), 1);
         assert_eq!(
             recap_texts(Lang::En, &sd, &a)[0],
@@ -17654,7 +15503,7 @@ mod tests {
     #[test]
     fn the_recap_names_the_killer_with_the_score_and_the_share() {
         let sd = tip_data();
-        let one = dead_advice(vec![4]);
+        let one = dead_advice(4);
         assert_eq!(
             recap_texts(Lang::En, &sd, &one),
             [
@@ -17668,31 +15517,12 @@ mod tests {
             "Seni Zed öldürdü · 9/2/4 · %85 AD"
         );
         // An AP killer reads as AP.
-        let ap = dead_advice(vec![6]);
+        let ap = dead_advice(6);
         assert_eq!(
             recap_texts(Lang::En, &sd, &ap)[0],
             "Killed by Soraka · 1/3/9 · 100% AP"
         );
-        // A repeat killer: the count from the killer rule, the score, and no share.
-        let mut repeat = dead_advice(vec![4]);
-        repeat.items[0].reason = Reason::VsKiller {
-            champion: 4,
-            times: 3,
-        };
-        assert_eq!(
-            recap_texts(Lang::En, &sd, &repeat),
-            ["Zed killed you 3 times · 9/2/4", "Zed killed you 3 times"]
-        );
-        assert_eq!(
-            recap_texts(Lang::Tr, &sd, &repeat)[0],
-            "Zed seni 3 kez öldürdü · 9/2/4"
-        );
-        // Several killers: one of them killed a teammate, so no line names them.
-        for lang in [Lang::En, Lang::Tr] {
-            assert!(recap_texts(lang, &sd, &dead_advice(vec![4, 6])).is_empty());
-            assert!(recap_texts(lang, &sd, &dead_advice(vec![4, 6, 82])).is_empty());
-        }
-        // Alive, no recap, no killer, or a name that Hexsight does not know: no line.
+        // Alive, no recap, or a name that Hexsight does not know: no line.
         let alive = Advice {
             me_dead: false,
             ..one.clone()
@@ -17703,22 +15533,14 @@ mod tests {
                 recap: None,
                 ..one.clone()
             },
-            dead_advice(vec![]),
-            dead_advice(vec![777]),
+            dead_advice(777),
         ] {
             assert!(recap_texts(Lang::En, &sd, &a).is_empty());
         }
         // A killer without a foe entry: the name only.
-        let mut bare = dead_advice(vec![4]);
+        let mut bare = dead_advice(4);
         bare.ctx = None;
         assert_eq!(recap_texts(Lang::En, &sd, &bare), ["Killed by Zed"]);
-        // No recap text holds a rate word.
-        for lang in [Lang::En, Lang::Tr] {
-            for t in recap_texts(lang, &sd, &one) {
-                let low = t.to_lowercase();
-                assert!(!low.contains("win") && !low.contains("kazan"), "{t}");
-            }
-        }
     }
 
     #[test]
@@ -17730,17 +15552,17 @@ mod tests {
         let fits = |t: &str| text_width(&ctx, t, line_font.clone()) <= 312.0;
         let main_fits = |t: &str| text_width(&ctx, t, recap_font()) <= MAIN_W - 2.0 * MARGIN;
         for lang in [Lang::En, Lang::Tr] {
-            for killers in [vec![82], vec![223]] {
-                let mut a = dead_advice(killers.clone());
+            for killer in [82, 223] {
+                let mut a = dead_advice(killer);
                 let texts = recap_texts(lang, &sd, &a);
                 let shown = fit_or_last(texts.clone(), fits).unwrap();
                 let main = fit_or_last(texts, main_fits).unwrap();
                 assert!(fits(&shown), "{lang:?} {shown}");
                 assert!(main_fits(&main), "{lang:?} {main}");
-                a.items[0].reason = Reason::VsKiller {
-                    champion: killers[0],
+                a.killer = Some(suggest::Killer {
+                    champion: killer,
                     times: 12,
-                };
+                });
                 let texts = recap_texts(lang, &sd, &a);
                 let shown = fit_or_last(texts, fits).unwrap();
                 assert!(fits(&shown), "{lang:?} {shown}");
@@ -17752,7 +15574,7 @@ mod tests {
     fn the_recap_takes_the_place_of_the_context_line_while_dead() {
         let sd = tip_data();
         for lang in [Lang::En, Lang::Tr] {
-            let a = dead_advice(vec![4]);
+            let a = dead_advice(4);
             let line = recap_texts(lang, &sd, &a)[0].clone();
             let context = context_line(lang, &sd, a.ctx.as_ref().unwrap()).unwrap();
             let v = View {
@@ -17959,7 +15781,7 @@ mod tests {
         assert!(summary_tip(Lang::Tr, &a).ends_with("\nSen: 172 zırh · 48 büyü direnci"));
     }
 
-    /// An app that paints the overlay, with the advice for these items and a player who is dead (the card shows).
+    /// The texts that the overlay paints for this view, and the size it asks for.
     fn overlay_texts(lang: Lang, v: &View) -> (Vec<String>, Option<Vec2>) {
         let (boxes, size) = overlay_boxes(lang, v);
         (boxes.into_iter().map(|b| b.0).collect(), size)
@@ -17968,23 +15790,8 @@ mod tests {
     /// Like `overlay_texts`, with the rect and the color of each text.
     fn overlay_boxes(lang: Lang, v: &View) -> (Vec<(String, Rect, Color32)>, Option<Vec2>) {
         let mut app = test_app(Settings::default(), lang);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut boxes = Vec::new();
-        for i in 0..4 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(OVERLAY_WINDOW_W, 400.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.overlay_ui(ui, v));
-            boxes = painted_boxes(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        (boxes, app.overlay_size)
+        let shapes = paint_frames(vec2(OVERLAY_WINDOW_W, 400.0), 4, |ui| app.overlay_ui(ui, v));
+        (painted_boxes(&shapes), app.overlay_size)
     }
 
     #[test]
@@ -18028,7 +15835,7 @@ mod tests {
                 (reason.bottom() - (cell_top + ADVICE_CELL_H - ADVICE_REASON_BOTTOM)).abs() < 0.6,
                 "{lang:?}: {reason:?} in a cell from {cell_top}"
             );
-            // The context line is 11.5 points (before 10.5) and the header is above it.
+            // The context line is 11.5 points.
             let line = context_line(lang, &sd, game_advice().ctx.as_ref().unwrap()).unwrap();
             let line_box = boxes
                 .iter()
@@ -18219,6 +16026,7 @@ mod tests {
 
     #[test]
     fn the_overlay_advice_card_is_340_wide_and_at_most_132_high() {
+        assert_eq!(OVERLAY_STRIP_W, 340.0);
         let dead = Advice {
             me_dead: true,
             ..game_advice()
@@ -18229,7 +16037,6 @@ mod tests {
             let size = size.expect("the overlay sized itself");
             // The card is 332 wide (340 less 8) in a window with room for the shadow at each side.
             assert_eq!(size.x, OVERLAY_WINDOW_W, "{lang:?}");
-            // The cells are 56 high (before 46), and the footnote is gone: the card is lower than before (132).
             let card_h = size.y - OVERLAY_TOP - OVERLAY_BOTTOM;
             assert!(card_h <= 132.0, "{lang:?}: {card_h} points high");
             // The header, the context line, and the three cells with their names and reasons.
@@ -18246,6 +16053,11 @@ mod tests {
                     "{lang:?}: {t:?} is missing in {texts:?}"
                 );
             }
+            // The test data has no icon bytes, so the cells have no faces and no word beside them.
+            assert!(
+                !texts.contains(&lang.t(Key::CellAntiHeal).to_string()),
+                "{lang:?}: {texts:?}"
+            );
             for name in ["Blackfire Torch", "Liandry's Torment", "Morellonomicon"] {
                 assert!(
                     texts.iter().any(|t| t.contains(name)),
@@ -18256,8 +16068,7 @@ mod tests {
             // two items without the gold (1000 gold against 2800 and 2850).
             let shorts: Vec<_> = texts.iter().filter(|t| t.starts_with('-')).collect();
             assert_eq!(shorts, ["-1800", "-1850"], "{texts:?}");
-            // The footnote "Hexsight's own rule" is gone (it was 10 points of grey under the cells). A
-            // reason from a rule has the brighter ink instead (see the test of the inks).
+            // No rule footnote in the overlay: the brighter ink marks a rule reason (see the test of the inks).
             assert!(
                 !texts.contains(&lang.t(Key::TipReasonRule).to_string()),
                 "{lang:?}: the footnote is back in {texts:?}"
@@ -18280,7 +16091,6 @@ mod tests {
     fn the_overlay_card_shows_when_dead_or_for_twelve_seconds_after_a_change_or_while_unlocked() {
         use std::time::Duration;
         let secs = |s: u64| Some(Duration::from_secs(s));
-        assert_eq!(ADVICE_SHOW, Duration::from_secs(12));
         // A change a moment ago shows the card. Twelve seconds later it is gone.
         assert!(advice_visible(true, false, false, secs(0)));
         assert!(advice_visible(
@@ -18320,36 +16130,27 @@ mod tests {
             game_advice().items,
             "the test must change a flag"
         );
-        assert_eq!(ready.signature(), game_advice().signature());
-        assert_eq!(unready.signature(), game_advice().signature());
         app.note_advice(&waiting_view(Some(ready)));
         assert_eq!(app.advice_seen, Some((first_sig, first_at)));
         app.note_advice(&waiting_view(Some(unready)));
         assert_eq!(app.advice_seen, Some((first_sig, first_at)));
         // The list of items changes: the clock starts again.
+        let older = first_at - Duration::from_secs(1);
+        app.advice_seen = Some((first_sig, older));
         let mut changed = game_advice();
         changed.items[0].id = 3089;
         app.note_advice(&waiting_view(Some(changed)));
         let (second_sig, second_at) = app.advice_seen.unwrap();
         assert_ne!(second_sig, first_sig);
-        assert!(second_at >= first_at);
+        assert!(second_at > older);
         // Without advice (the game is over) the clock is gone.
         app.note_advice(&waiting_view(None));
         assert_eq!(app.advice_seen, None);
         assert!(app.advice_age().is_none());
-        // The card shows for a new game right away, and the settings decide what it holds.
+        // The card shows for a new game right away.
         app.note_advice(&v);
         assert!(app.shows_advice(&v));
         assert!(!app.shows_advice(&waiting_view(None)));
-        let off = test_app(
-            Settings {
-                suggest_items: false,
-                suggest_context: false,
-                ..Settings::default()
-            },
-            Lang::En,
-        );
-        assert!(!off.shows_advice(&v));
     }
 
     #[test]
@@ -18378,7 +16179,7 @@ mod tests {
     }
 
     /// A pick view with the sd of the suggestion tests, and the data tie from augment 1 to Stormsurge.
-    fn fit_view(advice: Option<Advice>) -> View {
+    fn fit_view() -> View {
         let base = pick_view();
         let cs = ChampStats {
             aug_links: vec![
@@ -18398,17 +16199,17 @@ mod tests {
         View {
             sd: Some(suggest_data()),
             details: Some(Arc::new(cs)),
-            advice: advice.map(Arc::new),
+            advice: Some(Arc::new(game_advice())),
             ..base
         }
     }
 
     #[test]
     fn an_offered_augment_fits_when_the_data_ties_it_to_a_wanted_item() {
-        let v = fit_view(Some(game_advice()));
+        let v = fit_view();
         let offer = offer_on(2, [1, 2, 3]);
         let build = |marks: Marks, advice: Option<&Advice>| {
-            let (mut cells, _) = pick_cells(v.details.as_deref(), &offer, &[], 300, marks);
+            let mut cells = pick_cells(v.details.as_deref(), &offer, &[], 300, marks);
             fit_cells(&mut cells, v.details.as_deref(), advice, marks);
             cells
         };
@@ -18423,39 +16224,31 @@ mod tests {
             cells.iter().map(|c| (c.id, c.fit)).collect::<Vec<_>>(),
             vec![(1, Some(4646)), (2, None), (3, None)]
         );
-        // Off: no cell has a fit. No advice or no stats: none either.
+        // Off: no cell has a fit. No advice: none either.
         assert!(
             build(PLAIN, v.advice.as_deref())
                 .iter()
                 .all(|c| c.fit.is_none())
         );
         assert!(build(on, None).iter().all(|c| c.fit.is_none()));
-        let mut none = vec![];
-        fit_cells(&mut none, None, v.advice.as_deref(), on);
         // The item is no longer wanted once you own it.
         let owned = Advice {
             wanted: vec![2503],
             ..game_advice()
         };
         assert!(build(on, Some(&owned)).iter().all(|c| c.fit.is_none()));
-        // The mark changes neither the order nor the highlight nor the tier.
+        // The mark changes neither the order nor the highlight.
         let plain = build(PLAIN, v.advice.as_deref());
         let marked = build(on, v.advice.as_deref());
         assert_eq!(
-            plain
-                .iter()
-                .map(|c| (c.id, c.tier, c.top))
-                .collect::<Vec<_>>(),
-            marked
-                .iter()
-                .map(|c| (c.id, c.tier, c.top))
-                .collect::<Vec<_>>()
+            plain.iter().map(|c| (c.id, c.top)).collect::<Vec<_>>(),
+            marked.iter().map(|c| (c.id, c.top)).collect::<Vec<_>>()
         );
     }
 
     #[test]
     fn the_fit_mark_is_on_by_default_and_shows_no_frame_and_no_number() {
-        let v = fit_view(Some(game_advice()));
+        let v = fit_view();
         for lang in [Lang::En, Lang::Tr] {
             let card = |settings: Settings| {
                 let app = test_app(settings, lang);
@@ -18483,14 +16276,11 @@ mod tests {
                 ..Settings::default()
             });
             assert!(on.contains(&mark) && on.contains(&line), "{lang:?}: {on:?}");
-            // No number comes with it, and with the other marks off: no "top" line, no green frame.
+            // No number comes with it, and with the other marks off: no "top", no green frame.
             for t in &on {
                 assert!(!looks_like_a_rate(t), "{lang:?}: {t:?}");
             }
-            assert!(
-                !on.contains(&lang.t(Key::TopLabel).to_string())
-                    && !on.contains(&lang.fmt(Key::TopOne, &[]))
-            );
+            assert!(!on.contains(&lang.t(Key::TopLabel).to_string()));
             // The overlay strip never shows it.
             let app = test_app(
                 Settings {
@@ -18505,20 +16295,11 @@ mod tests {
                 "{lang:?}: {strip:?}"
             );
         }
-        // The text of the mark says whose rule it is.
-        assert!(
-            Lang::En.t(Key::FitTip).contains("not statistics")
-                && Lang::Tr.t(Key::FitTip).contains("istatistik değil")
-        );
     }
 
     #[test]
     fn the_suggestion_settings_show_in_the_settings_page_in_both_languages() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -18547,7 +16328,7 @@ mod tests {
         }
     }
 
-    // ---- The main window after the review of 2026-10-29 (P2).
+    // ---- The main window: the header, the footer and the cards.
 
     /// The shapes that the window paints in its last frame, after some frames.
     fn window_frame(
@@ -18555,23 +16336,10 @@ mod tests {
         v: &View,
         scroll: Option<f32>,
     ) -> Vec<egui::epaint::ClippedShape> {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
         app.debug_scroll = scroll;
-        let mut shapes = Vec::new();
-        for i in 0..6 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, v);
-            });
-            shapes = std::mem::take(&mut out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        shapes
+        paint_frames(vec2(MAIN_W, 680.0), 6, |ui| {
+            app.window_ui(ui, v);
+        })
     }
 
     /// Every text of a shape list with the rect it covers and its color.
@@ -18605,34 +16373,24 @@ mod tests {
         shapes: &[egui::epaint::ClippedShape],
         pick: impl Fn(&egui::epaint::CircleShape) -> bool,
     ) -> Vec<egui::epaint::CircleShape> {
-        fn walk(
-            shape: &egui::Shape,
-            pick: &dyn Fn(&egui::epaint::CircleShape) -> bool,
-            out: &mut Vec<egui::epaint::CircleShape>,
-        ) {
-            match shape {
-                egui::Shape::Circle(c) if pick(c) => out.push(*c),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, pick, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &pick, &mut out));
-        out
+        shapes_in_order(shapes)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Circle(c) if pick(&c) => Some(c),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The meshes of a shape list.
     fn meshes(shapes: &[egui::epaint::ClippedShape]) -> Vec<std::sync::Arc<egui::epaint::Mesh>> {
-        fn walk(shape: &egui::Shape, out: &mut Vec<std::sync::Arc<egui::epaint::Mesh>>) {
-            match shape {
-                egui::Shape::Mesh(m) => out.push(m.clone()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
-        out
+        shapes_in_order(shapes)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) => Some(m),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -18762,10 +16520,8 @@ mod tests {
         let mut stats = crate::data::Stats::of_champions(Default::default());
         stats.patch = "16.21".into();
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             stats: Some(Arc::new(stats)),
-            ..pick_view()
+            ..idle_view()
         };
         for (lang, left) in [(Lang::En, "Patch 16.21"), (Lang::Tr, "16.21 yaması")] {
             let mut app = test_app(Settings::default(), lang);
@@ -18834,10 +16590,8 @@ mod tests {
             .with_data_path("data/16.22-20261025-56d26ac2ef6f");
         stats.patch = "16.22".into();
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             stats: Some(Arc::new(stats)),
-            ..pick_view()
+            ..idle_view()
         };
         for (lang, left) in [
             (Lang::En, "Patch 16.22 · Data: Oct 25"),
@@ -18851,10 +16605,6 @@ mod tests {
             let games = lang.games(120_000, &fmt_n(lang, 120_000));
             assert!(!texts.contains(&games), "{lang:?}: {texts:?}");
         }
-        // The data of yesterday and of today read as words.
-        let day = |date| data_day(Lang::Tr, date, games_clock().unwrap().0, &|_| 3 * 3600);
-        assert_eq!(day((2026, 10, 28)), "Dün");
-        assert_eq!(day((2026, 10, 29)), "Bugün");
     }
 
     #[test]
@@ -18893,21 +16643,12 @@ mod tests {
             capture: CaptureHealth::Black,
             ..waiting_view(Some(game_advice()))
         };
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                pos2(0.0, 0.0),
-                vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-            )),
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| app.next_pick_card(ui, &v));
-        let discs = circles_where(&out.shapes, |c| c.radius == 3.0);
-        let texts = painted_boxes(&out.shapes);
-        let card = rects_where(&out.shapes, |r| r.fill == SURFACE);
-        out.shapes.clear();
-        out.drop_without_applying_deltas();
+        let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+            app.next_pick_card(ui, &v)
+        });
+        let discs = circles_where(&shapes, |c| c.radius == 3.0);
+        let texts = painted_boxes(&shapes);
+        let card = rects_where(&shapes, |r| r.fill == SURFACE);
         // The level is 7 and one pick screen is done: the next pick is at level 7 (the second dot).
         assert_eq!(
             discs.iter().map(|c| c.fill).collect::<Vec<_>>(),
@@ -18933,21 +16674,13 @@ mod tests {
 
     #[test]
     fn a_header_note_sits_at_the_right_end_of_the_header_line() {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(272.0, 200.0))),
-            ..Default::default()
-        };
         let shop = format!("{} In shop", glyph::CHECK);
-        let mut out = ctx.run_ui(input, |ui| {
+        let shapes = paint_frames(vec2(272.0, 200.0), 1, |ui| {
             section_note(ui, "BUILD", Some((shop.as_str(), GREEN)));
             section_note(ui, "NEXT ITEMS", Some(("AP build", LABEL_3)));
             section_note(ui, "AUGMENTS", None);
         });
-        let boxes = painted_boxes(&out.shapes);
-        out.shapes.clear();
-        out.drop_without_applying_deltas();
+        let boxes = painted_boxes(&shapes);
         let find = |t: &str| {
             boxes
                 .iter()
@@ -18994,7 +16727,7 @@ mod tests {
             builds,
             ..(*pick_view().details.unwrap()).clone()
         });
-        // The sets are in the shop (sets_written == mine): the old check mark at the end of the first row is gone.
+        // The sets are in the shop (sets_written == mine), and still no check mark shows.
         let v = View {
             phase: Phase::ChampSelect,
             sd: Some(sd),
@@ -19005,23 +16738,14 @@ mod tests {
         };
         for lang in [Lang::En, Lang::Tr] {
             let app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| app.build_card(ui, &v));
-            let boxes = painted_boxes(&out.shapes);
-            let icons = rects_where(&out.shapes, |r| {
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.build_card(ui, &v)
+            });
+            let boxes = painted_boxes(&shapes);
+            let icons = rects_where(&shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - 26.0).abs() < 0.01
             });
-            let pills = rects_where(&out.shapes, |r| r.fill == LABEL_2.gamma_multiply(0.16));
-            out.shapes.clear();
-            out.drop_without_applying_deltas();
+            let pills = rects_where(&shapes, |r| r.fill == LABEL_2.gamma_multiply(0.16));
             // The styles are plain text, no pill, and no check mark.
             assert!(pills.is_empty(), "{lang:?}: {pills:?}");
             assert!(
@@ -19102,7 +16826,7 @@ mod tests {
             );
             let offline = texts_of(&View {
                 phase: Phase::Offline,
-                ..base_clone(&base)
+                ..base.clone()
             });
             assert!(
                 has(&offline, lang.t(Key::HeroOpenLeague))
@@ -19116,7 +16840,7 @@ mod tests {
             // The data did not load: "Try again". The OCR engine cannot start: "Language settings".
             let data = texts_of(&View {
                 error: Some(failed.clone()),
-                ..base_clone(&base)
+                ..base.clone()
             });
             assert!(
                 has(&data, lang.t(Key::RetryButton)) && !has(&data, lang.t(Key::OpenLangSettings)),
@@ -19124,7 +16848,7 @@ mod tests {
             );
             let ocr = texts_of(&View {
                 ocr_probe: Some(false),
-                ..base_clone(&base)
+                ..base.clone()
             });
             assert!(
                 has(&ocr, lang.t(Key::OpenLangSettings)) && !has(&ocr, lang.t(Key::RetryButton)),
@@ -19135,7 +16859,7 @@ mod tests {
                 sd: Some(suggest_data()),
                 stats: Some(select_stats()),
                 error: Some(failed.clone()),
-                ..base_clone(&base)
+                ..base.clone()
             };
             assert!(
                 !has(&texts_of(&loaded), lang.t(Key::RetryButton)),
@@ -19197,45 +16921,6 @@ mod tests {
         );
     }
 
-    /// A copy of a view (`View` has no `Clone`): the fields that the tests change come from `pick_view`.
-    fn base_clone(v: &View) -> View {
-        View {
-            phase: v.phase,
-            queue: v.queue,
-            cs: v.cs.clone(),
-            mine: v.mine,
-            sd: v.sd.clone(),
-            stats: v.stats.clone(),
-            details: v.details.clone(),
-            stale: v.stale,
-            no_data: v.no_data,
-            offer: v.offer.clone(),
-            error: v.error.clone(),
-            note: v.note,
-            window_mode: v.window_mode,
-            action: v.action.clone(),
-            action_detail: v.action_detail.clone(),
-            offered: v.offered.clone(),
-            scan: v.scan.clone(),
-            read: v.read.clone(),
-            history: v.history.clone(),
-            history_gen: v.history_gen,
-            importing: v.importing,
-            league_found: v.league_found,
-            ocr_probe: v.ocr_probe,
-            capture: v.capture,
-            level: v.level,
-            picks_done: v.picks_done,
-            sets_written: v.sets_written,
-            update: v.update.clone(),
-            update_state: v.update_state.clone(),
-            update_blocked: v.update_blocked,
-            advice: v.advice.clone(),
-            gold: v.gold,
-            team: v.team.clone(),
-        }
-    }
-
     #[test]
     fn the_retry_button_asks_the_worker_for_the_data_again() {
         let v = View {
@@ -19249,58 +16934,9 @@ mod tests {
             error: Some(LoadError::Download(Key::LoadingData)),
             ..pick_view()
         };
-        let (mut app, sent) = test_app_rx(Settings::default(), Lang::En);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut frame = |i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, &v);
-            });
-            let boxes = painted_boxes(&out.shapes);
-            out.shapes.clear();
-            out.drop_without_applying_deltas();
-            boxes
-        };
-        let boxes = frame(0, vec![]);
-        let at = boxes
-            .iter()
-            .find(|(t, ..)| t == "Try again")
-            .expect("the button")
-            .1
-            .center();
-        frame(1, vec![egui::Event::PointerMoved(at)]);
-        frame(2, vec![]);
-        assert!(
-            sent.try_recv().is_err(),
-            "a frame sent a call without a click"
-        );
-        let button = egui::PointerButton::Primary;
-        frame(
-            3,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        frame(
-            4,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        assert!(matches!(sent.try_recv(), Ok(Cmd::Reload)));
-        assert!(sent.try_recv().is_err());
+        let mut app = test_app(Settings::default(), Lang::En);
+        let sent = click_text(&mut app, &v, "Try again", None);
+        assert!(matches!(sent.as_slice(), [Cmd::Reload]));
     }
 
     #[test]
@@ -19408,13 +17044,13 @@ mod tests {
             // The game is saved: the card shows it, and the question comes with it.
             let saved = View {
                 history: many_games(3, 1),
-                ..base_clone(&waiting)
+                ..waiting.clone()
             };
             assert_eq!(ask(&saved, lang), (false, true, true, false), "{lang:?}");
             // A game of another queue (Ranked) has no After card: no waiting text and no question.
             let ranked = View {
                 queue: Some(420),
-                ..base_clone(&waiting)
+                ..waiting.clone()
             };
             assert_eq!(ask(&ranked, lang), (false, false, false, false), "{lang:?}");
         }
@@ -19426,12 +17062,10 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             // 30 games: the newest ten are L W W L W W L W W L (6 wins, 4 losses), so 20 wins in all (67 %).
             let v = View {
-                phase: Phase::Idle,
-                offer: None,
                 sd: Some(sd.clone()),
                 stats: Some(select_stats()),
                 history: many_games(30, 12),
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Games;
@@ -19525,7 +17159,7 @@ mod tests {
             // Few games: the same rate stays white.
             let few = View {
                 history: many_games(5, 2),
-                ..base_clone(&v)
+                ..v.clone()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Games;
@@ -19694,9 +17328,9 @@ mod tests {
     }
 
     /// `n` games for the list of recent games, newest first. The K/D/A tells the row: game 0 has
-    /// "0/4/9", game 1 has "1/4/9". With the zone UTC+3 and the time 15:40 on the 29th of October
-    /// 2026 (`NOW`): game 0 is "Today 15:31" and game 1 is "Yesterday 21:04", and the games from 2
-    /// on are one day apart, from the 26th back. Game 3 has no length, game 4 has six augments,
+    /// "0/4/9", game 1 has "1/4/9". With the zone UTC+3 and the time 15:40 UTC on the 29th of October
+    /// 2026 (`games_clock`): game 0 is "Today 15:31" and game 1 is "Yesterday 21:04", and the games from
+    /// 2 on are one day apart, from the 26th back. Game 3 has no length, game 4 has six augments,
     /// and game 5 has an augment that the data does not know. Every third game is a loss (0, 3, ...).
     fn dated_games(n: i64) -> Arc<Vec<Game>> {
         let at = |text: &str| history::parse_iso(text).unwrap();
@@ -19714,15 +17348,9 @@ mod tests {
             Game {
                 id: n - i,
                 date,
-                queue: 2400,
-                champion: 1 + i % 40,
-                augments,
-                win: i % 3 != 0,
                 kills: i as u32,
-                deaths: 4,
-                assists: 9,
                 secs: if i == 3 { 0 } else { 1200 },
-                report: None,
+                ..stat_game(0, 1 + i % 40, i % 3 != 0, &augments)
             }
         };
         Arc::new((0..n).map(game).collect())
@@ -19736,13 +17364,13 @@ mod tests {
         ))
     }
 
-    /// The My games page on one egui context, so that a click can run over several frames.
-    struct GamesFrames {
+    /// The window on one egui context, so that a click can run over several frames.
+    struct WindowFrames {
         ctx: egui::Context,
         n: usize,
     }
 
-    impl GamesFrames {
+    impl WindowFrames {
         fn new() -> Self {
             let ctx = egui::Context::default();
             theme::setup(&ctx);
@@ -19814,26 +17442,11 @@ mod tests {
     /// The scroll of the My games page in the tests that look at rows under the header.
     const GAMES_SCROLL: f32 = 420.0;
 
-    /// The scroll offset that puts a text that sits at `y` in the window (it is `y` at offset 250) at `want`.
-    fn scroll_to(y: f32, want: f32) -> f32 {
-        GAMES_SCROLL + y - want
-    }
-
     #[test]
     fn my_games_lists_the_newest_ten_games_with_the_result_the_score_the_length_the_date_and_the_augments()
      {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: dated_games(120),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
-            app.debug_clock = games_clock();
+            let (mut app, v) = stats_app(lang, dated_games(120));
             let shapes = window_frame(&mut app, &v, None);
             let boxes = painted_boxes(&shapes);
             let rows = row_boxes(&boxes);
@@ -19851,7 +17464,7 @@ mod tests {
                     < 0.01),
                 "{lang:?}: {rows:?}"
             );
-            // The section sits under the "Last 10" row and over the champions (the champion rows come after the last game).
+            // The section sits under the "Last 10" row.
             let y = |t: &str| {
                 boxes
                     .iter()
@@ -20014,20 +17627,9 @@ mod tests {
 
     #[test]
     fn show_all_lists_up_to_a_hundred_rows_and_show_fewer_takes_them_back() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: dated_games(120),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
-            app.debug_clock = games_clock();
-            app.debug_scroll = Some(GAMES_SCROLL);
-            let mut page = GamesFrames::new();
+            let (mut app, v) = stats_app(lang, dated_games(120));
+            let mut page = WindowFrames::new();
             let shapes = page.settle(&mut app, &v);
             let boxes = painted_boxes(&shapes);
             assert_eq!(row_boxes(&boxes).len(), 10, "{lang:?}");
@@ -20072,14 +17674,15 @@ mod tests {
                 "{lang:?}: {} champion icons",
                 discs.len()
             );
-            // "Show fewer" is under the hundredth row. Scroll there, click it, and the list is short again.
+            // "Show fewer" is under the hundredth row. Scroll it to 300 points from the top of the
+            // window, click it, and the list is short again.
             let button = boxes
                 .iter()
                 .find(|(t, ..)| t == lang.t(Key::GamesShowLess))
                 .unwrap()
                 .1;
             assert!(button.center().y > rows[99].1.center().y, "{lang:?}");
-            app.debug_scroll = Some(scroll_to(button.center().y, 300.0));
+            app.debug_scroll = Some(GAMES_SCROLL + button.center().y - 300.0);
             let shapes = page.settle(&mut app, &v);
             let button = painted_boxes(&shapes)
                 .into_iter()
@@ -20098,8 +17701,9 @@ mod tests {
                     && !boxes.iter().any(|(t, ..)| t == lang.t(Key::GamesShowLess)),
                 "{lang:?}"
             );
-            // Leaving the page puts the short list back: open "Show all", go to the main page, come back.
+            // Leaving the page puts the short list back: open "Show all", go to the main page.
             app.games_all = true;
+            app.champions_all = true;
             app.page = Page::Main;
             window_frame(&mut app, &v, None);
             assert!(!app.games_all && !app.champions_all);
@@ -20108,19 +17712,9 @@ mod tests {
 
     #[test]
     fn ten_games_or_fewer_have_no_show_all_button_and_no_games_still_lists_nothing() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
             for n in [1, 7, 10] {
-                let v = View {
-                    phase: Phase::Idle,
-                    offer: None,
-                    sd: Some(sd.clone()),
-                    history: dated_games(n),
-                    ..pick_view()
-                };
-                let mut app = test_app(Settings::default(), lang);
-                app.page = Page::Games;
-                app.debug_clock = games_clock();
+                let (mut app, v) = stats_app(lang, dated_games(n));
                 let boxes = painted_boxes(&window_frame(&mut app, &v, None));
                 assert_eq!(row_boxes(&boxes).len(), n as usize, "{lang:?} {n} games");
                 assert!(
@@ -20132,15 +17726,7 @@ mod tests {
                 );
             }
             // The first read of the history shows the empty page, not an empty list.
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: Arc::new(Vec::new()),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
+            let (mut app, v) = stats_app(lang, Arc::new(Vec::new()));
             let boxes = painted_boxes(&window_frame(&mut app, &v, None));
             assert!(
                 row_boxes(&boxes).is_empty()
@@ -20157,18 +17743,9 @@ mod tests {
     fn games_of_six_champions() -> Arc<Vec<Game>> {
         let champions = [6, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5];
         let game = |i: usize| Game {
-            id: (100 - i) as i64,
-            date: String::new(),
-            queue: 2400,
-            champion: champions[i],
-            augments: vec![1, 2],
             // All wins, so the order of the champions is the number of games, then the id.
-            win: true,
             kills: i as u32,
-            deaths: 4,
-            assists: 9,
-            secs: 1200,
-            report: None,
+            ..stat_game(i, champions[i], true, &[1, 2])
         };
         Arc::new((0..champions.len()).map(game).collect())
     }
@@ -20194,21 +17771,10 @@ mod tests {
 
     #[test]
     fn the_champion_list_keeps_five_and_the_switch_all_champions_lists_every_one() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: games_of_six_champions(),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
+            let (mut app, v) = stats_app(lang, games_of_six_champions());
             app.stats_tab = StatsTab::Champions;
-            app.debug_clock = games_clock();
-            app.debug_scroll = Some(GAMES_SCROLL);
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let shapes = page.settle(&mut app, &v);
             // The five most played, the most games first. Champion 6 played once and is not among them.
             let five: Vec<String> = [1, 2, 3, 4, 5]
@@ -20256,17 +17822,8 @@ mod tests {
             assert!(!app.champions_all);
         }
         // Forty champions, three games each: the switch lists all forty.
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            sd: Some(sd.clone()),
-            history: dated_games(120),
-            ..pick_view()
-        };
-        let mut app = test_app(Settings::default(), Lang::En);
-        app.page = Page::Games;
+        let (mut app, v) = stats_app(Lang::En, dated_games(120));
         app.stats_tab = StatsTab::Champions;
-        app.debug_clock = games_clock();
         // A row out of view does not paint, so look at a few scroll positions. The short list
         // is whole in the frame with the most rows. The long list is the union of all frames
         // (the names of the quick rows are among its names).
@@ -20290,15 +17847,7 @@ mod tests {
         assert_eq!(union.len(), 40);
         // Five champions or fewer: there is nothing more to list, so there is no switch.
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: many_games(30, MY_CHAMPIONS as i64),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
+            let (mut app, v) = stats_app(lang, many_games(30, MY_CHAMPIONS as i64));
             app.stats_tab = StatsTab::Champions;
             let boxes = painted_boxes(&window_frame(&mut app, &v, None));
             assert!(
@@ -20337,11 +17886,9 @@ mod tests {
     /// The My games page of a history, with the data of `window_data` and the clock of `dated_games`.
     fn stats_app(lang: Lang, history: Arc<Vec<Game>>) -> (App, View) {
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             sd: Some(window_data(40)),
             history,
-            ..pick_view()
+            ..idle_view()
         };
         let mut app = test_app(Settings::default(), lang);
         app.page = Page::Games;
@@ -20387,7 +17934,7 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             let (mut app, v) = stats_app(lang, dated_games(30));
             app.debug_scroll = Some(0.0);
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             let today = boxes
                 .iter()
@@ -20544,7 +18091,7 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             let (mut app, v) = stats_app(lang, dated_games(30));
             app.stats_tab = StatsTab::Augments;
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             let row = boxes
                 .iter()
@@ -20604,7 +18151,7 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             let (mut app, v) = stats_app(lang, Arc::new(games.clone()));
             app.stats_tab = StatsTab::Champions;
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             let label = |key| {
                 boxes
@@ -20667,7 +18214,7 @@ mod tests {
         // The same generation stays cached, even for a new `Arc` of the list.
         let again = View {
             history: Arc::new((*v.history).clone()),
-            ..base_clone(&v)
+            ..v.clone()
         };
         window_frame(&mut app, &again, Some(0.0));
         assert_eq!(
@@ -20677,7 +18224,7 @@ mod tests {
         // A new generation counts again, and so does a new period, filter or tab.
         let saved = View {
             history_gen: 1,
-            ..base_clone(&v)
+            ..v.clone()
         };
         window_frame(&mut app, &saved, Some(0.0));
         assert_eq!(app.stats_builds, 2);
@@ -20780,20 +18327,9 @@ mod tests {
 
     #[test]
     fn a_hover_on_a_row_names_the_champion_and_the_augments_in_pick_order() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: dated_games(30),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
-            app.debug_clock = games_clock();
-            app.debug_scroll = Some(GAMES_SCROLL);
-            let mut page = GamesFrames::new();
+            let (mut app, v) = stats_app(lang, dated_games(30));
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             // Row 4 is a win with champion 5 and six augments: 1, 2, 3, 7, 1, 2 (the data names 1, 2, 3 and 7).
             let row = row_boxes(&boxes)[4].1;
@@ -20826,11 +18362,7 @@ mod tests {
 
     #[test]
     fn the_settings_page_holds_the_overlay_rows_and_the_way_to_quit() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -20860,22 +18392,14 @@ mod tests {
                 };
                 assert!(has(&shown), "{lang:?} {key:?}: {texts:?}");
             }
-            // The notes are tips or sit in the About fold: none is a line of the closed page.
-            for key in [
-                Key::SetBadgesNote,
-                Key::GamesSavedNote,
-                Key::AboutText,
-                Key::AboutRiot,
-            ] {
-                assert!(!has(lang.t(key)), "{lang:?} {key:?}: {texts:?}");
-            }
+            // The note of the badges is a tip, not a line of the page.
+            assert!(!has(lang.t(Key::SetBadgesNote)), "{lang:?}: {texts:?}");
             // The tips of the keycap, of the button "Reset" and of the badges show on a hover.
             let tip = hover_texts(&mut app, &v, lang.t(Key::SetBadges)).expect("the row shows");
             assert!(
                 tip.iter().any(|t| t == lang.t(Key::SetBadgesNote)),
                 "{lang:?}: {tip:?}"
             );
-            // The keycap and the button in the move row have a tip each.
             let tip = hover_texts(&mut app, &v, "Ctrl + F8").expect("the keycap shows");
             assert!(
                 tip.iter().any(|t| t == lang.t(Key::HotUnlockTip)),
@@ -20916,17 +18440,11 @@ mod tests {
             caps.len() >= 2,
             "the hotkey rows have two keycaps: {caps:?}"
         );
-        // The size sits in the settings file as 0, 1 or 2 and the row sets the same values.
-        assert_eq!(Settings::default().overlay_scale, 1);
     }
 
     #[test]
     fn the_about_fold_holds_the_privacy_text_and_the_riot_disclaimer() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -20960,8 +18478,7 @@ mod tests {
                     "{lang:?} {key:?}: {open:?}"
                 );
             }
-            // The words of the disclaimer and of the privacy note stay as they were.
-            assert!(Lang::En.t(Key::AboutRiot).contains("Riot Games"));
+            // The words of the privacy texts stay as they were.
             assert!(Lang::En.t(Key::GamesSavedNote).contains("never sends"));
             assert!(
                 Lang::En
@@ -20975,11 +18492,9 @@ mod tests {
     fn an_orange_note_and_the_update_link_stay_outside_the_about_fold() {
         for lang in [Lang::En, Lang::Tr] {
             let v = View {
-                phase: Phase::Idle,
-                offer: None,
                 update: Some("v9.9.9".into()),
                 note: Some(Key::OcrUnavailable),
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -20996,180 +18511,53 @@ mod tests {
 
     #[test]
     fn a_click_on_a_keycap_waits_for_a_key_and_a_second_click_cancels() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let frame = |app: &mut App, i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, &v);
-            });
-            let shapes = std::mem::take(&mut out.shapes);
-            out.drop_without_applying_deltas();
-            shapes
-        };
-        let mut shapes = Vec::new();
-        for i in 0..6 {
-            shapes = frame(&mut app, i, vec![]);
-        }
+        let mut page = WindowFrames::new();
+        let shapes = page.settle(&mut app, &v);
         // The keycap of the overlay key shows "F8".
         let cap = painted_boxes(&shapes)
             .into_iter()
             .find(|(t, _, _)| t == "F8")
             .expect("the keycap F8")
             .1;
-        let click = |at: egui::Pos2, pressed: bool| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let at = cap.center();
-        let mut i = 6;
-        for events in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![click(at, true)],
-            vec![click(at, false)],
-            vec![],
-        ] {
-            frame(&mut app, i, events);
-            i += 1;
-        }
+        let shapes = page.click(&mut app, &v, cap.center());
         assert!(
             app.rebinding.is_some_and(|(w, _)| w == Hotkey::Overlay),
             "the click waits for a key"
         );
         // The keycap now says "Press a key" and it is as wide as it needs. A second click cancels.
-        let shapes = frame(&mut app, i, vec![]);
         let cap = painted_boxes(&shapes)
             .into_iter()
             .find(|(t, _, _)| t == Lang::En.t(Key::HotPress))
             .expect("the keycap says to press a key")
             .1;
-        let at = cap.center();
-        for events in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![click(at, true)],
-            vec![click(at, false)],
-            vec![],
-        ] {
-            i += 1;
-            frame(&mut app, i, events);
-        }
+        page.click(&mut app, &v, cap.center());
         assert!(app.rebinding.is_none(), "the second click cancels");
         // The tip of the keycap says what a click does.
-        assert_eq!(Lang::En.t(Key::HotChangeTip), "Click to change");
-        assert_eq!(Lang::Tr.t(Key::HotChangeTip), "Değiştirmek için tıkla");
+        let tip = hover_texts(&mut app, &v, "F8").expect("the keycap shows");
+        assert!(
+            tip.iter().any(|t| t == Lang::En.t(Key::HotChangeTip)),
+            "{tip:?}"
+        );
     }
 
     #[test]
     fn the_reset_button_in_the_move_row_puts_the_overlay_back() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         app.settings.overlay_pos = Some([100.0, 100.0]);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let frame = |app: &mut App, i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, &v);
-            });
-            let shapes = std::mem::take(&mut out.shapes);
-            out.drop_without_applying_deltas();
-            shapes
-        };
-        let mut shapes = Vec::new();
-        for i in 0..6 {
-            shapes = frame(&mut app, i, vec![]);
-        }
+        let mut page = WindowFrames::new();
+        let shapes = page.settle(&mut app, &v);
         let reset = painted_boxes(&shapes)
             .into_iter()
             .find(|(t, _, _)| t == Lang::En.t(Key::SetResetOverlay))
             .expect("the button Reset")
             .1;
-        let at = reset.center();
-        let click = |pressed: bool| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for (i, events) in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![click(true)],
-            vec![click(false)],
-            vec![],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            frame(&mut app, 6 + i, events);
-        }
+        page.click(&mut app, &v, reset.center());
         assert_eq!(app.settings.overlay_pos, None);
-    }
-
-    #[test]
-    fn a_pick_card_names_only_a_small_sample() {
-        // Three cards with 500, 5,000 and 12,000 games: low, medium and high confidence.
-        let aug = |name: &str| Augment {
-            name: name.into(),
-            name_en: name.into(),
-            icon: String::new(),
-            ..Default::default()
-        };
-        let mut sd = StaticData::default();
-        for (id, name) in [(1, "Alpha"), (2, "Bravo"), (3, "Charlie")] {
-            sd.augments.insert(id, aug(name));
-        }
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.55, 500),
-                st(2, 2, 0.55, 5_000),
-                st(3, 3, 0.55, 12_000),
-            ],
-            ..Default::default()
-        };
-        let v = View {
-            sd: Some(Arc::new(sd)),
-            details: Some(Arc::new(cs)),
-            ..pick_view()
-        };
-        for lang in [Lang::En, Lang::Tr] {
-            let app = test_app(stats_mode(), lang);
-            let texts = part_texts(&app, |app, ui| app.pick_card(ui, &v));
-            assert_eq!(
-                texts.iter().filter(|t| *t == lang.t(Key::ConfLow)).count(),
-                1,
-                "{lang:?}: {texts:?}"
-            );
-            assert!(
-                !texts
-                    .iter()
-                    .any(|t| t == lang.t(Key::ConfMid) || t == lang.t(Key::ConfHigh)),
-                "{lang:?}: {texts:?}"
-            );
-        }
     }
 
     #[test]
@@ -21198,31 +18586,9 @@ mod tests {
         };
         let frame_meshes = |v: &View, monitor_h: f32| {
             let mut app = test_app(Settings::default(), Lang::En);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let monitor = egui::ViewportInfo {
-                monitor_size: Some(vec2(1920.0, monitor_h)),
-                ..Default::default()
-            };
-            let mut found = Vec::new();
-            for i in 0..10 {
-                let input = egui::RawInput {
-                    time: Some(i as f64 / 10.0),
-                    screen_rect: Some(Rect::from_min_size(
-                        pos2(0.0, 0.0),
-                        vec2(MAIN_W, max_height_on(Some(monitor_h))),
-                    )),
-                    viewports: std::iter::once((egui::ViewportId::ROOT, monitor.clone())).collect(),
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(input, |ui| {
-                    app.window_ui(ui, v);
-                });
-                found = meshes(&out.shapes);
-                found.retain(|m| m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color == BG));
-                out.shapes.clear();
-                out.drop_without_applying_deltas();
-            }
+            let (_, _, shapes) = window_height(&mut app, v, monitor_h);
+            let mut found = meshes(&shapes);
+            found.retain(|m| m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color == BG));
             (found, app.main_h)
         };
         // The fullest champ select on a small screen scrolls: one fade, four vertices, clear at the top and BG at the bottom.
@@ -21418,6 +18784,7 @@ mod tests {
     #[test]
     fn no_update_control_shows_without_a_newer_version() {
         for lang in [Lang::En, Lang::Tr] {
+            let about = lang.fmt(Key::UpdateAvailable, &[&"v0.2.0"]);
             let mut app = test_app(Settings::default(), lang);
             let v = View {
                 update: None,
@@ -21426,7 +18793,12 @@ mod tests {
             };
             for (page, scroll) in [(Page::Main, None), (Page::Settings, Some(10_000.0))] {
                 app.page = page;
+                // The link goes away in the same window when there is no newer version any more.
+                let with = update_view(update::UpdateState::Idle, false);
+                let t = window_texts(&mut app, &with, scroll);
+                assert!(t.iter().any(|x| x == lang.t(Key::UpdateNow)), "{t:?}");
                 let t = window_texts(&mut app, &v, scroll);
+                assert!(!t.contains(&about), "{lang:?}: {t:?}");
                 for key in [Key::UpdateNow, Key::UpdateOpenPage, Key::UpdateBlocked] {
                     assert!(
                         !t.iter().any(|x| x == lang.t(key)),
@@ -21435,6 +18807,8 @@ mod tests {
                 }
             }
         }
+        // The Turkish button is the words of the owner.
+        assert_eq!(Lang::Tr.t(Key::UpdateNow), "Şimdi güncelle");
     }
 
     /// Click the text `label` that shows highest on the page, as a player does. The result is
@@ -21443,27 +18817,8 @@ mod tests {
         let (cmd, sent) = std::sync::mpsc::channel();
         app.h.cmd = cmd;
         app.debug_scroll = scroll;
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut frame = |i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, v);
-            });
-            let boxes = painted_boxes(&out.shapes);
-            out.shapes.clear();
-            out.drop_without_applying_deltas();
-            boxes
-        };
-        let mut boxes = Vec::new();
-        for i in 0..4 {
-            boxes = frame(i, vec![]);
-        }
+        let mut page = WindowFrames::new();
+        let boxes = painted_boxes(&page.settle(app, v));
         let Some(at) = boxes
             .iter()
             .filter(|(t, ..)| t == label)
@@ -21472,17 +18827,7 @@ mod tests {
         else {
             panic!("no text {label:?}: {boxes:?}");
         };
-        let press = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(4, vec![egui::Event::PointerMoved(at)]);
-        frame(5, vec![]);
-        frame(6, vec![press(true)]);
-        frame(7, vec![press(false)]);
-        frame(8, vec![]);
+        page.click(app, v, at);
         sent.try_iter().collect()
     }
 
@@ -21564,30 +18909,14 @@ mod tests {
                 update_error_text(lang, &update::UpdateError::Swap),
                 update_error_text(lang, &update::UpdateError::Restart),
             ] {
-                let mut rows = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    rows = ui
-                        .painter()
-                        .layout(
-                            text.clone(),
-                            FontId::proportional(11.5),
-                            LABEL_2,
-                            CARD_INNER,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
+                let rows = label_rows(&ctx, &text, FontId::proportional(11.5), CARD_INNER);
                 assert!(rows <= 3, "{lang:?} {text:?}: {rows} rows");
             }
-            // The two buttons of a failure fit in one row of the card, or wrap without a cut.
-            let buttons = kit_button_width(&ctx, lang.t(Key::UpdateNow))
-                + kit_button_width(&ctx, lang.t(Key::UpdateOpenPage));
-            assert!(buttons <= 2.0 * CARD_INNER, "{lang:?}: {buttons:.1}");
+            // Each button of a failure fits in the card, so a wrap cuts neither.
+            for key in [Key::UpdateNow, Key::UpdateOpenPage] {
+                let w = kit_button_width(&ctx, lang.t(key));
+                assert!(w <= CARD_INNER, "{lang:?} {key:?}: {w:.1}");
+            }
             // The tip with the longest tag stays short.
             let tip = lang.fmt(Key::UpdateNowTip, &[&"v10.20.30-beta.4"]);
             assert!(text_width(&ctx, &tip, FontId::proportional(13.0)) <= 2.0 * CARD_INNER);

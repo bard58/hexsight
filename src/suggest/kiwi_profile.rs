@@ -29,9 +29,6 @@ pub enum Reach {
 pub struct Profile {
     pub dmg: Dmg,
     pub reach: Reach,
-    /// A tank or a fighter: the front line.
-    pub front: bool,
-    pub support: bool,
 }
 
 /// Champions whose roles do not tell the damage type, by alias.
@@ -58,22 +55,6 @@ const DAMAGE: &[(&str, Dmg)] = &[
     ("Senna", Dmg::Ad),
 ];
 
-/// Champions whose roles do not tell the range, by alias.
-const REACH: &[(&str, Reach)] = &[
-    ("Quinn", Reach::Ranged),
-    ("Urgot", Reach::Ranged),
-    ("Kennen", Reach::Ranged),
-    ("Teemo", Reach::Ranged),
-    ("Gnar", Reach::Unknown),
-    ("Jayce", Reach::Unknown),
-    ("Elise", Reach::Unknown),
-    ("Nidalee", Reach::Unknown),
-    ("Vladimir", Reach::Melee),
-    ("Singed", Reach::Melee),
-    ("Rumble", Reach::Melee),
-    ("Amumu", Reach::Melee),
-];
-
 fn listed<T: Copy>(list: &[(&str, T)], alias: &str) -> Option<T> {
     list.iter()
         .find(|(a, _)| a.eq_ignore_ascii_case(alias))
@@ -98,19 +79,14 @@ impl Profile {
                 _ => Dmg::Mixed,
             },
         });
-        let reach = listed(REACH, alias).unwrap_or(match first {
+        let reach = match first {
             Some("marksman" | "mage") => Reach::Ranged,
             Some("fighter" | "tank" | "assassin") => Reach::Melee,
             Some("support") if has("tank") => Reach::Melee,
             Some("support") if has("mage") || has("marksman") => Reach::Ranged,
             _ => Reach::Unknown,
-        });
-        Profile {
-            dmg,
-            reach,
-            front: has("tank") || has("fighter"),
-            support: has("support"),
-        }
+        };
+        Profile { dmg, reach }
     }
 }
 
@@ -163,7 +139,7 @@ pub enum Fill {
     Front,
 }
 
-fn has_tank_role(sd: &StaticData, champion: i64) -> bool {
+pub(super) fn has_tank_role(sd: &StaticData, champion: i64) -> bool {
     sd.roles
         .get(&champion)
         .is_some_and(|r| r.iter().any(|x| x == "tank"))
@@ -190,12 +166,9 @@ pub fn team_gaps(team: &[i64], sd: &StaticData, shares: &HashMap<i64, f32>) -> G
 }
 
 /// The gaps of `gaps` that `champion` fills. It is Hexsight's own rule on roles, not a rate.
-pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData, shares: &HashMap<i64, f32>) -> Vec<Fill> {
+pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData) -> Vec<Fill> {
     let mut out = Vec::new();
-    if champion <= 0 {
-        return out;
-    }
-    let p = Profile::of(sd, champion, shares.get(&champion).copied());
+    let p = Profile::of(sd, champion, None);
     if gaps.short_ap() && p.dmg == Dmg::Ap {
         out.push(Fill::AddsAp);
     }
@@ -211,20 +184,12 @@ pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData, shares: &HashMap<i64, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Champion;
+    use crate::suggest::testkit::champ;
 
     fn sd_of(list: &[(i64, &str, &[&str])]) -> StaticData {
         let mut sd = StaticData::default();
         for (id, alias, roles) in list {
-            sd.champions.insert(
-                *id,
-                Champion {
-                    id: *id,
-                    name: alias.to_string(),
-                    alias: alias.to_string(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(*id, champ(*id, alias, alias));
             sd.roles
                 .insert(*id, roles.iter().map(|r| r.to_string()).collect());
         }
@@ -240,12 +205,10 @@ mod tests {
         ]);
         let lux = Profile::of(&sd, 1, None);
         assert_eq!((lux.dmg, lux.reach), (Dmg::Ap, Reach::Ranged));
-        assert!(lux.support && !lux.front);
         let jinx = Profile::of(&sd, 2, None);
         assert_eq!((jinx.dmg, jinx.reach), (Dmg::Ad, Reach::Ranged));
         let garen = Profile::of(&sd, 3, None);
         assert_eq!((garen.dmg, garen.reach), (Dmg::Ad, Reach::Melee));
-        assert!(garen.front);
     }
 
     #[test]
@@ -292,9 +255,9 @@ mod tests {
         let g = team_gaps(&[1, 2, 3, 4, 1], &sd, &none);
         assert_eq!((g.ap, g.known), (0, 5));
         assert!(g.short_ap() && !g.short_ad() && g.no_front());
-        assert!(fills(6, &g, &sd, &none).contains(&Fill::AddsAp));
-        assert!(!fills(1, &g, &sd, &none).contains(&Fill::AddsAp));
-        assert_eq!(fills(5, &g, &sd, &none), vec![Fill::Front]);
+        assert!(fills(6, &g, &sd).contains(&Fill::AddsAp));
+        assert!(!fills(1, &g, &sd).contains(&Fill::AddsAp));
+        assert_eq!(fills(5, &g, &sd), vec![Fill::Front]);
     }
 
     #[test]
@@ -304,7 +267,7 @@ mod tests {
         let g = team_gaps(&[1, 2, 5, 4, 1], &sd, &none);
         assert_eq!(g.front, 1);
         assert!(!g.no_front());
-        assert!(!fills(5, &g, &sd, &none).contains(&Fill::Front));
+        assert!(!fills(5, &g, &sd).contains(&Fill::Front));
     }
 
     #[test]
@@ -315,7 +278,7 @@ mod tests {
         assert_eq!(g.known, 1);
         // One champion is not a team: no gap is clear yet.
         assert!(!g.any());
-        assert!(fills(0, &team_gaps(&[1, 2, 3, 4], &sd, &none), &sd, &none).is_empty());
+        assert!(fills(0, &team_gaps(&[1, 2, 3, 4], &sd, &none), &sd).is_empty());
     }
 
     #[test]
@@ -325,7 +288,7 @@ mod tests {
         let g = team_gaps(&[1, 4, 6, 7, 5], &sd, &none);
         assert!(!g.any());
         for id in 1..=7 {
-            assert!(fills(id, &g, &sd, &none).is_empty());
+            assert!(fills(id, &g, &sd).is_empty());
         }
     }
 
@@ -356,11 +319,8 @@ mod tests {
             writes,
             vec![
                 "\"POST\",",
-                "(\"DELETE\", _) => self",
                 "(\"PATCH\", Some(b)) => self",
                 "(\"POST\", None) => self",
-                "(\"POST\", Some(b)) => self",
-                "(\"PUT\", Some(b)) => self",
                 "lcu.send(\"PATCH\", GAME_SETTINGS, Some(&body))?;",
                 "lcu.send(\"POST\", GAME_SETTINGS_SAVE, None)",
                 "lcu.send(\"POST\", route, None)",

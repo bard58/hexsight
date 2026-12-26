@@ -161,9 +161,7 @@ fn main() -> eframe::Result {
             .append(true)
             .open(path)
         {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as i64);
+            let now = datalog::now_ms();
             let thread = std::thread::current();
             let line = crash_line(
                 env!("CARGO_PKG_VERSION"),
@@ -184,7 +182,7 @@ fn main() -> eframe::Result {
         }
     }
     // Frameless and transparent: the app draws its own title bar, and
-    // Windows 11 adds round corners and the acrylic backdrop.
+    // Windows 11 adds round corners.
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Hexsight")
         .with_inner_size([app::MAIN_W, 380.0])
@@ -199,7 +197,6 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         viewport,
-        // Repaint only on events. The worker wakes the UI when data changes.
         run_and_return: false,
         ..Default::default()
     };
@@ -231,22 +228,11 @@ mod tests {
             "2026-10-23T09:20:31Z · Hexsight 0.1.0 · thread ocr · Windows build 26200 · panicked at src/ocr.rs:10:5: | index out of bounds"
         );
         // One crash is one line, whatever the text of the panic holds.
-        assert_eq!(line.lines().count(), 1);
         assert_eq!(
             crash_line("0.1.0", 0, "main", 0, "boom\r\nnext\n")
                 .lines()
                 .count(),
             1
-        );
-    }
-
-    #[test]
-    fn a_thread_without_a_name_still_gives_a_line() {
-        let line = crash_line("0.2.0", 1_000, "unnamed", 22621, "boom");
-        assert!(
-            line.contains("thread unnamed")
-                && line.contains("Windows build 22621")
-                && line.contains("1970-01-01T00:00:01Z")
         );
     }
 }

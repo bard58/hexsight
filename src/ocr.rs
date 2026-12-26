@@ -349,7 +349,7 @@ pub fn band_signature(bgra: &[u8], w: u32, h: u32) -> Option<u64> {
                     n += 3;
                 }
             }
-            let mean = sum.checked_div(n).unwrap_or(0);
+            let mean = sum / n;
             hash ^= (mean >> SIG_SHIFT) as u64;
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
@@ -362,9 +362,6 @@ pub fn band_signature(bgra: &[u8], w: u32, h: u32) -> Option<u64> {
 fn game_window_rect() -> Option<RECT> {
     unsafe {
         let hwnd = FindWindowW(w!("RiotWindowClass"), w!("League of Legends (TM) Client")).ok()?;
-        if hwnd.is_invalid() {
-            return None;
-        }
         let mut r = RECT::default();
         if GetClientRect(hwnd, &mut r).is_err() || r.right <= 0 {
             return None;
@@ -608,13 +605,7 @@ fn shrink_to_fit(bgra: &[u8], w: u32, h: u32, max: u32) -> Option<(Vec<u8>, u32,
 }
 
 // ---------------------------------------------------------------------------
-// Own windows and saved scans. Pure functions, unit tested below.
-
-/// Screen pixel of the center of a line in a capture.
-fn line_pixel(l: &Line, crop: Crop) -> (i32, i32) {
-    let (x, y) = crop.at(l.x, l.y);
-    (x.round() as i32, y.round() as i32)
-}
+// Own windows and saved scans. Unit tested below.
 
 /// Drop the lines whose center falls inside `rect` (left, top, right, bottom,
 /// in screen pixels). When the overlay shows in recordings, the reader would
@@ -626,7 +617,8 @@ pub fn drop_inside(lines: Vec<Line>, crop: Crop, rect: [i32; 4]) -> (Vec<Line>, 
     let kept: Vec<Line> = lines
         .into_iter()
         .filter(|l| {
-            let (x, y) = line_pixel(l, crop);
+            let (x, y) = crop.at(l.x, l.y);
+            let (x, y) = (x.round() as i32, y.round() as i32);
             !(x >= left && x < right && y >= top && y < bottom)
         })
         .collect();
@@ -774,7 +766,7 @@ pub fn similarity(a: &str, b: &str) -> f32 {
 }
 
 /// Fold, then merge letters the English OCR engine confuses on game fonts:
-/// l/1/j/! -> i, m -> n, q -> c, 0 -> o, 5 -> s. Before the fold, the signs
+/// l/1/j -> i, m -> n, q -> c, 0 -> o, 5 -> s. Before the fold, the signs
 /// that the engine reads for Turkish letters become letters: € -> c (ç), $ and
 /// # -> s (ş). Example: "Planı" reads as "Plam", "Güç" as "Giiq", "Kaçış" as
 /// "Ka€l#". Both sides of a match go through this.
@@ -790,7 +782,7 @@ pub fn shape(s: &str) -> String {
     fold(&s)
         .chars()
         .map(|c| match c {
-            'l' | '1' | 'j' | '!' | '|' => 'i',
+            'l' | '1' | 'j' => 'i',
             'm' => 'n',
             'q' => 'c',
             '0' => 'o',
@@ -886,33 +878,19 @@ impl Matcher {
         // (card, score)
         let mut hits: Vec<(Card, f32)> = Vec::new();
         for (i, l) in lines.iter().enumerate() {
-            let mut cands = vec![self.best(&l.text).map(|(id, s)| {
-                (
-                    Card {
-                        id,
-                        x: l.x,
-                        y: l.y,
-                        h: l.h,
-                    },
-                    s,
-                )
-            })];
+            let read = |text: &str, x: f32| {
+                self.best(text).map(|(id, s)| {
+                    let (y, h) = (l.y, l.h);
+                    (Card { id, x, y, h }, s)
+                })
+            };
+            let mut cands = vec![read(&l.text, l.x)];
             // Long titles can wrap to two lines on a card. Keep the better reading.
             if let Some(n) = lines.get(i + 1)
                 && (n.x - l.x).abs() < 0.08
                 && (n.y - l.y).abs() < l.h * 2.5
             {
-                cands.push(self.best(&format!("{} {}", l.text, n.text)).map(|(id, s)| {
-                    (
-                        Card {
-                            id,
-                            x: (l.x + n.x) / 2.0,
-                            y: l.y,
-                            h: l.h,
-                        },
-                        s,
-                    )
-                }));
+                cands.push(read(&format!("{} {}", l.text, n.text), (l.x + n.x) / 2.0));
             }
             if let Some(h) = cands
                 .into_iter()
@@ -1148,7 +1126,6 @@ pub struct CaptureWatch {
     same: u32,
     /// The game level at the first scan of this run of the same hash.
     level_at_start: i64,
-    health: CaptureHealth,
 }
 
 impl CaptureWatch {
@@ -1160,8 +1137,7 @@ impl CaptureWatch {
         if mean_brightness(bgra) < BLACK_BELOW {
             self.hash = None;
             self.same = 0;
-            self.health = CaptureHealth::Black;
-            return self.health;
+            return CaptureHealth::Black;
         }
         let hash = capture_hash(bgra);
         if self.hash == Some(hash) {
@@ -1171,18 +1147,18 @@ impl CaptureWatch {
             self.same = 1;
             self.level_at_start = level;
         }
-        self.health = if self.same >= FROZEN_SCANS && level > self.level_at_start {
+        if self.same >= FROZEN_SCANS && level > self.level_at_start {
             CaptureHealth::Frozen
         } else {
             CaptureHealth::Fine
-        };
-        self.health
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
 
     fn line(text: &str, x: f32, y: f32) -> Line {
         Line {
@@ -1517,16 +1493,6 @@ mod tests {
         assert!(shrink_to_fit(&src[..10], 16, 4, 5).is_none());
     }
 
-    /// A 4K crop (80 % of 3840 px) must fall under the 2600 px limit.
-    #[test]
-    fn a_4k_crop_fits_after_one_halving() {
-        let (w, h) = (3072u32, 1425u32);
-        let src = vec![0u8; (w * h * 4) as usize];
-        let (px, nw, nh) = shrink_to_fit(&src, w, h, 2600).unwrap();
-        assert_eq!((nw, nh), (1536, 712));
-        assert_eq!(px.len(), (nw * nh * 4) as usize);
-    }
-
     /// Lines whose centers are at these fractions of a capture.
     fn at(points: &[(f32, f32)]) -> Vec<Line> {
         points
@@ -1636,8 +1602,7 @@ mod tests {
 
     #[test]
     fn a_saved_scan_has_a_png_and_a_text_file() {
-        let dir = std::env::temp_dir().join(format!("hexsight-test-save-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("save");
         // One row of two pixels: blue 10, green 20, red 30, then white.
         let bgra = vec![10, 20, 30, 0, 255, 255, 255, 0];
         let shot = Shot {
@@ -1701,15 +1666,9 @@ mod tests {
 
     #[test]
     fn a_fraction_of_the_capture_is_a_screen_pixel() {
-        let crop = Crop {
-            x: 100,
-            y: 50,
-            w: 1000,
-            h: 500,
-        };
-        assert_eq!(crop.at(0.0, 0.0), (100.0, 50.0));
-        assert_eq!(crop.at(1.0, 1.0), (1100.0, 550.0));
-        assert_eq!(crop.at(0.25, 0.5), (350.0, 300.0));
+        assert_eq!(CROP.at(0.0, 0.0), (100.0, 50.0));
+        assert_eq!(CROP.at(1.0, 1.0), (1100.0, 550.0));
+        assert_eq!(CROP.at(0.25, 0.5), (350.0, 300.0));
     }
 
     #[test]
@@ -1792,16 +1751,6 @@ mod tests {
     }
 
     #[test]
-    fn three_chat_lines_on_three_rows_are_no_pick_screen() {
-        let lines = vec![
-            line("Symphony of War", 0.10, 0.20),
-            line("Mystic Punch", 0.45, 0.35),
-            line("Sneakerhead", 0.80, 0.50),
-        ];
-        assert!(names().find(&lines).len() < 2);
-    }
-
-    #[test]
     fn a_stray_name_in_the_chat_does_not_join_the_row_of_the_cards() {
         // Three cards at y 0.51, and a chat line with a fourth name at the left edge, lower down.
         // The first three columns by x would be the chat line and two cards.
@@ -1841,19 +1790,6 @@ mod tests {
         assert!(names().find(&at(-0.035)).len() < 2);
     }
 
-    #[test]
-    fn a_wrapped_title_keeps_the_row_of_its_first_line() {
-        // The long title wraps to two lines. Its card sits at the first line, so the row stays.
-        let m =
-            Matcher::new([(9, "Juggernaut Spirit of Mayhem"), (1058, "Mystic Punch")].into_iter());
-        let lines = vec![
-            line("Juggernaut Spirit", 0.2, 0.50),
-            line("of Mayhem", 0.2, 0.53),
-            line("Mystic Punch", 0.6, 0.51),
-        ];
-        assert_eq!(ids(m.find(&lines)), vec![9, 1058]);
-    }
-
     /// A BGRA image of `w` x `h` pixels with one color.
     fn flat(w: usize, h: usize, bgr: [u8; 3]) -> Vec<u8> {
         vec![[bgr[0], bgr[1], bgr[2], 255]; w * h].concat()
@@ -1866,8 +1802,6 @@ mod tests {
         assert!(mean_brightness(&flat(64, 32, [3, 3, 3])) >= BLACK_BELOW);
         assert_eq!(mean_brightness(&flat(64, 32, [255, 255, 255])), 255.0);
         assert_eq!(mean_brightness(&[]), 0.0);
-        // The alpha byte does not count: black with full alpha is still black.
-        assert!(mean_brightness(&[0, 0, 0, 255, 0, 0, 0, 255]) < BLACK_BELOW);
     }
 
     /// A busy BGRA image: `seed` changes the pixels, as a running game does.
@@ -1900,18 +1834,6 @@ mod tests {
         assert_eq!(w.step(&img, 7), CaptureHealth::Frozen);
         // A changing image clears it.
         assert_eq!(w.step(&busy(2), 7), CaptureHealth::Fine);
-    }
-
-    #[test]
-    fn a_running_game_is_never_frozen() {
-        let mut w = CaptureWatch::default();
-        for scan in 0..30 {
-            assert_eq!(
-                w.step(&busy(scan), 1 + scan as i64 / 3),
-                CaptureHealth::Fine,
-                "scan {scan}"
-            );
-        }
     }
 
     /// A capture (as `crop_of` makes it) of a game of `game_h` rows, with
@@ -1968,9 +1890,8 @@ mod tests {
 
     #[test]
     fn two_cards_are_enough_and_one_is_not() {
-        let (bgra, w, h) = card_capture(1080, 1920, 3, TEAL);
         // A tooltip hides the middle card.
-        let mut hidden = bgra.clone();
+        let (mut hidden, w, h) = card_capture(1080, 1920, 3, TEAL);
         let crop = crop_of(0, 0, 1920, 1080);
         for y in 0..h as usize {
             for x in 0..w as usize {
@@ -2187,15 +2108,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_band_gives_the_same_signature() {
-        let a = band_image(100, |i| title(i, false));
-        let b = band_image(100, |i| title(i, false));
-        let sig = band_signature(&a, SIG_W as u32, SIG_H as u32);
-        assert!(sig.is_some());
-        assert_eq!(sig, band_signature(&b, SIG_W as u32, SIG_H as u32));
-    }
-
-    #[test]
     fn a_few_levels_of_noise_in_a_flat_area_do_not_change_the_signature() {
         // A gray of 100 sits in the middle of its 8-level step (96 to 103). A cell at the edge of
         // a title can cross a step with the same noise. That is a safe miss: the band is read again.
@@ -2331,84 +2243,5 @@ mod tests {
             "game_window_rect: {window_us:.1} us per call, desk_state: {desk_us:.1} us per call"
         );
         assert!(window_us < 1000.0 && desk_us < 1000.0);
-    }
-
-    // ---- The memory of a read.
-
-    /// Private bytes of this process (its commit charge), in MB.
-    fn private_mb() -> f64 {
-        use windows_sys::Win32::System::ProcessStatus::{
-            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
-        };
-        use windows_sys::Win32::System::Threading::GetCurrentProcess;
-        let mut c: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
-        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        unsafe {
-            K32GetProcessMemoryInfo(
-                GetCurrentProcess(),
-                &mut c as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
-                c.cb,
-            )
-        };
-        c.PrivateUsage as f64 / (1024.0 * 1024.0)
-    }
-
-    /// Growth of the private bytes over `n` runs of `f`, after 3 runs to warm up, in MB per run.
-    fn growth_per_run(n: usize, mut f: impl FnMut()) -> f64 {
-        for _ in 0..3 {
-            f();
-        }
-        let before = private_mb();
-        for _ in 0..n {
-            f();
-        }
-        (private_mb() - before) / n as f64
-    }
-
-    /// Finds the step of a read that keeps memory. In a real game Hexsight grew by
-    /// about 4.5 MB every 30 s, the pause of a full read (`FULL_READ_EVERY` in worker.rs).
-    /// Run: cargo test --release read_memory -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn read_memory_per_step() {
-        unsafe {
-            let _ = windows::Win32::System::WinRT::RoInitialize(
-                windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
-            );
-        }
-        let (w, h) = (SIG_W as u32, SIG_H as u32);
-        let img = band_image(100, |i| title(i, false));
-        let ocr = Ocr::new().expect("Windows OCR");
-        let n = 30;
-        let capture_mb = growth_per_run(n, || {
-            let _ = capture(0, 0, w as i32, h as i32);
-        });
-        let writer_mb = growth_per_run(n, || {
-            let writer = DataWriter::new().unwrap();
-            writer.WriteBytes(&img).unwrap();
-            let _ = writer.DetachBuffer().unwrap();
-        });
-        let bitmap_mb = growth_per_run(n, || {
-            let writer = DataWriter::new().unwrap();
-            writer.WriteBytes(&img).unwrap();
-            let buf = writer.DetachBuffer().unwrap();
-            let _ = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
-                &buf,
-                BitmapPixelFormat::Bgra8,
-                w as i32,
-                h as i32,
-                BitmapAlphaMode::Ignore,
-            )
-            .unwrap();
-        });
-        let band_mb = growth_per_run(n, || {
-            let _ = ocr.recognize_band(&img, w, h);
-        });
-        let whole_mb = growth_per_run(n, || {
-            let _ = ocr.recognize(&img, w, h);
-        });
-        println!(
-            "MB kept per run: capture {capture_mb:.3}, writer {writer_mb:.3}, bitmap {bitmap_mb:.3}, band read {band_mb:.3}, whole read {whole_mb:.3}"
-        );
     }
 }

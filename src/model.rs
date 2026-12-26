@@ -1,6 +1,6 @@
 //! Internal data model. Data sources map their JSON into these types.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]
 pub struct Augment {
@@ -9,11 +9,10 @@ pub struct Augment {
     pub name_en: String,
     pub icon: String,
     /// The `augmentNameId` of the data, for example "ARAM_Multishot".
-    /// Read by the grade rules of a later step.
-    #[allow(dead_code)]
     pub api: String,
     pub rarity: Rarity,
-    pub kinds: Kinds,
+    /// A quest card.
+    pub quest: bool,
 }
 
 /// The rarity of a card, from the static data. It is no rate.
@@ -24,25 +23,6 @@ pub enum Rarity {
     Prismatic,
     #[default]
     Unknown,
-}
-
-/// The kinds of a card (`augmentDisplayTags`) as a bit set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Kinds(pub u8);
-
-impl Kinds {
-    pub const DAMAGE: u8 = 1 << 0;
-    pub const RESILIENCE: u8 = 1 << 1;
-    pub const UTILITY: u8 = 1 << 2;
-    pub const SPEED: u8 = 1 << 3;
-    pub const ALLY: u8 = 1 << 4;
-    /// A quest card. `kQuestline` maps here too.
-    pub const QUEST: u8 = 1 << 5;
-    pub const GENERAL: u8 = 1 << 6;
-
-    pub fn has(self, bit: u8) -> bool {
-        self.0 & bit != 0
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -61,7 +41,6 @@ pub struct Item {
 
 #[derive(Clone, Debug, Default)]
 pub struct AugStat {
-    pub augment_id: i64,
     pub win_rate: f32,
     pub games: u32,
     /// Index into TIER_NAMES. 0 = S+, higher is worse.
@@ -75,9 +54,6 @@ pub struct Build {
     pub items: Vec<i64>,
     /// The top starting set. A repeated id is a repeated buy (two potions).
     pub starters: Vec<i64>,
-    /// Not shown anywhere now: the item sets carry no rate. Kept with the data.
-    #[allow(dead_code)]
-    pub win_rate: f32,
     /// The next starting set that differs from the top one. Empty when none.
     pub starters_alt: Vec<i64>,
     /// Real boots, most picked first. The "no boots" choice (id 0) is not in the list.
@@ -219,8 +195,6 @@ impl AugLink {
 #[derive(Clone, Debug, Default)]
 pub struct ChampStats {
     pub augments: Vec<AugStat>,
-    /// Ranking per pick screen (1st to 4th). Empty when the source has none.
-    pub stages: Vec<Vec<AugStat>>,
     pub combos: Vec<Combo>,
     pub builds: Vec<Build>,
     /// Summoner spell pairs. Empty when the source has none.
@@ -237,12 +211,6 @@ pub struct ChampStats {
     pub paths: Vec<Path>,
     /// The games of each style, indexed like `builds`.
     pub style_games: Vec<u32>,
-}
-
-impl ChampStats {
-    pub fn get(&self, augment_id: i64) -> Option<&AugStat> {
-        self.augments.iter().find(|a| a.augment_id == augment_id)
-    }
 }
 
 /// Champion row of the stats index: win rate, games and tier.
@@ -265,7 +233,6 @@ pub struct StaticData {
     pub roles: HashMap<i64, Vec<String>>,
     /// Summoner spells, by id. Empty when the list did not download: the spell card then stays away.
     pub spells: HashMap<i64, Item>,
-    pub kiwi: HashSet<i64>,
 }
 
 /// ARAM Mayhem queues (2400 and variants, plus Classic Mayhem 2450/3280).

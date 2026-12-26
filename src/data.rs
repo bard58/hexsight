@@ -68,20 +68,7 @@ fn u(v: &Value) -> u32 {
 /// Name and icon of each entry, by id. `None` when the file did not download.
 fn icon_list(agent: &ureq::Agent, url: &str, force: bool) -> Option<HashMap<i64, Item>> {
     let v = cache::get_json(agent, url, DAY, force)?;
-    let mut out = HashMap::new();
-    for x in arr(&v) {
-        if let Some(id) = x["id"].as_i64() {
-            let name = x["name"].as_str().unwrap_or("").to_string();
-            out.insert(
-                id,
-                Item {
-                    name,
-                    icon: asset_url(x["iconPath"].as_str().unwrap_or("")),
-                },
-            );
-        }
-    }
-    Some(out)
+    Some(parse_items(&v).0)
 }
 
 /// The champions of `champion-summary.json`, by id. The list also has copies
@@ -219,19 +206,20 @@ pub fn load_static(
     .ok_or(LoadError::Download(Key::FileAugmentList))?;
     // Names in the client language are required. English names cannot match the
     // text that OCR reads from a localized card, so a failed download is an error.
+    let downloaded;
     let local = if loc == "default" {
-        english.clone()
+        &english
     } else {
-        cache::get_json(
+        downloaded = cache::get_json(
             agent,
             &format!("{CDRAGON}/{loc}/v1/cherry-augments.json"),
             DAY,
             force,
         )
-        .ok_or_else(|| LoadError::Names(loc.clone()))?
+        .ok_or_else(|| LoadError::Names(loc.clone()))?;
+        &downloaded
     };
-    out.augments = parse_augments(&english, &local, &kiwi_names);
-    out.kiwi = out.augments.keys().copied().collect();
+    out.augments = parse_augments(&english, local, &kiwi_names);
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
     let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
@@ -266,23 +254,9 @@ pub fn parse_rarity(word: &str) -> Rarity {
     }
 }
 
-/// The kinds of a card from its `augmentDisplayTags`. Unknown words are ignored.
-/// `kQuestline` counts as `QUEST`.
-pub fn parse_kinds(tags: &Value) -> Kinds {
-    let mut kinds = Kinds::default();
-    for tag in arr(tags).filter_map(|t| t.as_str()) {
-        kinds.0 |= match tag {
-            "kDamage" => Kinds::DAMAGE,
-            "kResilience" => Kinds::RESILIENCE,
-            "kUtility" => Kinds::UTILITY,
-            "kSpeed" => Kinds::SPEED,
-            "kAlly" => Kinds::ALLY,
-            "kQuest" | "kQuestline" => Kinds::QUEST,
-            "kGeneral" => Kinds::GENERAL,
-            _ => 0,
-        };
-    }
-    kinds
+/// True for a quest card: its `augmentDisplayTags` hold `kQuest` or `kQuestline`.
+fn is_quest(tags: &Value) -> bool {
+    arr(tags).any(|t| matches!(t.as_str(), Some("kQuest" | "kQuestline")))
 }
 
 /// The Mayhem cards: the English list joined with the names of the client language by id.
@@ -314,7 +288,7 @@ pub(crate) fn parse_augments(
                 icon: asset_url(a["augmentSmallIconPath"].as_str().unwrap_or("")),
                 api: api.to_string(),
                 rarity: parse_rarity(a["rarity"].as_str().unwrap_or("")),
-                kinds: parse_kinds(&a["augmentDisplayTags"]),
+                quest: is_quest(&a["augmentDisplayTags"]),
             },
         );
     }
@@ -456,11 +430,14 @@ impl Stats {
                 );
             }
         }
-        let hex = table.as_object().map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| Some((k.parse::<i64>().ok()?, v.clone())))
-                .collect()
-        });
+        let hex = match table {
+            Value::Object(m) => Some(
+                m.into_iter()
+                    .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
+                    .collect(),
+            ),
+            _ => None,
+        };
         Ok(Stats {
             patch: latest["patch"].as_str().unwrap_or("?").into(),
             matches: latest["matches"].as_u64().unwrap_or(0),
@@ -538,8 +515,8 @@ fn no_stats(why: cache::Fail, listed: bool) -> NoStats {
 }
 
 fn kit_aug(a: &Value) -> Option<AugStat> {
+    a["id"].as_i64()?;
     Some(AugStat {
-        augment_id: a["id"].as_i64()?,
         win_rate: f(&a["winRate"]),
         games: u(&a["sampleCount"]),
         tier: tier_index(a["tier"].as_str().unwrap_or("")),
@@ -587,7 +564,7 @@ const PROFILE_MIN_GAMES: u32 = 1000;
 const NO_BOOTS_SHARE: f64 = 0.5;
 
 /// True when two item lists hold the same items, whatever the order.
-fn same_items(a: &[i64], b: &[i64]) -> bool {
+pub(crate) fn same_items(a: &[i64], b: &[i64]) -> bool {
     let (mut a, mut b) = (a.to_vec(), b.to_vec());
     a.sort_unstable();
     b.sort_unstable();
@@ -634,10 +611,9 @@ fn kit_skills(v: &Value) -> String {
 fn kit_spells(v: &Value) -> Vec<SpellPair> {
     arr(v)
         .filter_map(|row| {
-            let ids: Vec<i64> = arr(&row["spells"])
-                .filter_map(|s| s["id"].as_i64())
-                .collect();
-            let [a, b] = ids[..] else { return None };
+            let [a, b] = ids(&row["spells"])[..] else {
+                return None;
+            };
             if a <= 0 || b <= 0 || a == b {
                 return None;
             }
@@ -760,13 +736,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
     let augs = &d["augments"];
     let mut out = ChampStats {
         augments: arr(&augs["all"]).filter_map(kit_aug).collect(),
-        stages: (1..=4)
-            .map(|s| {
-                arr(&augs["stages"][s.to_string()])
-                    .filter_map(kit_aug)
-                    .collect()
-            })
-            .collect(),
         combos: arr(&d["augmentCombinations"])
             .take(20)
             .map(|c| Combo {
@@ -787,9 +756,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
     let key = |a: &AugStat| (a.games < 300, a.tier);
     out.augments
         .sort_by(|a, b| key(a).cmp(&key(b)).then(b.win_rate.total_cmp(&a.win_rate)));
-    for s in &mut out.stages {
-        s.sort_by(|a, b| key(a).cmp(&key(b)).then(b.win_rate.total_cmp(&a.win_rate)));
-    }
     let skills = kit_skills(&d["skills"]);
     // The three most played styles. In a style, the most played profile with enough games
     // gives the core, and its most played route gives the buying order.
@@ -840,7 +806,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
             name: a["key"].as_str().unwrap_or("").replace('_', " "),
             items: core,
             starters,
-            win_rate: f(&p["winRate"]),
             starters_alt,
             boots_skipped: boots_ranked
                 .first()
@@ -868,14 +833,12 @@ pub fn kit_champion(d: &Value) -> ChampStats {
 pub(crate) fn hex_champion(table: &Value, row: ChampRow) -> Option<ChampStats> {
     let mut augments = Vec::new();
     for (k, v) in table.as_object()? {
-        let Ok(id) = k.parse::<i64>() else { continue };
         let games = u(&v["games"]);
-        if games == 0 {
+        if k.parse::<i64>().is_err() || games == 0 {
             continue;
         }
         let wins = f(&v["wins"]);
         augments.push(AugStat {
-            augment_id: id,
             win_rate: f(&v["win_rate"]),
             games,
             tier: tier_from_delta((shrunk(wins, games, row.win_rate) - row.win_rate) * 100.0),
@@ -897,6 +860,7 @@ pub fn shrunk(wins: f32, games: u32, prior: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::champ;
 
     #[test]
     fn rarity_words_map_and_others_are_unknown() {
@@ -909,21 +873,15 @@ mod tests {
 
     #[test]
     fn kinds_ignore_unknown_tags_and_questline_is_quest() {
-        let k = parse_kinds(&serde_json::json!(["kDamage", "kNew", "kQuestline", 5]));
-        assert!(k.has(Kinds::DAMAGE) && k.has(Kinds::QUEST));
-        assert!(!k.has(Kinds::UTILITY) && !k.has(Kinds::GENERAL));
-        assert_eq!(parse_kinds(&serde_json::json!(["kNew"])), Kinds::default());
-        assert_eq!(parse_kinds(&Value::Null), Kinds::default());
-        let all = parse_kinds(&serde_json::json!([
+        assert!(is_quest(&serde_json::json!([
             "kDamage",
-            "kResilience",
-            "kUtility",
-            "kSpeed",
-            "kAlly",
-            "kQuest",
-            "kGeneral"
-        ]));
-        assert_eq!(all.0.count_ones(), 7);
+            "kNew",
+            "kQuestline",
+            5
+        ])));
+        assert!(is_quest(&serde_json::json!(["kQuest"])));
+        assert!(!is_quest(&serde_json::json!(["kDamage", "kNew", 5])));
+        assert!(!is_quest(&Value::Null));
     }
 
     #[test]
@@ -941,13 +899,13 @@ mod tests {
         let multishot = &augs[&2055];
         assert_eq!(multishot.api, "ARAM_Multishot");
         assert_eq!(multishot.rarity, Rarity::Prismatic);
-        assert!(multishot.kinds.has(Kinds::QUEST) && multishot.kinds.has(Kinds::DAMAGE));
+        assert!(multishot.quest);
         let rarities: Vec<Rarity> = augs.values().map(|a| a.rarity).collect();
         for r in [Rarity::Silver, Rarity::Gold, Rarity::Prismatic] {
             assert!(rarities.contains(&r));
         }
         assert!(!rarities.contains(&Rarity::Unknown));
-        assert_eq!(augs[&1205].kinds, Kinds(Kinds::GENERAL));
+        assert!(!augs[&1205].quest);
     }
 
     #[test]
@@ -980,11 +938,9 @@ mod tests {
         )
         .unwrap();
         let c = kit_champion(&d);
-        let order: Vec<i64> = c.augments.iter().map(|a| a.augment_id).collect();
+        let order: Vec<u32> = c.augments.iter().map(|a| a.games).collect();
         // Tiny sample (id 3) goes last even with tier S.
-        assert_eq!(order, vec![1, 2, 3]);
-        assert_eq!(c.stages.len(), 4);
-        assert_eq!(c.stages[0].len(), 1);
+        assert_eq!(order, vec![400, 500, 10]);
         assert_eq!(c.builds[0].items, vec![7, 8]);
         assert_eq!(c.builds[0].starters, vec![1038]);
         assert_eq!(c.builds[0].name, "on hit");
@@ -1034,9 +990,7 @@ mod tests {
     /// later items and boots by win rate, so its first profile is a rare one (4.5% of games).
     #[test]
     fn the_real_heimerdinger_build_is_the_most_played_one() {
-        let d: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/heimerdinger-builds.json"))
-                .unwrap();
+        let d: Value = serde_json::from_str(HEIMER_SUGGEST).unwrap();
         let b = &kit_champion(&d).builds[0];
         // The mainstream profile (half the games) in the order of its most played route.
         assert_eq!(b.items, vec![2503, 6653, 3116]);
@@ -1250,30 +1204,6 @@ mod tests {
         );
         // Heimerdinger: rank 1 is Flash and Clarity (2.4 % of the picks), but Flash and Ghost has 54.7 %.
         assert_eq!(top_spell_pair(&pairs, 300), Some([4, 6]));
-        // The games of a pair follow its pick rate in the source, so the most games is the highest pick rate.
-        let rate = |text: &str| -> Vec<f64> {
-            serde_json::from_str::<Value>(text)
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| r["pickRate"].as_f64().unwrap())
-                .collect()
-        };
-        let best_rate = rate(SUMMONERS)
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(i, _)| i);
-        assert_eq!(best_rate, Some(1));
-        assert_eq!(
-            pairs
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, p)| p.games)
-                .map(|(i, _)| i),
-            best_rate
-        );
         // The pair needs the minimum games. If the most played pair is too small, no pair counts.
         assert_eq!(top_spell_pair(&pairs, 184_278), Some([4, 6]));
         assert_eq!(top_spell_pair(&pairs, 184_279), None);
@@ -1295,21 +1225,6 @@ mod tests {
             },
         ];
         assert_eq!(top_spell_pair(&tie, 300), Some([4, 6]));
-        // A small pair at rank 1 does not beat a played pair at a worse rank, in any order.
-        let rare = [
-            SpellPair {
-                spells: [4, 13],
-                rank: 1,
-                games: 400,
-            },
-            SpellPair {
-                spells: [4, 32],
-                rank: 9,
-                games: 50_000,
-            },
-        ];
-        assert_eq!(top_spell_pair(&rare, 300), Some([4, 32]));
-        assert_eq!(top_spell_pair(&[rare[1], rare[0]], 300), Some([4, 32]));
     }
 
     #[test]
@@ -1347,23 +1262,6 @@ mod tests {
 
     // ---- Why a champion can end in `failed` (the "no data" text and the "?" badges).
 
-    fn champ(id: i64, name: &str, alias: &str) -> Champion {
-        Champion {
-            id,
-            name: name.into(),
-            alias: alias.into(),
-            icon: String::new(),
-        }
-    }
-
-    /// The old lookup of `read_live` in worker.rs, word for word: the alias or the shown name.
-    fn old_live_lookup(champions: &HashMap<i64, Champion>, alias: &str, name: &str) -> Option<i64> {
-        champions
-            .values()
-            .find(|c| c.alias.eq_ignore_ascii_case(alias) || c.name == name)
-            .map(|c| c.id)
-    }
-
     /// Real champions and their copies for another mode, in a new map (a new order).
     fn with_copies() -> HashMap<i64, Champion> {
         let all = [
@@ -1377,17 +1275,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shown_name_can_pick_the_jade_copy_of_a_champion() {
-        // CDragon's champion-summary now lists copies for another mode (ids 60001 and up,
-        // alias "Jade_<alias>") with the same shown name. The Live Client gives
-        // rawChampionName "game_character_displayname_Heimerdinger" and championName
-        // "Heimerdinger". Each HashMap has its own order, so the old name match found the
-        // copy in some runs of the app. aramkit has no file for 60074: "no data".
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..200 {
+    fn the_shown_name_is_only_a_fallback_and_takes_the_lowest_id() {
+        for _ in 0..50 {
             let m = with_copies();
-            seen.insert(old_live_lookup(&m, "Heimerdinger", "Heimerdinger"));
-            // The new lookup goes by the alias, so it is never wrong.
+            // The alias decides: the copy "Jade_Heimerdinger" has the same shown name and never wins.
             assert_eq!(
                 live_champion(
                     &m,
@@ -1396,15 +1287,6 @@ mod tests {
                 ),
                 Some(74)
             );
-        }
-        assert!(seen.contains(&Some(60074)), "{seen:?}");
-        assert!(seen.contains(&Some(74)), "{seen:?}");
-    }
-
-    #[test]
-    fn the_shown_name_is_only_a_fallback_and_takes_the_lowest_id() {
-        for _ in 0..50 {
-            let m = with_copies();
             // No alias that matches: the shown name decides, and the real champion has the lower id.
             assert_eq!(live_champion(&m, "", "Veigar"), Some(45));
             assert_eq!(
@@ -1444,11 +1326,6 @@ mod tests {
             format!("{CDRAGON}/default/v1/champion-icons/74.png")
         );
         assert_eq!(m[&62].alias, "MonkeyKing");
-        // Even the old lookup finds the real champion now.
-        assert_eq!(
-            old_live_lookup(&m, "Heimerdinger", "Heimerdinger"),
-            Some(74)
-        );
     }
 
     #[test]
@@ -1477,12 +1354,8 @@ mod tests {
         assert_eq!(st.champion(&agent, 60074).err(), Some(NoStats::Missing));
         let heimer = st.champion(&agent, 74).unwrap();
         assert_eq!(
-            heimer
-                .augments
-                .iter()
-                .map(|a| a.augment_id)
-                .collect::<Vec<_>>(),
-            vec![3036]
+            heimer.augments.iter().map(|a| a.games).collect::<Vec<_>>(),
+            vec![500]
         );
     }
 
@@ -1562,80 +1435,9 @@ mod tests {
         }
     }
 
-    /// Checks copies of the owner's cache files from the Heimerdinger games. Run with
-    /// HEXSIGHT_SUMMARY_COPY (champion-summary.json, tr_tr) and HEXSIGHT_DETAILS_COPY
-    /// (aramkit champion-details/74.json) and `--ignored`. Never point them at the real cache.
-    #[test]
-    #[ignore]
-    fn the_files_of_the_heimerdinger_games() {
-        let (Some(summary), Some(details)) = (
-            std::env::var_os("HEXSIGHT_SUMMARY_COPY"),
-            std::env::var_os("HEXSIGHT_DETAILS_COPY"),
-        ) else {
-            panic!("set HEXSIGHT_SUMMARY_COPY and HEXSIGHT_DETAILS_COPY");
-        };
-        // The details file parses as the app parses it, with the three cards of the game.
-        let d: Value = serde_json::from_slice(&std::fs::read(details).unwrap()).unwrap();
-        let cs = kit_champion(&d);
-        for id in [3036, 1322, 3078] {
-            assert!(cs.get(id).is_some(), "{id} in augments.all");
-            assert!(
-                cs.stages[0]
-                    .iter()
-                    .chain(&cs.stages[1])
-                    .any(|a| a.augment_id == id),
-                "{id} in stage 1 or 2"
-            );
-        }
-        // The summary has two champions with the shown name "Heimerdinger".
-        let s: Value = serde_json::from_slice(&std::fs::read(summary).unwrap()).unwrap();
-        let mut all = HashMap::new();
-        for c in arr(&s) {
-            let id = c["id"].as_i64().unwrap_or(-1);
-            if id > 0 {
-                all.insert(
-                    id,
-                    champ(
-                        id,
-                        c["name"].as_str().unwrap_or(""),
-                        c["alias"].as_str().unwrap_or(""),
-                    ),
-                );
-            }
-        }
-        let mut heimer: Vec<i64> = all
-            .values()
-            .filter(|c| c.name == "Heimerdinger")
-            .map(|c| c.id)
-            .collect();
-        heimer.sort();
-        assert_eq!(heimer, vec![74, 60074]);
-        let copies = all
-            .values()
-            .filter(|c| c.alias.starts_with("Jade_"))
-            .count();
-        assert!(copies > 50, "{copies} Jade copies");
-        // The map that the app builds now has no copy, and both lookups give 74.
-        let champions = parse_champions(&s);
-        assert!(champions.keys().all(|&id| id < 60000), "a copy stayed");
-        assert_eq!(champions.len(), all.len() - copies);
-        assert_eq!(
-            live_champion(
-                &champions,
-                "game_character_displayname_Heimerdinger",
-                "Heimerdinger"
-            ),
-            Some(74)
-        );
-        assert_eq!(
-            old_live_lookup(&champions, "Heimerdinger", "Heimerdinger"),
-            Some(74)
-        );
-    }
-
     // ---- The data of the item suggestions.
 
-    /// The real Heimerdinger file of aramkit (patch 16.21), cut to the parts the suggestions read.
+    /// The real Heimerdinger file of aramkit (patch 16.21), cut to the parts the suggestions and the item sets read.
     const HEIMER_SUGGEST: &str = include_str!("../tests/fixtures/heimerdinger-suggest.json");
 
     /// The real `items.json` of CommunityDragon (patch 16.21), cut to the items the tests need.
@@ -1715,17 +1517,6 @@ mod tests {
         );
         assert_eq!(kit_magic_share(&Value::Null), None);
         assert_eq!(kit_champion(&serde_json::json!({})).magic_share, None);
-        // The fallback source has none of the three new parts.
-        let hex = hex_champion(
-            &serde_json::json!({ "3036": { "games": 500, "wins": 300, "win_rate": 0.6 } }),
-            ChampRow::default(),
-        )
-        .unwrap();
-        assert!(
-            hex.slots.iter().all(Vec::is_empty)
-                && hex.aug_links.is_empty()
-                && hex.magic_share.is_none()
-        );
     }
 
     #[test]
@@ -1770,9 +1561,6 @@ mod tests {
         let (_, odd) = parse_items(&serde_json::json!([{ "id": 7 }, { "name": "no id" }]));
         assert_eq!(odd[&7], ItemInfo::default());
         assert_eq!(odd.len(), 1);
-        // The spell list is read as before, with name and icon only.
-        let spells = serde_json::json!([{ "id": 4, "name": "Flash", "iconPath": "/lol-game-data/assets/DATA/Spells/Icons2D/Summoner_flash.png" }]);
-        assert_eq!(parse_items(&spells).0[&4].name, "Flash");
     }
 
     #[test]

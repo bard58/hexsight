@@ -1,6 +1,6 @@
 {
     "version": "0.1.0",
-    "description": "A free helper for ARAM Mayhem. Shows the tier and the sample size of each offered augment.",
+    "description": "A free helper for ARAM Mayhem. Shows a letter and a reason for each offered augment.",
     "homepage": "https://github.com/bard58/hexsight",
     "license": {
         "identifier": "MIT|Apache-2.0",

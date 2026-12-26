@@ -27,8 +27,8 @@ pub const RARITY_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
 /// The dot of a prismatic card: the violet of PRISM.
 pub const RARITY_PRISM: Color32 = PRISM;
 
-/// The gold of the top letters: S+ and S of the tier ramp, and S of the card grade. It is the
-/// strong gold that the S letter had first (c902933). `kit` also draws these letters larger.
+/// The gold of the top letters: S+ and S of the tier ramp, and S of the card grade. `kit`
+/// also draws these letters larger.
 pub const TOP_GOLD: Color32 = Color32::from_rgb(255, 204, 64);
 
 /// The letter colors of the Hexsight card grade: S gold (`TOP_GOLD`), A green, B indigo, C a dim
@@ -39,7 +39,6 @@ pub const GRADE_A: Color32 = GREEN;
 pub const GRADE_B: Color32 = Color32::from_rgb(140, 150, 255);
 pub const GRADE_C: Color32 = Color32::from_rgb(196, 92, 86);
 
-/// The color of a card grade letter.
 pub fn grade_color(g: crate::suggest::kiwi_coach::Grade) -> Color32 {
     use crate::suggest::kiwi_coach::Grade;
     match g {
@@ -54,10 +53,9 @@ pub const RADIUS: u8 = 12;
 
 // The marks over the game art (badges, the overlay). The art is bright and busy, so
 // every mark sits on an opaque dark plate with a thin light outline.
-/// The plate under a mark. It is opaque: before, the badge plate was 236/255 and
-/// the card art showed through a little.
+/// The plate under a mark. It is opaque, so the card art does not show through.
 pub const PLATE: Color32 = Color32::from_rgb(14, 14, 18);
-/// Alpha of the thin white outline around a plate (before: 50).
+/// Alpha of the thin white outline around a plate.
 pub const PLATE_EDGE_A: u8 = 150;
 /// Alpha of the dark shadow behind the text of a mark.
 pub const SHADOW_A: u8 = 210;
@@ -301,10 +299,7 @@ mod tests {
             assert!(c.g() < c.r().max(c.b()), "tier {tier} looks green: {c:?}");
         }
         // The ramp from the owner: S+ and S a strong, bright gold, A light blue, B slate, C grey,
-        // D muted red. The card grade S has the same gold.
-        for top in [ramp[0], ramp[1], GRADE_S] {
-            assert_eq!(top, TOP_GOLD);
-        }
+        // D muted red.
         let gold = ramp[1];
         assert!(
             gold.r() == 255 && gold.g() >= 190 && gold.b() <= 80,

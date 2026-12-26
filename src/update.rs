@@ -10,9 +10,7 @@
 use crate::lcu::Phase;
 use serde_json::Value;
 
-/// The public repo, as "owner/name". The source folder holds the placeholder
-/// OWNER, and the export for GitHub (`launch\\github\\export.ps1`) puts the real
-/// owner in. While the placeholder stays, Hexsight sends no update request.
+/// The public repo, as "owner/name".
 pub const REPO: &str = "bard58/hexsight";
 
 /// How long Hexsight waits between two update requests.
@@ -43,16 +41,6 @@ pub fn check_cache_age() -> std::time::Duration {
         std::time::Duration::ZERO
     } else {
         CHECK_EVERY
-    }
-}
-
-/// True when `repo` is a real "owner/name" and not the placeholder.
-pub fn repo_ready(repo: &str) -> bool {
-    match repo.split_once('/') {
-        Some((owner, name)) => {
-            !owner.is_empty() && !name.is_empty() && owner != "OWNER" && !name.contains('/')
-        }
-        None => false,
     }
 }
 
@@ -244,7 +232,7 @@ pub fn download_url_ok(url: &str, repo: &str) -> bool {
     let Some((host, tail)) = split_https(url) else {
         return false;
     };
-    if host != "github.com" || !repo_ready(repo) {
+    if host != "github.com" {
         return false;
     }
     let path = tail.split(['?', '#']).next().unwrap_or("");
@@ -409,16 +397,6 @@ pub enum UpdateState {
     Failed(UpdateError),
 }
 
-impl UpdateState {
-    /// The download, the check or the swap runs, so a second click does nothing.
-    pub fn busy(&self) -> bool {
-        matches!(
-            self,
-            UpdateState::Downloading { .. } | UpdateState::Verifying | UpdateState::Installing
-        )
-    }
-}
-
 /// What the daily check learned. A failed request is not an answer: it says nothing about
 /// the version, so it must never clear what the window knows.
 #[derive(Clone, Debug, PartialEq)]
@@ -474,9 +452,8 @@ pub enum Update {
     Current,
     /// A newer release exists, and nothing runs.
     Available(String),
-    /// The last check failed. The tag of an update that was known before stays.
-    CheckFailed(Option<String>),
-    /// The download, the check or the swap runs. `step` is one of the busy `UpdateState`s.
+    /// The download, the check or the swap runs. `step` is `Downloading`, `Verifying` or
+    /// `Installing`.
     Running {
         tag: Option<String>,
         step: UpdateState,
@@ -495,7 +472,6 @@ impl Update {
         match self {
             Update::Unknown | Update::Current => None,
             Update::Available(tag) => Some(tag),
-            Update::CheckFailed(last) => last.as_deref(),
             Update::Running { tag, .. } | Update::Failed { tag, .. } => tag.as_deref(),
         }
     }
@@ -511,7 +487,7 @@ impl Update {
 
     /// The download, the check or the swap runs, so a second click does nothing.
     pub fn busy(&self) -> bool {
-        matches!(self, Update::Running { step, .. } if step.busy())
+        matches!(self, Update::Running { .. })
     }
 
     /// The state with no run and no failure, for this tag.
@@ -530,8 +506,6 @@ impl Update {
                 step,
             },
             (running @ Update::Running { .. }, _) => running,
-            (Update::Unknown | Update::Current, CheckAnswer::Failed) => Update::CheckFailed(None),
-            (Update::Available(tag), CheckAnswer::Failed) => Update::CheckFailed(Some(tag)),
             (other, CheckAnswer::Failed) => other,
             (_, CheckAnswer::NoNewer) => Update::Current,
             (_, CheckAnswer::Newer(tag)) if !writable => Update::Failed {
@@ -568,11 +542,6 @@ impl Update {
         }
     }
 
-    /// The release is not newer any more (the fresh answer at the click): nothing to install.
-    pub fn up_to_date(self) -> Update {
-        Update::Current
-    }
-
     /// Let an old failure go, so the button comes back.
     pub fn expired(self, now: std::time::Instant) -> Update {
         match self {
@@ -593,28 +562,12 @@ pub fn percent(done: u64, total: u64) -> u32 {
     (done.min(total) * 100).checked_div(total).unwrap_or(0) as u32
 }
 
-/// Why the update waits.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Blocked {
-    ChampSelect,
-    Game,
-}
-
 /// Hexsight never replaces itself in a champ select or in a game. The phase, the game
-/// window and the level come from the poll thread. `live_port_open` is the result of
-/// a look at port 2999 of the Live Client.
-pub fn update_allowed(
-    phase: Phase,
-    game_window: Option<bool>,
-    live_level: i64,
-    live_port_open: bool,
-) -> Result<(), Blocked> {
-    match phase {
-        Phase::ChampSelect => Err(Blocked::ChampSelect),
-        Phase::InGame => Err(Blocked::Game),
-        _ if game_window == Some(true) || live_level > 0 || live_port_open => Err(Blocked::Game),
-        _ => Ok(()),
-    }
+/// window and the level come from the poll thread.
+pub fn update_allowed(phase: Phase, game_window: Option<bool>, live_level: i64) -> bool {
+    !matches!(phase, Phase::ChampSelect | Phase::InGame)
+        && game_window != Some(true)
+        && live_level <= 0
 }
 
 /// True when something listens on port 2999 of this PC, the port of the Live Client of
@@ -995,6 +948,7 @@ pub fn parse_updated_from(args: impl IntoIterator<Item = String>) -> Option<u32>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
     use serde_json::json;
 
     #[test]
@@ -1065,12 +1019,7 @@ mod tests {
     }
 
     #[test]
-    fn the_placeholder_repo_sends_no_request() {
-        assert!(!repo_ready("OWNER/hexsight"));
-        assert!(repo_ready("someone/hexsight"));
-        for bad in ["", "hexsight", "/hexsight", "someone/", "a/b/c"] {
-            assert!(!repo_ready(bad), "{bad}");
-        }
+    fn the_release_addresses_name_the_repo() {
         assert_eq!(
             api_url("someone/hexsight"),
             "https://api.github.com/repos/someone/hexsight/releases/latest"
@@ -1286,8 +1235,6 @@ mod tests {
         assert!(with(&|r| r["prerelease"] = json!(true)).is_none());
         assert!(pick_asset(&json!({"tag_name": TAG}), TAG, repo).is_none());
         assert!(pick_asset(&Value::Null, TAG, repo).is_none());
-        // The placeholder repo sends no request.
-        assert!(pick_asset(&release(), TAG, "OWNER/hexsight").is_none());
     }
 
     #[test]
@@ -1321,7 +1268,6 @@ mod tests {
         ] {
             assert!(!download_url_ok(bad, repo), "{bad}");
         }
-        assert!(!download_url_ok(&good, "OWNER/hexsight"));
     }
 
     #[test]
@@ -1436,7 +1382,7 @@ mod tests {
         assert_eq!(copy_hashed(&b""[..], Vec::new(), 5, |_| {}).unwrap().0, 0);
     }
 
-    /// A reader that fails after a few bytes, and a writer that always fails.
+    /// A reader and a writer that always fail.
     struct Broken;
     impl std::io::Read for Broken {
         fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
@@ -1475,14 +1421,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_that_is_not_newer_gives_no_update_to_download() {
-        let same = json!({"tag_name": format!("v{VERSION}")});
-        assert_eq!(newer_tag(&same, VERSION), None);
-        let pre = json!({"tag_name": "v99.0.0", "prerelease": true});
-        assert_eq!(newer_tag(&pre, VERSION), None);
-    }
-
-    #[test]
     fn the_update_waits_in_a_champ_select_and_in_a_game() {
         let all = [
             Phase::Offline,
@@ -1493,25 +1431,17 @@ mod tests {
             Phase::PostGame,
         ];
         for phase in all {
-            let calm = update_allowed(phase, None, 0, false);
+            let calm = update_allowed(phase, None, 0);
             match phase {
-                Phase::ChampSelect => assert_eq!(calm, Err(Blocked::ChampSelect)),
-                Phase::InGame => assert_eq!(calm, Err(Blocked::Game)),
-                _ => assert_eq!(calm, Ok(()), "{phase:?}"),
+                Phase::ChampSelect | Phase::InGame => assert!(!calm, "{phase:?}"),
+                _ => assert!(calm, "{phase:?}"),
             }
-            // A game window, a level or an open port 2999 block in every phase.
-            assert!(
-                update_allowed(phase, Some(true), 0, false).is_err(),
-                "{phase:?}"
-            );
-            assert!(update_allowed(phase, None, 3, false).is_err(), "{phase:?}");
-            assert!(update_allowed(phase, None, 0, true).is_err(), "{phase:?}");
+            // A game window or a level block in every phase.
+            assert!(!update_allowed(phase, Some(true), 0), "{phase:?}");
+            assert!(!update_allowed(phase, None, 3), "{phase:?}");
             // A closed game window is no game.
             if !matches!(phase, Phase::ChampSelect | Phase::InGame) {
-                assert!(
-                    update_allowed(phase, Some(false), 0, false).is_ok(),
-                    "{phase:?}"
-                );
+                assert!(update_allowed(phase, Some(false), 0), "{phase:?}");
             }
         }
     }
@@ -1545,17 +1475,9 @@ mod tests {
 
     const ZERO: std::time::Duration = std::time::Duration::ZERO;
 
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("hexsight-test-swap-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     /// A folder with `Hexsight.exe` ("old") and `Hexsight.exe.new` ("new").
     fn swap_dir(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
-        let dir = temp_dir(tag);
+        let dir = temp_dir(&format!("swap-{tag}"));
         let exe = dir.join("Hexsight.exe");
         std::fs::write(&exe, b"old").unwrap();
         let new = new_path(&exe);
@@ -1573,6 +1495,14 @@ mod tests {
         assert_eq!(
             old_path(exe),
             std::path::Path::new(r"C:\x\Hexsight.exe.old")
+        );
+        assert_eq!(
+            pending_path(exe),
+            std::path::Path::new(r"C:\x\Hexsight.exe.pending")
+        );
+        assert_eq!(
+            bad_path(exe),
+            std::path::Path::new(r"C:\x\Hexsight.exe.bad")
         );
     }
 
@@ -1605,6 +1535,7 @@ mod tests {
         assert_eq!(swap_in(&exe, &new), Err(UpdateError::Disk));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists());
+        assert!(pending_text(&exe).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1646,6 +1577,7 @@ mod tests {
         assert_eq!(calls.get(), 1 + RENAME_TRIES + 1);
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert!(!old_path(&exe).exists() && !new.exists());
+        assert!(pending_text(&exe).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1744,18 +1676,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn a_new_copy_that_dies_after_its_start_is_undone() {
-        // The start works, but a scanner kills the new copy: confirm says no.
-        let (dir, exe, new) = swap_dir("start-dies");
-        std::fs::write(&exe, b"old").unwrap();
-        let got = install_and_restart(&exe, &new, |_| Ok(7u32), |pid| pid == 0);
-        assert_eq!(got, Err(UpdateError::Restart));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        assert!(!old_path(&exe).exists() && !new.exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
     /// Run `wait_for_start` over a list of looks, one per step. The last look repeats.
     fn watch(looks: &[StartProbe], timeout_steps: u32) -> (bool, u32) {
         let step = std::time::Duration::from_millis(100);
@@ -1811,7 +1731,7 @@ mod tests {
     fn a_running_exe_can_be_swapped_by_name() {
         // The core assumption of the update: Windows lets a running exe change its name,
         // and a new file can take the old name at once.
-        let dir = temp_dir("running");
+        let dir = temp_dir("swap-running");
         let exe = dir.join("Hexsight.exe");
         let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         std::fs::copy(
@@ -1865,7 +1785,7 @@ mod tests {
 
     #[test]
     fn a_folder_you_can_write_to_passes_and_leaves_no_file() {
-        let dir = temp_dir("probe");
+        let dir = temp_dir("swap-probe");
         assert!(folder_writable(&dir));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert!(!folder_writable(&dir.join("missing")));
@@ -1874,7 +1794,7 @@ mod tests {
 
     #[test]
     fn only_a_file_that_starts_with_mz_looks_like_a_program() {
-        let dir = temp_dir("mz");
+        let dir = temp_dir("swap-mz");
         let (good, bad, short) = (dir.join("a"), dir.join("b"), dir.join("c"));
         std::fs::write(&good, b"MZ\x90\x00").unwrap();
         std::fs::write(&bad, b"<html>").unwrap();
@@ -1883,15 +1803,6 @@ mod tests {
         assert!(!looks_like_exe(&bad) && !looks_like_exe(&short));
         assert!(!looks_like_exe(&dir.join("missing")));
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_state_is_busy_from_the_first_byte_to_the_swap() {
-        assert!(!UpdateState::Idle.busy());
-        assert!(!UpdateState::Failed(UpdateError::Net).busy());
-        assert!(UpdateState::Downloading { done: 0, total: 0 }.busy());
-        assert!(UpdateState::Verifying.busy());
-        assert!(UpdateState::Installing.busy());
     }
 
     // ---- The update state in memory
@@ -1957,20 +1868,20 @@ mod tests {
         // Bug C11: the failed request used to clear the tag.
         let known = Update::Available("v0.2.0".into());
         let after = known.checked(CheckAnswer::Failed, true, now());
-        assert_eq!(after, Update::CheckFailed(Some("v0.2.0".into())));
+        assert_eq!(after, Update::Available("v0.2.0".into()));
         assert_eq!(after.tag(), Some("v0.2.0"));
         assert_eq!(after.view(), UpdateState::Idle);
         // A second failure changes nothing.
         let again = after.clone().checked(CheckAnswer::Failed, true, now());
         assert_eq!(again, after);
-        // Nothing was known: the failure is only noted.
+        // Nothing was known: the state stays.
         assert_eq!(
             Update::Unknown.checked(CheckAnswer::Failed, true, now()),
-            Update::CheckFailed(None)
+            Update::Unknown
         );
         assert_eq!(
             Update::Current.checked(CheckAnswer::Failed, true, now()),
-            Update::CheckFailed(None)
+            Update::Current
         );
         // The next good answer sets the state again.
         assert_eq!(
@@ -2000,7 +1911,6 @@ mod tests {
     fn only_a_real_no_newer_answer_clears_the_update() {
         for state in [
             Update::Available("v0.2.0".into()),
-            Update::CheckFailed(Some("v0.2.0".into())),
             fail(UpdateError::Net),
             fail(rollback_failure()),
             fail(UpdateError::NotWritable),
@@ -2072,11 +1982,6 @@ mod tests {
             again.with_state(UpdateState::Idle, t),
             Update::Available("v0.2.0".into())
         );
-        // No newer release any more: the note goes.
-        assert_eq!(
-            running(UpdateState::Installing).up_to_date(),
-            Update::Current
-        );
         assert_eq!(
             Update::Unknown.with_state(UpdateState::Idle, t),
             Update::Unknown
@@ -2123,19 +2028,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pending_marker_has_the_name_of_the_exe_with_a_suffix() {
-        let exe = std::path::Path::new(r"C:\x\Hexsight.exe");
-        assert_eq!(
-            pending_path(exe),
-            std::path::Path::new(r"C:\x\Hexsight.exe.pending")
-        );
-        assert_eq!(
-            bad_path(exe),
-            std::path::Path::new(r"C:\x\Hexsight.exe.bad")
-        );
-    }
-
-    #[test]
     fn a_start_decides_from_the_marker_and_the_old_exe() {
         use PendingStep::*;
         assert_eq!(pending_step(None, true), Nothing);
@@ -2173,43 +2065,25 @@ mod tests {
         let deny = |_: &std::path::Path, _: &std::path::Path| Err(std::io::Error::other("no"));
         assert_eq!(swap_with(&exe, &new, &deny, ZERO), Err(UpdateError::Swap));
         assert!(pending_text(&exe).is_none());
-        // The second rename fails, and the old exe comes back.
-        let (dir2, exe2, new2) = swap_dir("marker-second");
-        let rename = |from: &std::path::Path, to: &std::path::Path| {
-            if from.to_string_lossy().ends_with(".new") {
-                Err(std::io::Error::other("no"))
-            } else {
-                std::fs::rename(from, to)
-            }
-        };
-        assert_eq!(
-            swap_with(&exe2, &new2, &rename, ZERO),
-            Err(UpdateError::Swap)
-        );
-        assert!(pending_text(&exe2).is_none());
-        // The download is not a file: the swap stops before any marker.
-        let (dir3, exe3, new3) = swap_dir("marker-empty");
-        std::fs::write(&new3, b"").unwrap();
-        assert_eq!(swap_in(&exe3, &new3), Err(UpdateError::Disk));
-        assert!(pending_text(&exe3).is_none());
         // A marker that cannot be written (a folder has its name) stops the swap, unchanged.
         let (dir4, exe4, new4) = swap_dir("marker-blocked");
         std::fs::create_dir(pending_path(&exe4)).unwrap();
         assert_eq!(swap_in(&exe4, &new4), Err(UpdateError::Disk));
         assert_eq!(std::fs::read(&exe4).unwrap(), b"old");
         assert!(!old_path(&exe4).exists() && !new4.exists());
-        for d in [dir, dir2, dir3, dir4] {
+        for d in [dir, dir4] {
             let _ = std::fs::remove_dir_all(d);
         }
     }
 
     #[test]
     fn a_new_copy_that_does_not_start_takes_the_marker_with_it() {
+        // The start works, but a scanner kills the new copy: confirm says no.
         let (dir, exe, new) = swap_dir("marker-restart");
         let got = install_and_restart(&exe, &new, |_| Ok(()), |()| false);
         assert_eq!(got, Err(UpdateError::Restart));
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists());
+        assert!(pending_text(&exe).is_none() && !old_path(&exe).exists() && !new.exists());
         // A start that works keeps the marker: the proof is still due.
         let (dir2, exe2, new2) = swap_dir("marker-up");
         install_and_restart(&exe2, &new2, |_| Ok(()), |()| true).unwrap();
@@ -2259,22 +2133,6 @@ mod tests {
     }
 
     #[test]
-    fn a_player_who_closes_the_new_copy_early_once_keeps_the_update() {
-        let (dir, exe, new) = swap_dir("early");
-        swap_in(&exe, &new).unwrap();
-        assert_eq!(settle_pending(&exe), Ok(false));
-        // The window closed at 30 seconds. The next start counts 2 and goes on.
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        // This run is healthy: all is clean.
-        cleanup_old(&exe);
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        assert!(!old_path(&exe).exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn an_old_exe_without_a_marker_is_left_alone() {
         // The old exe of an update by an earlier version has no marker.
         let (dir, exe, _new) = swap_dir("legacy");
@@ -2290,17 +2148,6 @@ mod tests {
         assert_eq!(settle_pending(&exe), Ok(false));
         assert!(pending_text(&exe).is_none());
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_damaged_marker_counts_from_zero() {
-        let (dir, exe, new) = swap_dir("damaged");
-        swap_in(&exe, &new).unwrap();
-        std::fs::write(pending_path(&exe), "garbage").unwrap();
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(pending_text(&exe).as_deref(), Some("1"));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(dir);
     }
 

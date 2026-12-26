@@ -40,7 +40,7 @@ def main():
     name = f"hexsight-{tag}-windows-x64.exe"
     sha_name = name + ".sha256"
     real = hashlib.sha256(exe_bytes).hexdigest()
-    shown = real if mode != "badhash" else ("0" * 63 + "1" if real[-1] != "1" else "0" * 63 + "2")
+    shown = "0" * 64 if mode == "badhash" else real
     sha_bytes = f"{shown}  {name}\n".encode("ascii")
     files = {name: exe_bytes, sha_name: sha_bytes}
     base = f"http://127.0.0.1:{port}"
@@ -81,8 +81,7 @@ def main():
                 self.send_header(k, v)
             self.send_header("Connection", "close")
             self.end_headers()
-            if self.command != "HEAD":
-                self.wfile.write(body)
+            self.wfile.write(body)
 
         def do_GET(self):
             path = self.path.split("?", 1)[0]

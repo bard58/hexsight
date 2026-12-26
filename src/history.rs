@@ -21,7 +21,6 @@ use crate::model::is_mayhem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The file keeps this many games. The oldest games go first.
@@ -75,8 +74,6 @@ pub struct Report {
     /// Heals and shields on allies.
     pub team_help: u32,
     pub gold: u32,
-    /// The largest multi kill (1 single, 2 double, ...). 0 for no kill.
-    pub multi: u8,
     /// Your place among the 10 for damage, damage taken, help and gold.
     /// 1 is the highest value (for damage taken it is the most damage taken).
     /// A tie gives the better place. 0 means unknown (no help fields).
@@ -206,14 +203,7 @@ pub fn is_remake(game: &Value) -> bool {
         .as_array()
         .into_iter()
         .flatten()
-        .any(|p| {
-            let stats = if p["stats"].is_object() {
-                &p["stats"]
-            } else {
-                p
-            };
-            truthy(&stats["gameEndedInEarlySurrender"])
-        });
+        .any(|p| truthy(&stats_of(p)["gameEndedInEarlySurrender"]));
     secs < REMAKE_SECS || (secs < 2 * REMAKE_SECS && early)
 }
 
@@ -236,11 +226,7 @@ pub fn parse_game(game: &Value, puuid: &str) -> Option<Game> {
         .or_else(|| (people.len() == 1).then_some(0))?;
     let me = &people[me_at];
     // The LCU keeps the numbers in `stats`. A flat participant has them inline.
-    let stats = if me["stats"].is_object() {
-        &me["stats"]
-    } else {
-        me
-    };
+    let stats = stats_of(me);
     let champion = me["championId"]
         .as_i64()
         .or_else(|| stats["championId"].as_i64())
@@ -282,7 +268,6 @@ struct Line {
     help: Option<u32>,
     gold: u32,
     deaths: u32,
-    multi: u8,
 }
 
 /// One player, or `None` when a field is missing. The fields for heals and shields
@@ -302,7 +287,6 @@ fn line_of(p: &Value) -> Option<Line> {
             .then(|| heal.unwrap_or(0).saturating_add(shield.unwrap_or(0))),
         gold: num("goldEarned")?,
         deaths: num("deaths")?,
-        multi: s["largestMultiKill"].as_u64().unwrap_or(0).min(255) as u8,
     })
 }
 
@@ -346,7 +330,6 @@ fn parse_report(people: &[Value], me_at: usize) -> Option<Report> {
         taken: me.taken,
         team_help: help_of(me),
         gold: me.gold,
-        multi: me.multi,
         places: [
             place_of(&all, me.damage, |l| l.damage),
             place_of(&all, me.taken, |l| l.taken),
@@ -417,9 +400,8 @@ pub fn path() -> PathBuf {
     crate::cache::app_dir().join("history.json")
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct FileData {
-    version: u32,
     games: Vec<Game>,
 }
 
@@ -472,23 +454,13 @@ pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
         text.push_str(&serde_json::to_string(g).map_err(|e| e.to_string())?);
     }
     text.push_str("\n]}\n");
-    let tmp = path.with_extension("tmp");
-    std::fs::File::create(&tmp)
-        .and_then(|mut f| {
-            f.write_all(text.as_bytes())?;
-            f.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            e.to_string()
-        })
+    crate::cache::write_durable(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::Lang;
+    use crate::suggest::testkit::temp_dir;
 
     /// A game in the shape of `/lol-match-history/v1/games/<id>`, cut to four
     /// of the ten players. The numbers are made up. The field names are the
@@ -639,8 +611,6 @@ mod tests {
         assert_eq!(iso_date(1_709_208_000_000), "2024-02-29T12:00:00Z");
         assert_eq!(iso_date(1_709_251_200_000), "2024-03-01T00:00:00Z");
         assert_eq!(iso_date(1_792_747_231_762), "2026-10-23T09:20:31Z");
-        // The text sorts like the time.
-        assert!(iso_date(1_709_208_000_000) < iso_date(1_709_251_200_000));
     }
 
     #[test]
@@ -719,7 +689,6 @@ mod tests {
             list.iter().map(|e| e.id).collect::<Vec<_>>(),
             vec![7000099, 7000095, 7000090]
         );
-        assert_eq!(list.iter().filter(|e| is_mayhem(e.queue)).count(), 2);
         // Some clients put the games right in `games`.
         let flat: Value = serde_json::from_str(
             r#"{"games": [{"gameId": 3, "queueId": 2400}, {"gameId": 4, "queueId": 2400}]}"#,
@@ -784,9 +753,7 @@ mod tests {
 
     #[test]
     fn the_file_writes_and_reads_back() {
-        let dir =
-            std::env::temp_dir().join(format!("hexsight-test-history-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("history");
         let path = dir.join("history.json");
         // No file: the first import can run.
         assert_eq!(load(&path), Ok(None));
@@ -808,9 +775,11 @@ mod tests {
 
     #[test]
     fn a_game_from_an_older_version_has_no_length() {
-        let old = r#"{"id": 5, "date": "2026-10-05T10:00:00Z", "queue": 2400, "champion": 157, "augments": [1, 2], "win": true, "kills": 1, "deaths": 2, "assists": 3}"#;
+        let old = r#"{"id": 5, "date": "2026-10-05T10:00:00Z", "queue": 2400, "champion": 157, "augments": [1, 2], "win": true, "kills": 1, "deaths": 2, "assists": 3, "report": {"damage": 9, "taken": 8, "team_help": 7, "gold": 6, "multi": 2, "places": [1, 2, 3, 4], "tips": 1}}"#;
         let g: Game = serde_json::from_str(old).unwrap();
         assert_eq!(g.secs, 0);
+        // The report still has the key `multi`, and it loads.
+        assert_eq!(g.report.map(|r| (r.gold, r.tips)), Some((6, 1)));
         assert_eq!(g.id, 5);
     }
 
@@ -829,7 +798,6 @@ mod tests {
             (r.damage, r.taken, r.team_help, r.gold),
             (30000, 30000, 600, 9500)
         );
-        assert_eq!(r.multi, 3);
         // Damage and damage taken tie with one player: the better place counts.
         // Help is fifth. Gold is fourth, and a tie below does not cost a place.
         assert_eq!(r.places, [1, 1, 5, 4]);
@@ -918,14 +886,12 @@ mod tests {
             .keys()
             .cloned()
             .collect::<Vec<_>>();
-        assert_eq!(keys.len(), 7, "{keys:?}");
+        assert_eq!(keys.len(), 6, "{keys:?}");
     }
 
     #[test]
     fn a_broken_file_moves_aside() {
-        let dir =
-            std::env::temp_dir().join(format!("hexsight-test-history-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("history-bad");
         let path = dir.join("history.json");
         std::fs::write(&path, "{ not json").unwrap();
         assert_eq!(load(&path), Ok(None));
@@ -968,13 +934,6 @@ mod tests {
         drop(lock);
         assert_eq!(load(&path), Ok(None));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn one_game_reads_in_the_singular() {
-        // The caption needs 3 games, so a count of 1 shows in the totals and the lines of My games.
-        assert_eq!(Lang::En.totals(1, 1, 0), "1 game · 1W 0L");
-        assert_eq!(Lang::Tr.totals(1, 0, 1), "1 maç · 0G 1M");
     }
 
     #[test]

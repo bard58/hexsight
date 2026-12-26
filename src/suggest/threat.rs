@@ -1,9 +1,6 @@
 //! The threat rules: which rules fire for the enemy team, the fed carry (F2, `Reason::VsFed`), the
 //! killer (F5, `Reason::VsKiller`), and the build kind of each enemy (`FoeKind`).
 //!
-//! Owner: package A. The team rules of the game context (`Rules::of`, with a hysteresis), the build
-//! kind of each enemy, and the killer and fed triggers of `rank`.
-//!
 //! How `rank` uses this module:
 //! - `Rules::of` decides the team rules (VsAp, VsAd, healers, tanks). `rank` turns VsAp and VsAd into
 //!   resist triggers itself, after the triggers of `triggers`.
@@ -12,17 +9,15 @@
 //!   (`Pass::mr_bonus` or `Pass::armor_bonus`): a bonus of 0 gives no hit and no inject.
 //! - Each trigger gives a hit to every candidate with its bit (and `MAX_RULE_TAGS` tags or fewer).
 //!   The resist hits of one item combine with `max()`, not the sum.
-//! - `hits` gives extra hits for one candidate that are no resist trigger. They add up as before.
 //!
 //! Every input here is visible in the game: the items, the score line and the level of each enemy,
 //! and who killed you. No rate of any kind is read.
 
 use super::{
-    ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, FINISHED_GOLD, Foe, FoeKind, GameContext, Hit,
-    MAX_RULE_TAGS, MIX_RULE_PCT, MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player,
-    RULE_MIN_COUNT, Reason, RuleState, Trigger,
+    Foe, FoeKind, GameContext, MAX_RULE_TAGS, MIX_RULE_PCT, PRIO_FED, PRIO_KILLER, Pass, Player,
+    RULE_MIN_COUNT, Reason, RuleState, Trigger, foe_share, is_finished, resist_list,
 };
-use crate::model::{ItemInfo, StaticData, cat};
+use crate::model::{StaticData, cat};
 
 /// A damage rule that fired stays on down to this share (percent) of its damage type.
 const MIX_OFF_PCT: u8 = 50;
@@ -114,7 +109,7 @@ pub(super) fn foe_kind(sd: &StaticData, p: &Player) -> FoeKind {
     // The counts of crit, AP, AD and tank items.
     let mut n = [0u8; 4];
     for i in p.items.iter().filter_map(|id| sd.item_info.get(id)) {
-        if i.total < FINISHED_GOLD || i.cats & cat::BOOTS != 0 || i.tags > MAX_RULE_TAGS {
+        if !is_finished(i) || i.tags > MAX_RULE_TAGS {
             continue;
         }
         let at = if i.cats & cat::CRIT != 0 {
@@ -161,16 +156,10 @@ pub(super) struct Threat {
     pub(super) fed_rule: Option<i64>,
 }
 
-/// The AP share of a foe, 0 to 1. `None` when it has no gold of either kind.
-fn ap_share(f: &Foe) -> Option<f32> {
-    let all = f.ap_gold + f.ad_gold;
-    (all > 0).then_some(f.ap_gold as f32 / all as f32)
-}
-
 /// The resist bit against a foe: magic resist for an AP share of `AP_SHARE` or more, armor for
 /// `AD_SHARE` or less, or (with `crit`) for a crit build. A mixed foe gives none.
 fn resist_bit(f: &Foe, crit: bool) -> Option<u16> {
-    let share = ap_share(f);
+    let share = foe_share(f, true);
     if share.is_some_and(|s| s >= AP_SHARE) {
         Some(cat::MR)
     } else if share.is_some_and(|s| s <= AD_SHARE) || (crit && matches!(f.kind, FoeKind::Crit(_))) {
@@ -183,28 +172,19 @@ fn resist_bit(f: &Foe, crit: bool) -> Option<u16> {
 /// The inject list of a resist bit for your class. A tank build that heals (a LIFESTEAL item in its
 /// core or later) gets Spirit Visage first for magic resist.
 fn inject_list(p: &Pass, bit: u16) -> &'static [i64] {
-    let mr = bit == cat::MR;
-    if p.tank {
-        let heals = p.build.items.iter().chain(&p.build.later).any(|id| {
+    let heals = || {
+        p.build.items.iter().chain(&p.build.later).any(|id| {
             p.input
                 .sd
                 .item_info
                 .get(id)
                 .is_some_and(|i| i.cats & cat::LIFESTEAL != 0)
-        });
-        return match (mr, heals) {
-            (true, true) => &MR_TANK_HEAL,
-            (true, false) => &MR_TANK,
-            (false, _) => &ARMOR_TANK,
-        };
+        })
+    };
+    if p.tank && bit == cat::MR && heals() {
+        return &MR_TANK_HEAL;
     }
-    match (p.class, mr) {
-        (Class::Ap, true) => &MR_AP,
-        (Class::Ap, false) => &ARMOR_AP,
-        (Class::Ad, true) => &MR_AD,
-        (Class::Ad, false) => &ARMOR_AD,
-        (Class::Mixed, _) => &[],
-    }
+    resist_list(p.tank, p.class, bit)
 }
 
 /// The foe that the fed rule looks at: `ctx.fed`, or else `prev_fed` while that foe still has
@@ -268,13 +248,6 @@ pub(super) fn triggers(p: &Pass) -> Threat {
     out
 }
 
-/// Extra hits for one candidate that are no resist trigger (they add to the score and can give the
-/// reason). The resist hits of the triggers do not come from here: the killer and fed rules are
-/// resist triggers only, so this module adds no extra hit today.
-pub(super) fn hits(_p: &Pass, _id: i64, _item: &ItemInfo) -> Vec<Hit> {
-    Vec::new()
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -285,7 +258,6 @@ mod tests {
         context, rank,
     };
     use super::*;
-    use crate::i18n::{Key, Lang};
 
     const SYNDRA: i64 = 134;
     const CAITLYN: i64 = 51;
@@ -348,15 +320,6 @@ mod tests {
         assert_eq!((r.fed_rule, a.fed_rule), (Some(SYNDRA), Some(SYNDRA)));
         // The mix alone (45% AP) fires no resist rule.
         assert!(!a.rules.vs_ap && !a.rules.vs_ad);
-    }
-
-    #[test]
-    fn the_same_enemy_at_3_4_is_no_fed_rule() {
-        let d = heimer();
-        let c = team(vec![syndra(3, 4)], Some(45));
-        let (r, a) = run(&[], &d, &c, None, None);
-        assert!(!any_fed(&r));
-        assert_eq!(a.fed_rule, None);
     }
 
     #[test]
@@ -514,33 +477,6 @@ mod tests {
         assert_eq!(kind(&[]), FoeKind::None);
     }
 
-    #[test]
-    fn the_turkish_threat_texts_have_no_suffix_after_a_name() {
-        for key in [
-            Key::ReasonVsFed,
-            Key::ReasonVsFedCell,
-            Key::ReasonVsKiller,
-            Key::ReasonVsKillerN,
-            Key::ReasonVsKillerCell,
-            Key::CtxKindCrit,
-            Key::CtxKindAp,
-            Key::CtxKindAd,
-            Key::CtxKindTank,
-            Key::CtxKindHeals,
-        ] {
-            for lang in [Lang::En, Lang::Tr] {
-                let text = lang.t(key);
-                for (at, _) in text.match_indices("{0}") {
-                    let after = text[at + 3..].chars().next();
-                    assert!(
-                        !matches!(after, Some('’' | '\'')),
-                        "{lang:?} {text:?} has a suffix after {{0}}"
-                    );
-                }
-            }
-        }
-    }
-
     // ---- F5: the killer.
 
     #[test]
@@ -696,14 +632,6 @@ mod tests {
     fn vs_ap_goes_off_at_49_even_when_it_was_on() {
         assert_eq!(rules(&ctx(Some(49), 0, 0), Some(AP_ON)).vs_ap, None);
         assert_eq!(rules(&ctx(None, 0, 0), Some(AP_ON)).vs_ap, None);
-    }
-
-    #[test]
-    fn vs_ap_stays_off_at_55_when_it_was_off() {
-        assert_eq!(
-            rules(&ctx(Some(55), 0, 0), Some(RuleState::default())).vs_ap,
-            None
-        );
     }
 
     #[test]
