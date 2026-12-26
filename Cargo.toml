@@ -33,5 +33,34 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Fast test runs. The tests lay out many egui screens and decode images. These
+# crates do that work and are slow without optimization. The other crates and our
+# own code stay unoptimized, so the build stays short.
+# To debug a test, start Cargo with CARGO_PROFILE_TEST_DEBUG=2.
+[profile.test]
+debug = false
+
+[profile.test.package]
+egui = { opt-level = 1 }
+epaint = { opt-level = 1 }
+emath = { opt-level = 1 }
+ecolor = { opt-level = 1 }
+vello_cpu = { opt-level = 1 }
+vello_common = { opt-level = 1 }
+skrifa = { opt-level = 1 }
+read-fonts = { opt-level = 1 }
+font-types = { opt-level = 1 }
+harfrust = { opt-level = 1 }
+kurbo = { opt-level = 1 }
+peniko = { opt-level = 1 }
+image = { opt-level = 1 }
+png = { opt-level = 1 }
+zune-jpeg = { opt-level = 1 }
+zune-core = { opt-level = 1 }
+fdeflate = { opt-level = 1 }
+miniz_oxide = { opt-level = 1 }
+serde_json = { opt-level = 1 }
+ring = { opt-level = 1 }
+
 [build-dependencies]
 winresource = "0.1.34"
