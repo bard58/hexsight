@@ -4196,10 +4196,7 @@ impl eframe::App for App {
                 mine_details.clone(),
             ) {
                 s.shop_sets = s.shop_sets.ask(c);
-                let _ = self
-                    .h
-                    .cmd
-                    .send(Cmd::WriteItemSet(c, d, self.settings.tiers_only));
+                let _ = self.h.cmd.send(Cmd::WriteItemSet(c, d));
             }
             // With the setting off, no file of ours stays in the shop folder. One clear per
             // champ select is enough for files from an older run. The switch itself deletes at once.

@@ -85,15 +85,13 @@ fn block(title: String, items: Vec<(i64, u32)>) -> Option<serde_json::Value> {
 /// the order of play: start, a second start, the core in buying order, boots,
 /// later items, situational items, consumables. A block with no item is left
 /// out, and so is an item that the item list does not know. The titles carry no
-/// win rate and no pick rate, so `_hide_rates` (the setting "Hide win rates")
-/// changes nothing here.
+/// win rate and no pick rate.
 pub fn set_json(
     lang: Lang,
     champion_id: i64,
     index: usize,
     build: &Build,
     sd: &StaticData,
-    _hide_rates: bool,
 ) -> serde_json::Value {
     let name = sd
         .champions
@@ -194,17 +192,11 @@ pub fn sets(
     champion_id: i64,
     cs: &ChampStats,
     sd: &StaticData,
-    hide_rates: bool,
 ) -> Vec<(String, serde_json::Value)> {
     cs.builds
         .iter()
         .enumerate()
-        .map(|(i, b)| {
-            (
-                file_name(i),
-                set_json(lang, champion_id, i, b, sd, hide_rates),
-            )
-        })
+        .map(|(i, b)| (file_name(i), set_json(lang, champion_id, i, b, sd)))
         .collect()
 }
 
@@ -247,14 +239,13 @@ pub fn write(
     champion_id: i64,
     cs: &ChampStats,
     sd: &StaticData,
-    hide_rates: bool,
 ) -> Result<Vec<String>, String> {
     if cs.builds.is_empty() {
         return Err(lang.t(Key::ErrNoBuild).into());
     }
     let dir = recommended_dir(league_dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let sets = sets(lang, champion_id, cs, sd, hide_rates);
+    let sets = sets(lang, champion_id, cs, sd);
     for (name, set) in &sets {
         let body = serde_json::to_vec_pretty(set).map_err(|e| e.to_string())?;
         std::fs::write(dir.join(name), body).map_err(|e| e.to_string())?;
@@ -352,7 +343,7 @@ mod tests {
     fn one_file_for_each_build_in_data_order() {
         let (sd, cs) = sample();
         let league = League::new("files");
-        let styles = write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
+        let styles = write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
         assert_eq!(styles, ["Tank", "AP", "Mage"]);
         assert_eq!(
             league.files(),
@@ -374,7 +365,7 @@ mod tests {
     fn the_title_has_the_champion_and_the_style() {
         let (sd, cs) = sample();
         let titles = |lang| {
-            sets(lang, 3, &cs, &sd, false)
+            sets(lang, 3, &cs, &sd)
                 .iter()
                 .map(|(_, v)| v["title"].as_str().unwrap().to_string())
                 .collect::<Vec<_>>()
@@ -390,16 +381,16 @@ mod tests {
         // A champion that is not in the data gets the generic name of the language.
         let empty = StaticData::default();
         assert_eq!(
-            set_json(Lang::Tr, 1, 0, &cs.builds[0], &empty, false)["title"],
+            set_json(Lang::Tr, 1, 0, &cs.builds[0], &empty)["title"],
             "Hexsight - Şampiyon Tank"
         );
         assert_eq!(
-            set_json(Lang::En, 1, 0, &cs.builds[0], &empty, false)["title"],
+            set_json(Lang::En, 1, 0, &cs.builds[0], &empty)["title"],
             "Hexsight - Champion Tank"
         );
         // A build with no name has no trailing space in the title.
         assert_eq!(
-            set_json(Lang::En, 3, 0, &build("", &[1], &[], 0.5), &sd, false)["title"],
+            set_json(Lang::En, 3, 0, &build("", &[1], &[], 0.5), &sd)["title"],
             "Hexsight - Galio"
         );
     }
@@ -407,7 +398,7 @@ mod tests {
     #[test]
     fn a_set_has_a_start_block_and_a_core_block() {
         let (sd, cs) = sample();
-        let all = sets(Lang::En, 3, &cs, &sd, false);
+        let all = sets(Lang::En, 3, &cs, &sd);
         let v = &all[0].1;
         assert_eq!(v["blocks"].as_array().unwrap().len(), 2);
         assert_eq!(v["blocks"][0]["type"], "Start");
@@ -434,7 +425,7 @@ mod tests {
     #[test]
     fn the_shop_shows_the_blocks_in_the_interface_language() {
         let (sd, cs) = sample();
-        let tr = sets(Lang::Tr, 3, &cs, &sd, false);
+        let tr = sets(Lang::Tr, 3, &cs, &sd);
         let v = &tr[0].1;
         assert_eq!(v["blocks"][0]["type"], "Başlangıç");
         assert_eq!(v["blocks"][1]["type"], "Çekirdek dizilim (sırayla)");
@@ -444,7 +435,7 @@ mod tests {
         // The items and the champion do not depend on the language.
         assert_eq!(v["blocks"][1]["items"][1]["id"], "3075");
         assert_eq!(v["associatedChampions"][0], 3);
-        let styles = write(Lang::Tr, &League::new("tr").0, 3, &cs, &sd, false).unwrap();
+        let styles = write(Lang::Tr, &League::new("tr").0, 3, &cs, &sd).unwrap();
         assert_eq!(styles, ["Tank", "AP", "Mage"]);
         // The labels of the styles.
         let mut other = cs.clone();
@@ -453,57 +444,21 @@ mod tests {
             build("on hit", &[2], &[], 0.5),
         ];
         assert_eq!(
-            sets(Lang::Tr, 3, &other, &sd, false)[0].1["title"],
+            sets(Lang::Tr, 3, &other, &sd)[0].1["title"],
             "Hexsight - Galio Dövüşçü"
         );
         assert_eq!(
-            sets(Lang::Tr, 3, &other, &sd, false)[1].1["title"],
+            sets(Lang::Tr, 3, &other, &sd)[1].1["title"],
             "Hexsight - Galio İsabet etkisi"
         );
         assert_eq!(
-            sets(Lang::En, 3, &other, &sd, false)[0].1["title"],
+            sets(Lang::En, 3, &other, &sd)[0].1["title"],
             "Hexsight - Galio Bruiser"
         );
         assert_eq!(
-            sets(Lang::En, 3, &other, &sd, false)[1].1["title"],
+            sets(Lang::En, 3, &other, &sd)[1].1["title"],
             "Hexsight - Galio On-hit"
         );
-    }
-
-    #[test]
-    fn the_titles_carry_no_rate_with_any_setting() {
-        let (sd, cs) = sample();
-        for lang in [Lang::En, Lang::Tr] {
-            for hide in [false, true] {
-                let league = League::new("hide");
-                write(lang, &league.0, 3, &cs, &sd, hide).unwrap();
-                for name in league.files() {
-                    let v = league.read(&name);
-                    // Titles and block names only: the ids of the items are numbers by nature.
-                    let mut text = v["title"].as_str().unwrap().to_string();
-                    for b in v["blocks"].as_array().unwrap() {
-                        text += b["type"].as_str().unwrap();
-                    }
-                    assert!(
-                        !text.contains('%') && !text.chars().any(|c| c.is_ascii_digit()),
-                        "{lang:?} {name}: {text}"
-                    );
-                    assert_eq!(
-                        v["blocks"].as_array().unwrap().last().unwrap()["type"],
-                        lang.t(Key::ItemCore)
-                    );
-                }
-                // The rest of the set does not change.
-                assert_eq!(
-                    league.read("Hexsight-0.json")["blocks"][0]["items"][0]["id"],
-                    "1054"
-                );
-                assert_eq!(
-                    league.read("Hexsight-0.json")["blocks"][1]["items"][1]["id"],
-                    "3075"
-                );
-            }
-        }
     }
 
     /// The builds, the skill order and the items of the real Heimerdinger file (aramkit
@@ -572,7 +527,7 @@ mod tests {
     fn the_real_heimerdinger_file_makes_a_full_set() {
         let (sd, cs) = heimer_data(&[]);
         assert_eq!(cs.builds.len(), 1);
-        let all = sets(Lang::En, 74, &cs, &sd, false);
+        let all = sets(Lang::En, 74, &cs, &sd);
         assert_eq!(all.len(), 1);
         let v = &all[0].1;
         assert_eq!(v["title"], "Hexsight - Heimerdinger AP");
@@ -649,24 +604,22 @@ mod tests {
     fn a_full_set_has_no_rate_in_any_title_in_both_languages() {
         let (sd, cs) = heimer_data(&[]);
         for lang in [Lang::En, Lang::Tr] {
-            for hide in [false, true] {
-                let v = &sets(lang, 74, &cs, &sd, hide)[0].1;
-                let titles = block_titles(v);
-                assert_eq!(titles.len(), 7);
-                let text = format!("{} {}", v["title"].as_str().unwrap(), titles.join(" "));
-                assert!(
-                    !text.contains('%') && !text.chars().any(|c| c.is_ascii_digit()),
-                    "{lang:?}: {text}"
-                );
-                let lower = text.to_lowercase();
-                for word in ["win", "rate", "pick", "kazanma", "oran", "seçilme"] {
-                    assert!(!lower.contains(word), "{lang:?} {word}: {text}");
-                }
+            let v = &sets(lang, 74, &cs, &sd)[0].1;
+            let titles = block_titles(v);
+            assert_eq!(titles.len(), 7);
+            let text = format!("{} {}", v["title"].as_str().unwrap(), titles.join(" "));
+            assert!(
+                !text.contains('%') && !text.chars().any(|c| c.is_ascii_digit()),
+                "{lang:?}: {text}"
+            );
+            let lower = text.to_lowercase();
+            for word in ["win", "rate", "pick", "kazanma", "oran", "seçilme"] {
+                assert!(!lower.contains(word), "{lang:?} {word}: {text}");
             }
         }
         // Turkish titles, in the order of play.
         assert_eq!(
-            block_titles(&sets(Lang::Tr, 74, &cs, &sd, false)[0].1),
+            block_titles(&sets(Lang::Tr, 74, &cs, &sd)[0].1),
             [
                 "Başlangıç · Yetenek sırası: Q > W > E",
                 "Başlangıç (diğer seçenek)",
@@ -678,8 +631,8 @@ mod tests {
             ]
         );
         // The items do not depend on the language.
-        let en = sets(Lang::En, 74, &cs, &sd, false);
-        let tr = sets(Lang::Tr, 74, &cs, &sd, false);
+        let en = sets(Lang::En, 74, &cs, &sd);
+        let tr = sets(Lang::Tr, 74, &cs, &sd);
         assert_eq!(en[0].1["blocks"][2]["items"], tr[0].1["blocks"][2]["items"]);
     }
 
@@ -691,26 +644,26 @@ mod tests {
         assert!(!b.boots_skipped);
         b.boots_skipped = true;
         assert_eq!(
-            block_titles(&set_json(Lang::En, 74, 0, &b, &sd, false))[3],
+            block_titles(&set_json(Lang::En, 74, 0, &b, &sd))[3],
             "Boots: most players skip them"
         );
         assert_eq!(
-            block_titles(&set_json(Lang::Tr, 74, 0, &b, &sd, false))[3],
+            block_titles(&set_json(Lang::Tr, 74, 0, &b, &sd))[3],
             "Bot: çoğu oyuncu almıyor"
         );
         // The real boots stay in the block, whatever the title says.
         assert_eq!(
-            block_ids(&set_json(Lang::En, 74, 0, &b, &sd, false), 3),
+            block_ids(&set_json(Lang::En, 74, 0, &b, &sd), 3),
             ["3020", "3008", "3158"]
         );
         // With real boots first, the title is plain.
         b.boots_skipped = false;
         assert_eq!(
-            block_titles(&set_json(Lang::En, 74, 0, &b, &sd, false))[3],
+            block_titles(&set_json(Lang::En, 74, 0, &b, &sd))[3],
             "Boots"
         );
         assert_eq!(
-            block_titles(&set_json(Lang::Tr, 74, 0, &b, &sd, false))[3],
+            block_titles(&set_json(Lang::Tr, 74, 0, &b, &sd))[3],
             "Botlar"
         );
         // The parser reads the same from the file: give "none" (the third row of the most
@@ -724,7 +677,7 @@ mod tests {
         // No boots data at all: no block, no claim.
         b.boots.clear();
         assert!(
-            !block_titles(&set_json(Lang::En, 74, 0, &b, &sd, false))
+            !block_titles(&set_json(Lang::En, 74, 0, &b, &sd))
                 .iter()
                 .any(|t| t.starts_with("Boots"))
         );
@@ -734,7 +687,7 @@ mod tests {
     fn an_id_that_the_item_list_does_not_know_is_dropped() {
         // 3116 (core), 3020 (boots) and 3802 (start) are not in the list. Nor is 2003 (a potion).
         let (sd, cs) = heimer_data(&[3116, 3020, 3802, 2003]);
-        let v = &sets(Lang::En, 74, &cs, &sd, false)[0].1;
+        let v = &sets(Lang::En, 74, &cs, &sd)[0].1;
         let titles = block_titles(v);
         // The start block lost its only item, so it is gone. The second start keeps the potion.
         assert_eq!(titles[0], "Start (other option)");
@@ -755,7 +708,7 @@ mod tests {
         let mut one = cs.builds[0].clone();
         one.consumables = vec![2003];
         assert!(
-            !block_titles(&set_json(Lang::En, 74, 0, &one, &sd, false))
+            !block_titles(&set_json(Lang::En, 74, 0, &one, &sd))
                 .contains(&"Consumables".to_string())
         );
         // The later block takes the six best ids that the list knows.
@@ -772,7 +725,7 @@ mod tests {
         b.later = vec![3075, 3157, 3157];
         b.situational = vec![3068, 3157, 3089, 3089];
         b.consumables = vec![2003, 2003];
-        let v = set_json(Lang::En, 3, 0, &b, &sd, false);
+        let v = set_json(Lang::En, 3, 0, &b, &sd);
         assert_eq!(
             block_titles(&v),
             [
@@ -791,7 +744,7 @@ mod tests {
         assert_eq!(block_ids(&v, 3), ["3089"]);
         // A build with nothing at all has no block.
         assert!(
-            set_json(Lang::En, 3, 0, &build("ap", &[], &[], 0.5), &sd, false)["blocks"]
+            set_json(Lang::En, 3, 0, &build("ap", &[], &[], 0.5), &sd)["blocks"]
                 .as_array()
                 .unwrap()
                 .is_empty()
@@ -806,7 +759,7 @@ mod tests {
         let d: serde_json::Value = serde_json::from_str(r#"{"builds":{"filtered":{"archetypes":[{"key":"tank","profiles":[{"winRate":0.5,"itemSet":[{"id":3068},{"id":3075}]}]}]}}}"#).unwrap();
         let cs = crate::data::kit_champion(&d);
         let (sd, _) = sample();
-        let v = &sets(Lang::En, 3, &cs, &sd, false)[0].1;
+        let v = &sets(Lang::En, 3, &cs, &sd)[0].1;
         assert_eq!(block_titles(v), ["Core build (in order)"]);
         assert_eq!(block_ids(v, 0), ["3068", "3075"]);
         // The aramhex fallback has the augment table of the champion and nothing about items: no build, no set.
@@ -818,11 +771,11 @@ mod tests {
         let league = League::new("hex");
         league.put("Hexsight-0.json");
         assert_eq!(
-            write(Lang::En, &league.0, 3, &from_table, &sd, false),
+            write(Lang::En, &league.0, 3, &from_table, &sd),
             Err("no build data".to_string())
         );
         assert_eq!(
-            write(Lang::Tr, &league.0, 3, &from_table, &sd, false),
+            write(Lang::Tr, &league.0, 3, &from_table, &sd),
             Err("dizilim verisi yok".to_string())
         );
         assert_eq!(league.files(), ["Hexsight-0.json"]);
@@ -854,7 +807,7 @@ mod tests {
         }
         // A folder with a name like ours stays too.
         std::fs::create_dir(league.shop().join("Hexsight-9.json")).unwrap();
-        write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
+        write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
         assert_eq!(
             league.files(),
             [
@@ -876,7 +829,7 @@ mod tests {
         );
         // A champion with fewer builds: the files of the other builds go away.
         cs.builds.truncate(1);
-        write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
+        write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
         let files = league.files();
         assert!(files.contains(&"Hexsight-0.json".to_string()));
         assert!(
@@ -900,7 +853,7 @@ mod tests {
         league.put("Hexsight.json");
         league.put("Augur.json");
         league.put("Augur-1.json");
-        write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
+        write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
         assert!(!league.shop().join("Hexsight.json").exists());
         assert!(
             !league.shop().join("Augur.json").exists()
@@ -913,7 +866,7 @@ mod tests {
     fn with_the_setting_off_our_files_are_deleted() {
         let (sd, cs) = sample();
         let league = League::new("off");
-        write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
+        write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
         league.put("Hexsight.json");
         league.put("Augur.json");
         league.put("Augur-2.json");
@@ -948,7 +901,7 @@ mod tests {
             .open(league.shop().join("Hexsight-5.json"))
             .unwrap();
         // The write succeeds, and the files that can go are gone.
-        write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
+        write(Lang::En, &league.0, 3, &cs, &sd).unwrap();
         assert_eq!(
             league.files(),
             [
@@ -974,11 +927,11 @@ mod tests {
         let league = League::new("empty");
         league.put("Hexsight-0.json");
         assert_eq!(
-            write(Lang::En, &league.0, 3, &cs, &sd, false),
+            write(Lang::En, &league.0, 3, &cs, &sd),
             Err("no build data".to_string())
         );
         assert_eq!(
-            write(Lang::Tr, &league.0, 3, &cs, &sd, false),
+            write(Lang::Tr, &league.0, 3, &cs, &sd),
             Err("dizilim verisi yok".to_string())
         );
         assert_eq!(league.files(), ["Hexsight-0.json"]);

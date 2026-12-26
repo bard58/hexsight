@@ -618,9 +618,8 @@ pub enum Cmd {
     Trade(i64, TradeCall),
     Reload,
     /// Write the item sets of this champion (one for each build) into the League
-    /// folder. The flag is the setting "Hide win rates": the titles of the blocks
-    /// then carry no win rate.
-    WriteItemSet(i64, Arc<ChampStats>, bool),
+    /// folder.
+    WriteItemSet(i64, Arc<ChampStats>),
     /// Delete the item sets of Hexsight from the League folder (the setting is off).
     ClearItemSets,
     /// Set League to Borderless through the client. Only the button "Fix" sends it.
@@ -1848,7 +1847,7 @@ fn handle_cmd(
             drop(s);
             ctx.request_repaint();
         }
-        Cmd::WriteItemSet(id, cs, hide_rates) => {
+        Cmd::WriteItemSet(id, cs) => {
             let (sd, lang) = {
                 let s = shared.lock().unwrap();
                 (s.static_data.clone(), s.lang)
@@ -1856,7 +1855,7 @@ fn handle_cmd(
             // The window asks only after the data loaded (`item_set_due`). A request that comes
             // earlier says so, not that League is missing.
             let r = match (lcu.install_dir(), sd) {
-                (Some(dir), Some(sd)) => crate::itemset::write(lang, dir, id, &cs, &sd, hide_rates),
+                (Some(dir), Some(sd)) => crate::itemset::write(lang, dir, id, &cs, &sd),
                 (None, _) => Err(lang.t(Key::ErrLeagueFolder).into()),
                 (Some(_), None) => Err(lang.t(Key::ErrDataLoading).into()),
             };
