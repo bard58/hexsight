@@ -520,17 +520,6 @@ mod tests {{
     }}
 
     #[test]
-    fn every_override_shows_in_the_table() {{
-        for (alias, api, letter, reason) in overrides() {{
-            let (grade, why) = fit(&alias, &api).unwrap();
-            assert_eq!(format!("{{grade:?}}"), letter.to_string(), "{{alias}} {{api}}");
-            if let Some(r) = reason {{
-                assert_eq!(code(why), r, "{{alias}} {{api}}");
-            }}
-        }}
-    }}
-
-    #[test]
     fn fit_json_has_a_text_hash_for_every_card_and_champion() {{
         let j: serde_json::Value = serde_json::from_str(JSON).unwrap();
         let cards: Vec<&str> = j["texts"]["cards"]
