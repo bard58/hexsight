@@ -2668,18 +2668,18 @@ fn feedback_of(
         version: update::VERSION,
         windows: update::windows_label(windows_build),
         settings: vec![
-            ("Language", language.to_string()),
-            ("Show the overlay when a game starts", on(s.auto_overlay)),
+            (Lang::En.t(Key::SetLanguage), language.to_string()),
+            (Lang::En.t(Key::SetAutoOverlay), on(s.auto_overlay)),
             (
-                "Hide the panel from recordings and screenshots",
+                Lang::En.t(Key::SetHideInCaptures),
                 on(!s.overlay_in_captures),
             ),
-            ("Highlight top-tier cards", on(s.top_highlight)),
-            ("Show pair hints", on(s.pair_hints)),
-            ("Badges on augment cards (beta)", on(s.card_badges)),
-            ("Send the build to the in-game shop", on(s.item_sets)),
-            ("Overlay size", size.to_string()),
-            ("Check for new versions", on(s.check_updates)),
+            (Lang::En.t(Key::SetTopHighlight), on(s.top_highlight)),
+            (Lang::En.t(Key::SetPairHints), on(s.pair_hints)),
+            (Lang::En.t(Key::SetBadges), on(s.card_badges)),
+            (Lang::En.t(Key::SetItemSets), on(s.item_sets)),
+            (Lang::En.t(Key::OverlaySize), size.to_string()),
+            (Lang::En.t(Key::SetUpdateCheck), on(s.check_updates)),
             ("Portable mode", on(place.portable())),
         ],
     }
@@ -13990,7 +13990,7 @@ mod tests {
             "- Language: auto",
             "- Highlight top-tier cards: on",
             "- Show pair hints: off",
-            "- Hide the panel from recordings and screenshots: on",
+            "- Hide from recordings: on",
             "- Check for new versions: on",
             "- Portable mode: off",
         ] {
@@ -14014,7 +14014,7 @@ mod tests {
         };
         assert!(
             update::issue_body(&feedback_of(&shown, Place::Portable, 19045))
-                .contains("- Hide the panel from recordings and screenshots: off")
+                .contains("- Hide from recordings: off")
         );
         assert!(
             update::issue_body(&feedback_of(&shown, Place::Portable, 19045))
