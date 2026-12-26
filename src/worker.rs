@@ -4018,6 +4018,11 @@ mod tests {
             next_champion(Phase::ChampSelect, true, false, None, swain),
             None
         );
+        // The session answers in the same pass, with no champion.
+        assert_eq!(
+            next_champion(Phase::ChampSelect, true, true, None, swain),
+            None
+        );
         // The session answers with champion 0: none, and it stays none on the next passes.
         assert_eq!(
             next_champion(Phase::ChampSelect, false, true, None, swain),

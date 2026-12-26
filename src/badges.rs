@@ -738,6 +738,9 @@ mod tests {
             })
             .count();
         assert_eq!(edges, 3);
+        // Each pill has a dark shadow under it.
+        let shadow = Color32::from_black_alpha(150);
+        assert_eq!(all.iter().filter(|r| r.fill == shadow).count(), 3);
     }
 
     #[test]

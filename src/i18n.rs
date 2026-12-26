@@ -1400,6 +1400,19 @@ mod tests {
             (Lang::En.t(Key::PairMark), Lang::Tr.t(Key::PairMark)),
             ("pairs", "eşleşir")
         );
+        for (key, en, tr) in [
+            (Key::AfterWin, "Victory", "Galibiyet"),
+            (Key::AfterLoss, "Defeat", "Mağlubiyet"),
+            (
+                Key::HotChangeTip,
+                "Click to change",
+                "Değiştirmek için tıkla",
+            ),
+            (Key::GroupOverlay, "Overlay", "Panel"),
+            (Key::ReasonVsKiller, "{0} killed you", "Seni {0} öldürdü"),
+        ] {
+            assert_eq!((Lang::En.t(key), Lang::Tr.t(key)), (en, tr), "{key:?}");
+        }
         // The names of the three overlay sizes are one word each.
         for key in [Key::SizeSmall, Key::SizeMedium, Key::SizeLarge] {
             assert!(

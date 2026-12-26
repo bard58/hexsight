@@ -15055,6 +15055,20 @@ mod tests {
 
     #[test]
     fn the_faces_and_their_word_fit_an_overlay_cell() {
+        let killer = Reason::VsKiller {
+            champion: 4,
+            times: 1,
+        };
+        for (reason, en, tr) in [
+            (Reason::VsTanks(2), "tanky", "tank"),
+            (Reason::AntiHeal(2), "anti-heal", "ağır yara"),
+            (Reason::VsAp(70), "magic dmg", "büyü hasarı"),
+            (Reason::VsAd(70), "physical", "fiziksel"),
+            (killer, "killed you", "seni öldürdü"),
+        ] {
+            assert_eq!(cell_word(Lang::En, reason).as_deref(), Some(en));
+            assert_eq!(cell_word(Lang::Tr, reason).as_deref(), Some(tr));
+        }
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let room = advice_cell_w(OVERLAY_STRIP_W - 28.0) - 10.0;
@@ -15851,6 +15865,7 @@ mod tests {
 
     #[test]
     fn the_overlay_advice_card_is_340_wide_and_at_most_132_high() {
+        assert_eq!(OVERLAY_STRIP_W, 340.0);
         let dead = Advice {
             me_dead: true,
             ..game_advice()
