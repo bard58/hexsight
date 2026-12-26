@@ -1175,6 +1175,7 @@ impl CaptureWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
 
     fn line(text: &str, x: f32, y: f32) -> Line {
         Line {
@@ -1628,8 +1629,7 @@ mod tests {
 
     #[test]
     fn a_saved_scan_has_a_png_and_a_text_file() {
-        let dir = std::env::temp_dir().join(format!("hexsight-test-save-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("save");
         // One row of two pixels: blue 10, green 20, red 30, then white.
         let bgra = vec![10, 20, 30, 0, 255, 255, 255, 0];
         let shot = Shot {

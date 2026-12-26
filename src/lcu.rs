@@ -616,6 +616,7 @@ impl LiveClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
 
     #[test]
     fn the_session_has_the_queue_and_the_game_id() {
@@ -953,9 +954,7 @@ mod tests {
 
     /// A client folder with a lockfile on `port`, unique for each test.
     fn client_dir(tag: &str, port: u16) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("hexsight-test-lcu-{tag}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir(&format!("lcu-{tag}"));
         std::fs::write(
             dir.join("lockfile"),
             format!("LeagueClient:8648:{port}:newpass:https"),

@@ -4640,8 +4640,7 @@ mod tests {
 
     #[test]
     fn the_mode_after_a_save_is_read_from_the_file_again() {
-        let dir = std::env::temp_dir().join(format!("hexsight-test-fix-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = testkit::temp_dir("fix");
         std::fs::create_dir_all(dir.join("Config")).unwrap();
         std::fs::write(
             dir.join("Config").join("game.cfg"),

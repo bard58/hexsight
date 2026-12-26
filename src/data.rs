@@ -869,6 +869,7 @@ pub fn shrunk(wins: f32, games: u32, prior: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::champ;
 
     #[test]
     fn rarity_words_map_and_others_are_unknown() {
@@ -1310,15 +1311,6 @@ mod tests {
     }
 
     // ---- Why a champion can end in `failed` (the "no data" text and the "?" badges).
-
-    fn champ(id: i64, name: &str, alias: &str) -> Champion {
-        Champion {
-            id,
-            name: name.into(),
-            alias: alias.into(),
-            icon: String::new(),
-        }
-    }
 
     /// The old lookup of `read_live` in worker.rs, word for word: the alias or the shown name.
     fn old_live_lookup(champions: &HashMap<i64, Champion>, alias: &str, name: &str) -> Option<i64> {

@@ -75,15 +75,7 @@ pub fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A fresh, empty folder under the temp folder. The real data folder is never used.
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("hexsight-test-log-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::suggest::testkit::temp_dir;
 
     #[test]
     fn a_log_line_has_the_time_the_host_the_path_the_reason_and_the_bytes() {
@@ -117,7 +109,7 @@ mod tests {
 
     #[test]
     fn lines_go_to_the_end_of_the_log() {
-        let dir = temp_dir("append");
+        let dir = temp_dir("log-append");
         append(&dir, "one");
         append(&dir, "two");
         assert_eq!(
@@ -130,7 +122,7 @@ mod tests {
 
     #[test]
     fn a_full_log_moves_to_the_old_file_and_replaces_it() {
-        let dir = temp_dir("rotate");
+        let dir = temp_dir("log-rotate");
         std::fs::write(dir.join(OLD_FILE), "the oldest lines\r\n").unwrap();
         let full = "x".repeat(MAX_BYTES as usize - 10);
         std::fs::write(dir.join(FILE), &full).unwrap();
@@ -153,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_full_log_that_cannot_move_starts_again_and_stays_under_the_cap() {
-        let dir = temp_dir("stuck");
+        let dir = temp_dir("log-stuck");
         // A folder with the name of the old file: the move fails, as for a locked or read-only file.
         std::fs::create_dir_all(dir.join(OLD_FILE)).unwrap();
         std::fs::write(dir.join(OLD_FILE).join("keep.txt"), "x").unwrap();

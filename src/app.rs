@@ -8691,6 +8691,7 @@ mod tests {
         assert_eq!(report_tips(Lang::En, &r).len(), 2);
     }
     use super::*;
+    use crate::suggest::testkit::{champ, named_item};
 
     const MAYHEM: Option<i64> = Some(2400);
     const AUTO: WindowMode = WindowMode::Overlay {
@@ -10027,15 +10028,7 @@ mod tests {
     /// basic attacks up close (both wrong for Lux).
     fn grade_sd() -> StaticData {
         let mut sd = StaticData::default();
-        sd.champions.insert(
-            LUX,
-            Champion {
-                id: LUX,
-                name: "Lux".into(),
-                alias: "Lux".into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(LUX, champ(LUX, "Lux", "Lux"));
         sd.roles.insert(LUX, vec!["mage".to_string()]);
         for (id, api) in [
             (1, "LichBrain"),
@@ -12187,29 +12180,12 @@ mod tests {
             );
         }
         for id in 1..=6 {
-            sd.items.insert(
-                3000 + id,
-                Item {
-                    name: format!("Item {id}"),
-                    icon: String::new(),
-                },
-            );
+            sd.items
+                .insert(3000 + id, named_item(&format!("Item {id}")));
         }
         // Two spells with long Turkish names: the champ select screens show the spell card.
-        sd.spells.insert(
-            4,
-            Item {
-                name: "İyileştirme".into(),
-                icon: String::new(),
-            },
-        );
-        sd.spells.insert(
-            6,
-            Item {
-                name: "Tutuşturma".into(),
-                icon: String::new(),
-            },
-        );
+        sd.spells.insert(4, named_item("İyileştirme"));
+        sd.spells.insert(6, named_item("Tutuşturma"));
         Arc::new(sd)
     }
 
@@ -12665,15 +12641,7 @@ mod tests {
             (6, "Yasuo"),
             (7, "Teemo"),
         ] {
-            sd.champions.insert(
-                id,
-                Champion {
-                    id,
-                    name: name.into(),
-                    alias: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(id, champ(id, name, name));
         }
         let row = |tier: u8, win_rate: f32| ChampRow {
             win_rate,
@@ -13260,15 +13228,7 @@ mod tests {
             (12, "Alistar"),
             (50, "Swain"),
         ] {
-            sd.champions.insert(
-                id,
-                Champion {
-                    id,
-                    name: name.into(),
-                    alias: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(id, champ(id, name, name));
         }
         let row = |tier: u8, games: u32| ChampRow {
             win_rate: 0.631,
@@ -14314,13 +14274,7 @@ mod tests {
     fn spell_data() -> Arc<StaticData> {
         let mut sd = StaticData::default();
         for (id, name) in [(4, "Flash"), (6, "Ghost"), (13, "Clarity")] {
-            sd.spells.insert(
-                id,
-                Item {
-                    name: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.spells.insert(id, named_item(name));
         }
         Arc::new(sd)
     }
@@ -14434,13 +14388,7 @@ mod tests {
             (4, "İyileştirme Büyüsü Uzun Ad"),
             (6, "Tutuşturma Büyüsü Uzun Ad"),
         ] {
-            sd.spells.insert(
-                id,
-                Item {
-                    name: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.spells.insert(id, named_item(name));
         }
         let app = test_app(Settings::default(), Lang::Tr);
         let v = View {
@@ -14468,15 +14416,7 @@ mod tests {
     #[test]
     fn the_champ_select_screen_shows_the_spell_card_between_the_bench_and_the_build() {
         let mut sd = StaticData::default();
-        sd.champions.insert(
-            1,
-            Champion {
-                id: 1,
-                name: "Yasuo".into(),
-                alias: "Yasuo".into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(1, champ(1, "Yasuo", "Yasuo"));
         sd.spells = spell_data().spells.clone();
         let details = Arc::new(ChampStats {
             builds: vec![Build {
@@ -14536,13 +14476,7 @@ mod tests {
             (4646, "Stormsurge"),
             (3802, "Lost Chapter"),
         ] {
-            sd.items.insert(
-                id,
-                Item {
-                    name: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.items.insert(id, named_item(name));
         }
         for (id, name) in [
             (4, "Zed"),
@@ -14552,15 +14486,7 @@ mod tests {
             (3, "Garen"),
             (10, "Blitzcrank"),
         ] {
-            sd.champions.insert(
-                id,
-                Champion {
-                    id,
-                    name: name.into(),
-                    alias: name.into(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(id, champ(id, name, name));
         }
         for (id, name) in [
             (1, "Alpha"),

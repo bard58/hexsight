@@ -211,20 +211,12 @@ pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData, shares: &HashMap<i64, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Champion;
+    use crate::suggest::testkit::champ;
 
     fn sd_of(list: &[(i64, &str, &[&str])]) -> StaticData {
         let mut sd = StaticData::default();
         for (id, alias, roles) in list {
-            sd.champions.insert(
-                *id,
-                Champion {
-                    id: *id,
-                    name: alias.to_string(),
-                    alias: alias.to_string(),
-                    icon: String::new(),
-                },
-            );
+            sd.champions.insert(*id, champ(*id, alias, alias));
             sd.roles
                 .insert(*id, roles.iter().map(|r| r.to_string()).collect());
         }

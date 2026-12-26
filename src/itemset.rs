@@ -265,7 +265,8 @@ pub fn clear(league_dir: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Build, Champion};
+    use crate::model::Build;
+    use crate::suggest::testkit::{champ, named_item, temp_dir};
 
     fn build(name: &str, items: &[i64], starters: &[i64]) -> Build {
         Build {
@@ -279,15 +280,7 @@ mod tests {
     /// Galio: a tank build (the most picked), an AP build, and a build with a style we do not know.
     fn sample() -> (StaticData, ChampStats) {
         let mut sd = StaticData::default();
-        sd.champions.insert(
-            3,
-            Champion {
-                id: 3,
-                name: "Galio".into(),
-                alias: "Galio".into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(3, champ(3, "Galio", "Galio"));
         let cs = ChampStats {
             builds: vec![
                 build("tank", &[3068, 3075, 3110], &[1054, 2003]),
@@ -304,11 +297,7 @@ mod tests {
 
     impl League {
         fn new(tag: &str) -> League {
-            let dir = std::env::temp_dir().join(format!(
-                "hexsight-test-itemset-{tag}-{}",
-                std::process::id()
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
+            let dir = temp_dir(&format!("itemset-{tag}"));
             std::fs::create_dir_all(dir.join("Config").join("Global").join("Recommended")).unwrap();
             League(dir)
         }
@@ -466,15 +455,8 @@ mod tests {
         let d: serde_json::Value = serde_json::from_str(HEIMER).unwrap();
         let cs = crate::data::kit_champion(&d);
         let mut sd = StaticData::default();
-        sd.champions.insert(
-            74,
-            Champion {
-                id: 74,
-                name: "Heimerdinger".into(),
-                alias: "Heimerdinger".into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions
+            .insert(74, champ(74, "Heimerdinger", "Heimerdinger"));
         let mut ids = Vec::new();
         for b in &cs.builds {
             for list in [
@@ -490,13 +472,7 @@ mod tests {
             }
         }
         for id in ids.into_iter().filter(|id| !unknown.contains(id)) {
-            sd.items.insert(
-                id,
-                crate::model::Item {
-                    name: format!("Item {id}"),
-                    icon: String::new(),
-                },
-            );
+            sd.items.insert(id, named_item(&format!("Item {id}")));
         }
         (sd, cs)
     }

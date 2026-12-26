@@ -480,6 +480,7 @@ pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::i18n::Lang;
+    use crate::suggest::testkit::temp_dir;
 
     /// A game in the shape of `/lol-match-history/v1/games/<id>`, cut to four
     /// of the ten players. The numbers are made up. The field names are the
@@ -775,9 +776,7 @@ mod tests {
 
     #[test]
     fn the_file_writes_and_reads_back() {
-        let dir =
-            std::env::temp_dir().join(format!("hexsight-test-history-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("history");
         let path = dir.join("history.json");
         // No file: the first import can run.
         assert!(load(&path).is_none());
@@ -914,9 +913,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_moves_aside() {
-        let dir =
-            std::env::temp_dir().join(format!("hexsight-test-history-bad-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("history-bad");
         let path = dir.join("history.json");
         std::fs::write(&path, "{ not json").unwrap();
         assert!(load(&path).is_none());

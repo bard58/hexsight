@@ -499,15 +499,7 @@ pub fn get_json_why(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A fresh, empty folder under the temp folder.
-    fn temp_base(tag: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("hexsight-test-cache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::suggest::testkit::temp_dir;
 
     #[test]
     fn the_user_agent_names_the_public_repo() {
@@ -530,7 +522,7 @@ mod tests {
 
     #[test]
     fn the_legacy_folder_moves_to_the_new_name() {
-        let base = temp_base("move");
+        let base = temp_dir("cache-move");
         let old = legacy_folder(&base);
         assert_eq!(migrate_legacy_dir(&base), Migration::Moved);
         assert!(!old.exists());
@@ -547,7 +539,7 @@ mod tests {
 
     #[test]
     fn an_existing_new_folder_or_no_legacy_folder_means_no_move() {
-        let base = temp_base("none");
+        let base = temp_dir("cache-none");
         assert_eq!(migrate_legacy_dir(&base), Migration::None);
         let old = legacy_folder(&base);
         // A new folder with a settings file is the real one: nothing moves, nothing is replaced.
@@ -569,7 +561,7 @@ mod tests {
 
     #[test]
     fn a_new_folder_without_settings_and_history_gets_the_missing_files_only() {
-        let base = temp_base("empty-new");
+        let base = temp_dir("cache-empty-new");
         let old = legacy_folder(&base);
         // The new folder exists with a cache file only (for example from a run before the first start).
         let new = base.join(APP_NAME);
@@ -596,7 +588,7 @@ mod tests {
     #[test]
     fn a_failed_rename_copies_the_files_and_keeps_the_old_folder() {
         use std::os::windows::fs::OpenOptionsExt;
-        let base = temp_base("copy");
+        let base = temp_dir("cache-copy");
         let old = legacy_folder(&base);
         // An open handle with no sharing blocks the rename of the folder, as the old app would.
         let lock = std::fs::OpenOptions::new()
@@ -698,7 +690,7 @@ mod tests {
 
     #[test]
     fn a_new_folder_is_writable_and_a_folder_under_a_file_is_not() {
-        let base = temp_base("write");
+        let base = temp_dir("cache-write");
         let d = base.join("stick").join("Hexsight-data");
         assert!(can_write(&d));
         assert!(d.is_dir());
@@ -712,7 +704,7 @@ mod tests {
 
     #[test]
     fn an_old_probe_file_or_folder_does_not_block_the_check() {
-        let base = temp_base("old-probe");
+        let base = temp_dir("cache-old-probe");
         let d = base.join("Hexsight-data");
         // A probe folder and a read-only probe file from an older version.
         std::fs::create_dir_all(d.join(".write-test")).unwrap();
@@ -864,7 +856,7 @@ mod tests {
 
     #[test]
     fn a_fresh_valid_file_answers_without_the_network_also_when_forced() {
-        let folder = temp_base("fresh-offline");
+        let folder = temp_dir("cache-fresh-offline");
         let url = offline_url();
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
         let agent = web_agent();
@@ -886,7 +878,7 @@ mod tests {
 
     #[test]
     fn only_the_forced_call_tries_the_network_for_a_fresh_file() {
-        let folder = temp_base("force-scope");
+        let folder = temp_dir("cache-force-scope");
         let url = offline_url();
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
         let agent = web_agent();
@@ -905,7 +897,7 @@ mod tests {
 
     #[test]
     fn a_stale_file_answers_when_the_network_is_down() {
-        let folder = temp_base("stale-offline");
+        let folder = temp_dir("cache-stale-offline");
         let url = offline_url();
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
         make_stale(&folder, &url);
@@ -922,7 +914,7 @@ mod tests {
     fn no_file_and_no_network_give_nothing() {
         // The first look at a champion in a new patch while the network is down.
         // `fetch_loop` then marks the champion for a new try, and the window says it tries again.
-        let folder = temp_base("missing-offline");
+        let folder = temp_dir("cache-missing-offline");
         let url = offline_url();
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes, None);
@@ -939,7 +931,7 @@ mod tests {
 
     #[test]
     fn a_download_fills_the_cache_and_the_next_call_needs_no_network() {
-        let folder = temp_base("download");
+        let folder = temp_dir("cache-download");
         let url = serve_once(DETAILS);
         let agent = web_agent();
         assert_eq!(
@@ -964,7 +956,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         // Another program (a virus scan, a script) holds the file with no sharing.
         // The valid, fresh file then gives nothing, as a missing file would.
-        let folder = temp_base("locked-offline");
+        let folder = temp_dir("cache-locked-offline");
         let url = offline_url();
         let path = folder.join(key(&url));
         std::fs::write(&path, DETAILS).unwrap();
@@ -995,7 +987,7 @@ mod tests {
         // The new download still answers, but the file on disk keeps the old bytes
         // and the old time. The time of a cache file is no proof of what the app got.
         const OLD: &[u8] = br#"{"augments":{"all":[]}}"#;
-        let folder = temp_base("rename-blocked");
+        let folder = temp_dir("cache-rename-blocked");
         let url = serve_once(DETAILS);
         let path = folder.join(key(&url));
         std::fs::write(&path, OLD).unwrap();
@@ -1026,7 +1018,7 @@ mod tests {
     #[test]
     fn a_stale_file_answers_and_the_failed_download_is_still_reported() {
         // The data log gets a line also when the old file covers the failure.
-        let folder = temp_base("stale-reported");
+        let folder = temp_dir("cache-stale-reported");
         let url = offline_url();
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
         make_stale(&folder, &url);
@@ -1044,7 +1036,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_on_the_server_is_status_404() {
-        let folder = temp_base("status-404");
+        let folder = temp_dir("cache-status-404");
         let url = serve_status(404, b"{\"error\":\"not found\"}");
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes, None);
@@ -1061,7 +1053,7 @@ mod tests {
 
     #[test]
     fn an_html_page_with_status_200_is_an_invalid_file_with_its_size() {
-        let folder = temp_base("invalid-body");
+        let folder = temp_dir("cache-invalid-body");
         let url = serve_once(HTML);
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes, None);

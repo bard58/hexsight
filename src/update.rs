@@ -967,6 +967,7 @@ pub fn parse_updated_from(args: impl IntoIterator<Item = String>) -> Option<u32>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
     use serde_json::json;
 
     #[test]
@@ -1501,17 +1502,9 @@ mod tests {
 
     const ZERO: std::time::Duration = std::time::Duration::ZERO;
 
-    fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("hexsight-test-swap-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     /// A folder with `Hexsight.exe` ("old") and `Hexsight.exe.new` ("new").
     fn swap_dir(tag: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
-        let dir = temp_dir(tag);
+        let dir = temp_dir(&format!("swap-{tag}"));
         let exe = dir.join("Hexsight.exe");
         std::fs::write(&exe, b"old").unwrap();
         let new = new_path(&exe);
@@ -1767,7 +1760,7 @@ mod tests {
     fn a_running_exe_can_be_swapped_by_name() {
         // The core assumption of the update: Windows lets a running exe change its name,
         // and a new file can take the old name at once.
-        let dir = temp_dir("running");
+        let dir = temp_dir("swap-running");
         let exe = dir.join("Hexsight.exe");
         let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         std::fs::copy(
@@ -1821,7 +1814,7 @@ mod tests {
 
     #[test]
     fn a_folder_you_can_write_to_passes_and_leaves_no_file() {
-        let dir = temp_dir("probe");
+        let dir = temp_dir("swap-probe");
         assert!(folder_writable(&dir));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         assert!(!folder_writable(&dir.join("missing")));
@@ -1830,7 +1823,7 @@ mod tests {
 
     #[test]
     fn only_a_file_that_starts_with_mz_looks_like_a_program() {
-        let dir = temp_dir("mz");
+        let dir = temp_dir("swap-mz");
         let (good, bad, short) = (dir.join("a"), dir.join("b"), dir.join("c"));
         std::fs::write(&good, b"MZ\x90\x00").unwrap();
         std::fs::write(&bad, b"<html>").unwrap();

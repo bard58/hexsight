@@ -1,6 +1,7 @@
 //! The shared helpers of the suggestion tests: the static data of the fixtures, the Heimerdinger
 //! stats, small builds, players, rosters, inputs and contexts. The tests of `suggest` and of its
-//! child modules (`path`, `threat`, `recap`, `stats`) use them.
+//! child modules (`path`, `threat`, `recap`, `stats`) use them. The tests of other modules use
+//! `champ`, `named_item` and `temp_dir` too.
 
 use super::*;
 
@@ -39,6 +40,32 @@ pub(crate) const CHAMPIONS: [(i64, &str, &str, &str); 23] = [
     (1010, "Kayle", "Kayle", "marksman"),
 ];
 
+/// A champion with no icon.
+pub(crate) fn champ(id: i64, name: &str, alias: &str) -> Champion {
+    Champion {
+        id,
+        name: name.into(),
+        alias: alias.into(),
+        icon: String::new(),
+    }
+}
+
+/// An item or a summoner spell with no icon.
+pub(crate) fn named_item(name: &str) -> crate::model::Item {
+    crate::model::Item {
+        name: name.into(),
+        icon: String::new(),
+    }
+}
+
+/// A fresh, empty folder under the temp folder. Each test uses its own tag.
+pub(crate) fn temp_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("hexsight-test-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
 /// The static data of the fixtures: the trimmed item list, and the champions of `CHAMPIONS` with
 /// their role.
 pub(crate) fn sd() -> StaticData {
@@ -49,15 +76,7 @@ pub(crate) fn sd() -> StaticData {
         ..Default::default()
     };
     for (id, name, alias, role) in CHAMPIONS {
-        out.champions.insert(
-            id,
-            Champion {
-                id,
-                name: name.into(),
-                alias: alias.into(),
-                icon: String::new(),
-            },
-        );
+        out.champions.insert(id, champ(id, name, alias));
         out.roles.insert(id, vec![role.into()]);
     }
     out

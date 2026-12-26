@@ -2,7 +2,8 @@
 //! carries yet, and an ignored baseline over the real data.
 
 use super::*;
-use crate::model::{Augment, Champion, Rarity};
+use crate::model::{Augment, Rarity};
+use crate::suggest::testkit::champ;
 use crate::suggest::{Fed, Foe};
 
 /// Static data with these cards (ids 1, 2, 3 ... in order) and these champions (their table ids).
@@ -26,15 +27,7 @@ fn sd_with(cards: &[&str], champions: &[&str]) -> StaticData {
     }
     for alias in champions {
         let t = champs::by_alias(alias).unwrap_or_else(|| panic!("{alias} has no row"));
-        sd.champions.insert(
-            t.id,
-            Champion {
-                id: t.id,
-                name: t.alias.into(),
-                alias: t.alias.into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(t.id, champ(t.id, t.alias, t.alias));
     }
     sd
 }
@@ -712,15 +705,8 @@ fn a_melee_only_card_is_c_on_a_ranged_champion() {
 #[test]
 fn an_unknown_champion_gets_letters_from_its_roles() {
     let mut sd = sd_with(&["ARAM_Zealot", "ARAM_WitchfulThinking"], &[]);
-    sd.champions.insert(
-        990_001,
-        Champion {
-            id: 990_001,
-            name: "Newcomer".into(),
-            alias: "Newcomer".into(),
-            icon: String::new(),
-        },
-    );
+    sd.champions
+        .insert(990_001, champ(990_001, "Newcomer", "Newcomer"));
     sd.roles.insert(990_001, vec!["marksman".into()]);
     let a = coach(&CoachInput {
         offers: &[1, 2],
