@@ -84,19 +84,10 @@ pub struct Settings {
     /// Read the cards all game long, not only when a pick is likely. Only the
     /// settings file changes it.
     pub scan_always: bool,
-    /// No effect since 2026-10-29: the extended frame let the native caption buttons show
-    /// through. The main window never uses glass now. The field stays so an old settings file
-    /// loads and saves as it was.
-    pub glass: bool,
     /// Write the build as an in-game shop item set in champ select.
     pub item_sets: bool,
     /// Bring the window back when champ select starts. Only the settings file changes it.
     pub show_on_champ_select: bool,
-    /// Old setting "Hide win rates" (the field is from "Show tiers only"). It has no
-    /// effect and no switch any more: Hexsight shows no augment win rate, and the
-    /// shop item sets carry no rate. The field stays so an old settings file loads
-    /// and saves as it was.
-    pub tiers_only: bool,
     /// The first-run checklist asked "Start with Windows?" once. It never asks again.
     pub autostart_asked: bool,
     /// Ask GitHub once a day for the latest version, and show a link when a newer
@@ -131,10 +122,8 @@ impl Default for Settings {
             min_games: 300,
             auto_overlay: true,
             scan_always: false,
-            glass: true,
             item_sets: true,
             show_on_champ_select: true,
-            tiers_only: false,
             check_updates: true,
             autostart_asked: false,
             last_locale: String::new(),
@@ -12926,7 +12915,7 @@ mod tests {
         assert!(!Settings::default().autostart_asked);
         // An old settings.json has keys that the window does not keep any more. They are ignored.
         let s: Settings = serde_json::from_str(r#"{"tiers_only": true, "width": 420, "height": 720, "on_top": true, "always_list": true, "overlay_rows": 6}"#).unwrap();
-        assert!(s.tiers_only && !s.autostart_asked);
+        assert!(!s.autostart_asked);
         let s: Settings = serde_json::from_str(r#"{"autostart_asked": true}"#).unwrap();
         assert!(s.autostart_asked);
     }
@@ -12981,13 +12970,8 @@ mod tests {
         // The settings file still sets them, and an old file keeps what it had.
         let s = Settings::default();
         assert_eq!(
-            (
-                s.min_games,
-                s.overlay_scale,
-                s.glass,
-                s.show_on_champ_select
-            ),
-            (300, 1, true, true)
+            (s.min_games, s.overlay_scale, s.show_on_champ_select),
+            (300, 1, true)
         );
         assert!(
             !s.scan_always
@@ -12999,7 +12983,7 @@ mod tests {
         let s: Settings =
             serde_json::from_str(r#"{"min_games": 800, "overlay_scale": 2, "glass": false}"#)
                 .unwrap();
-        assert_eq!((s.min_games, s.overlay_scale, s.glass), (800, 2, false));
+        assert_eq!((s.min_games, s.overlay_scale), (800, 2));
     }
 
     #[test]
@@ -13011,7 +12995,7 @@ mod tests {
                 r#"{{"augment_rates": {value}, "tiers_only": true, "min_games": 800, "language": "tr"}}"#
             );
             let s: Settings = serde_json::from_str(&json).unwrap();
-            assert!(s.tiers_only && s.top_highlight && s.pair_hints && s.fit_marks);
+            assert!(s.top_highlight && s.pair_hints && s.fit_marks);
             assert_eq!((s.min_games, s.language), (800, LangPref::Turkish));
         }
         // Saving writes no such key back.
@@ -13162,12 +13146,11 @@ mod tests {
     fn the_pick_views_show_no_win_rate_with_any_settings() {
         for lang in [Lang::En, Lang::Tr] {
             for (top, pairs) in [(false, false), (true, false), (false, true), (true, true)] {
-                for (tiers_only, fit) in [(false, false), (true, true), (false, true)] {
+                for fit in [false, true] {
                     let settings = Settings {
                         top_highlight: top,
                         pair_hints: pairs,
                         fit_marks: fit,
-                        tiers_only,
                         ..Settings::default()
                     };
                     let (card, strip) = pick_view_texts(settings, lang);
@@ -13176,7 +13159,7 @@ mod tests {
                         for t in texts {
                             assert!(
                                 !looks_like_a_rate(t),
-                                "{lang:?} top {top} pairs {pairs} fit {fit} tiers_only {tiers_only}: {view} paints {t:?}"
+                                "{lang:?} top {top} pairs {pairs} fit {fit}: {view} paints {t:?}"
                             );
                         }
                     }
