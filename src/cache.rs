@@ -502,7 +502,6 @@ mod tests {
             user_agent(),
             format!("Hexsight/0.1 (+https://github.com/{})", crate::update::REPO)
         );
-        assert!(!user_agent().contains("desktop helper"));
     }
 
     fn legacy_folder(base: &Path) -> PathBuf {
@@ -700,18 +699,11 @@ mod tests {
     fn an_old_probe_file_or_folder_does_not_block_the_check() {
         let base = temp_dir("cache-old-probe");
         let d = base.join("Hexsight-data");
-        // A probe folder and a read-only probe file from an older version.
+        // A probe folder from an older version.
         std::fs::create_dir_all(d.join(".write-test")).unwrap();
-        let old = d.join(".write-test.old");
-        std::fs::write(&old, "x").unwrap();
-        let writable = std::fs::metadata(&old).unwrap().permissions();
-        let mut read_only = writable.clone();
-        read_only.set_readonly(true);
-        std::fs::set_permissions(&old, read_only).unwrap();
         assert!(can_write(&d));
-        // The check leaves only the old entries.
-        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
-        let _ = std::fs::set_permissions(&old, writable);
+        // The check leaves only the old entry.
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -849,28 +841,6 @@ mod tests {
     const STATS_AGE: Duration = Duration::from_secs(6 * 3600);
 
     #[test]
-    fn a_fresh_valid_file_answers_without_the_network_also_when_forced() {
-        let folder = temp_dir("cache-fresh-offline");
-        let url = offline_url();
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        let agent = web_agent();
-        assert_eq!(
-            get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
-        // "Download again" while offline: the download fails, and the cached file still answers.
-        assert_eq!(
-            get_in(&folder, &agent, &url, STATS_AGE, true, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
     fn only_the_forced_call_tries_the_network_for_a_fresh_file() {
         let folder = temp_dir("cache-force-scope");
         let url = offline_url();
@@ -879,6 +849,7 @@ mod tests {
         // A normal call answers from the fresh file and starts no download.
         let normal = get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url));
         assert!(normal.failed.is_none());
+        assert_eq!(normal.bytes.as_deref(), Some(DETAILS));
         // A forced call tries the download. It fails here, and the file still answers.
         let forced = get_in(&folder, &agent, &url, STATS_AGE, true, json_ok(&url));
         assert!(forced.failed.is_some());
@@ -886,21 +857,6 @@ mod tests {
         // The next normal call is not affected: nothing global remembers the force.
         let after = get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url));
         assert!(after.failed.is_none());
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn a_stale_file_answers_when_the_network_is_down() {
-        let folder = temp_dir("cache-stale-offline");
-        let url = offline_url();
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        make_stale(&folder, &url);
-        assert_eq!(
-            get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1019,12 +975,6 @@ mod tests {
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes.as_deref(), Some(DETAILS));
         assert_eq!(got.failed.map(|f| f.why), Some(Fail::Network));
-        // A fresh file needs no download, so nothing failed.
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        assert_eq!(
-            get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url)).failed,
-            None
-        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 

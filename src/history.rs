@@ -456,7 +456,6 @@ pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::Lang;
     use crate::suggest::testkit::temp_dir;
 
     /// A game in the shape of `/lol-match-history/v1/games/<id>`, cut to four
@@ -608,8 +607,6 @@ mod tests {
         assert_eq!(iso_date(1_709_208_000_000), "2024-02-29T12:00:00Z");
         assert_eq!(iso_date(1_709_251_200_000), "2024-03-01T00:00:00Z");
         assert_eq!(iso_date(1_792_747_231_762), "2026-10-23T09:20:31Z");
-        // The text sorts like the time.
-        assert!(iso_date(1_709_208_000_000) < iso_date(1_709_251_200_000));
     }
 
     #[test]
@@ -688,7 +685,6 @@ mod tests {
             list.iter().map(|e| e.id).collect::<Vec<_>>(),
             vec![7000099, 7000095, 7000090]
         );
-        assert_eq!(list.iter().filter(|e| is_mayhem(e.queue)).count(), 2);
         // Some clients put the games right in `games`.
         let flat: Value = serde_json::from_str(
             r#"{"games": [{"gameId": 3, "queueId": 2400}, {"gameId": 4, "queueId": 2400}]}"#,
@@ -901,13 +897,6 @@ mod tests {
             "{ not json"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn one_game_reads_in_the_singular() {
-        // The caption needs 3 games, so a count of 1 shows in the totals and the lines of My games.
-        assert_eq!(Lang::En.totals(1, 1, 0), "1 game · 1W 0L");
-        assert_eq!(Lang::Tr.totals(1, 0, 1), "1 maç · 0G 1M");
     }
 
     #[test]

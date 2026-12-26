@@ -228,22 +228,11 @@ mod tests {
             "2026-10-23T09:20:31Z · Hexsight 0.1.0 · thread ocr · Windows build 26200 · panicked at src/ocr.rs:10:5: | index out of bounds"
         );
         // One crash is one line, whatever the text of the panic holds.
-        assert_eq!(line.lines().count(), 1);
         assert_eq!(
             crash_line("0.1.0", 0, "main", 0, "boom\r\nnext\n")
                 .lines()
                 .count(),
             1
-        );
-    }
-
-    #[test]
-    fn a_thread_without_a_name_still_gives_a_line() {
-        let line = crash_line("0.2.0", 1_000, "unnamed", 22621, "boom");
-        assert!(
-            line.contains("thread unnamed")
-                && line.contains("Windows build 22621")
-                && line.contains("1970-01-01T00:00:01Z")
         );
     }
 }

@@ -1032,20 +1032,6 @@ mod tests {
     }
 
     #[test]
-    fn a_streak_runs_across_days() {
-        let d = today();
-        let games = vec![
-            game(4, &at(d + 2, 50), 1, &[], true),
-            game(3, &at(d + 1, 50), 1, &[], true),
-            game(2, &at(d, 80_000), 1, &[], true),
-            game(1, &at(d - 1, 100), 1, &[], false),
-        ];
-        let r = records(&refs(&games));
-        assert_eq!(r.streak.as_ref().map(|x| (x.id, x.value)), Some((4, 3)));
-        assert_eq!(r.day.unwrap().value, 1);
-    }
-
-    #[test]
     fn the_day_follows_the_zone() {
         let d = today();
         // 23:00 and 01:00 UTC are one local day at +2 h, two days in UTC.

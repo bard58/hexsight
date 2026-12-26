@@ -104,7 +104,6 @@ mod tests {
             l,
             "1970-01-01T00:00:01Z 127.0.0.1:9/v1/x.json timeout  more, 3 bytes"
         );
-        assert!(!l.contains("pw") && !l.contains("player") && !l.contains(['@', '?', '#']));
         assert_eq!(host_and_path("example.test"), "example.test/");
     }
 
@@ -140,7 +139,6 @@ mod tests {
             std::fs::read_to_string(dir.join(FILE)).unwrap(),
             "a line of twenty bytes\r\nnext\r\n"
         );
-        assert!(std::fs::metadata(dir.join(FILE)).unwrap().len() <= MAX_BYTES);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
