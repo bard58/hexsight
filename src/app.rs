@@ -15371,7 +15371,6 @@ mod tests {
             )
             .unwrap();
             assert!(row_fits(&shown), "{lang:?} {shown}");
-            // A short kind fits the row as it is.
             let mut short = c.clone();
             short.fed = Some(suggest::Fed {
                 champion: 4,
@@ -15745,7 +15744,7 @@ mod tests {
         assert!(summary_tip(Lang::Tr, &a).ends_with("\nSen: 172 zırh · 48 büyü direnci"));
     }
 
-    /// An app that paints the overlay, with the advice for these items and a player who is dead (the card shows).
+    /// The texts that the overlay paints for this view, and the size it asks for.
     fn overlay_texts(lang: Lang, v: &View) -> (Vec<String>, Option<Vec2>) {
         let (boxes, size) = overlay_boxes(lang, v);
         (boxes.into_iter().map(|b| b.0).collect(), size)
@@ -15814,7 +15813,7 @@ mod tests {
                 (reason.bottom() - (cell_top + ADVICE_CELL_H - ADVICE_REASON_BOTTOM)).abs() < 0.6,
                 "{lang:?}: {reason:?} in a cell from {cell_top}"
             );
-            // The context line is 11.5 points (before 10.5) and the header is above it.
+            // The context line is 11.5 points.
             let line = context_line(lang, &sd, game_advice().ctx.as_ref().unwrap()).unwrap();
             let line_box = boxes
                 .iter()
@@ -16015,7 +16014,6 @@ mod tests {
             let size = size.expect("the overlay sized itself");
             // The card is 332 wide (340 less 8) in a window with room for the shadow at each side.
             assert_eq!(size.x, OVERLAY_WINDOW_W, "{lang:?}");
-            // The cells are 56 high (before 46), and the footnote is gone: the card is lower than before (132).
             let card_h = size.y - OVERLAY_TOP - OVERLAY_BOTTOM;
             assert!(card_h <= 132.0, "{lang:?}: {card_h} points high");
             // The header, the context line, and the three cells with their names and reasons.
@@ -16042,8 +16040,7 @@ mod tests {
             // two items without the gold (1000 gold against 2800 and 2850).
             let shorts: Vec<_> = texts.iter().filter(|t| t.starts_with('-')).collect();
             assert_eq!(shorts, ["-1800", "-1850"], "{texts:?}");
-            // The footnote "Hexsight's own rule" is gone (it was 10 points of grey under the cells). A
-            // reason from a rule has the brighter ink instead (see the test of the inks).
+            // No rule footnote in the overlay: the brighter ink marks a rule reason (see the test of the inks).
             assert!(
                 !texts.contains(&lang.t(Key::TipReasonRule).to_string()),
                 "{lang:?}: the footnote is back in {texts:?}"
@@ -16320,7 +16317,7 @@ mod tests {
         }
     }
 
-    // ---- The main window after the review of 2026-10-29 (P2).
+    // ---- The main window: the header, the footer and the cards.
 
     /// The shapes that the window paints in its last frame, after some frames.
     fn window_frame(
@@ -16746,7 +16743,7 @@ mod tests {
             builds,
             ..(*pick_view().details.unwrap()).clone()
         });
-        // The sets are in the shop (sets_written == mine): the old check mark at the end of the first row is gone.
+        // The sets are in the shop (sets_written == mine), and still no check mark shows.
         let v = View {
             phase: Phase::ChampSelect,
             sd: Some(sd),
@@ -17435,9 +17432,9 @@ mod tests {
     }
 
     /// `n` games for the list of recent games, newest first. The K/D/A tells the row: game 0 has
-    /// "0/4/9", game 1 has "1/4/9". With the zone UTC+3 and the time 15:40 on the 29th of October
-    /// 2026 (`NOW`): game 0 is "Today 15:31" and game 1 is "Yesterday 21:04", and the games from 2
-    /// on are one day apart, from the 26th back. Game 3 has no length, game 4 has six augments,
+    /// "0/4/9", game 1 has "1/4/9". With the zone UTC+3 and the time 15:40 UTC on the 29th of October
+    /// 2026 (`games_clock`): game 0 is "Today 15:31" and game 1 is "Yesterday 21:04", and the games from
+    /// 2 on are one day apart, from the 26th back. Game 3 has no length, game 4 has six augments,
     /// and game 5 has an augment that the data does not know. Every third game is a loss (0, 3, ...).
     fn dated_games(n: i64) -> Arc<Vec<Game>> {
         let at = |text: &str| history::parse_iso(text).unwrap();
@@ -17586,7 +17583,7 @@ mod tests {
                     < 0.01),
                 "{lang:?}: {rows:?}"
             );
-            // The section sits under the "Last 10" row and over the champions (the champion rows come after the last game).
+            // The section sits under the "Last 10" row.
             let y = |t: &str| {
                 boxes
                     .iter()
@@ -18604,7 +18601,6 @@ mod tests {
                 tip.iter().any(|t| t == lang.t(Key::SetBadgesNote)),
                 "{lang:?}: {tip:?}"
             );
-            // The keycap and the button in the move row have a tip each.
             let tip = hover_texts(&mut app, &v, "Ctrl + F8").expect("the keycap shows");
             assert!(
                 tip.iter().any(|t| t == lang.t(Key::HotUnlockTip)),
