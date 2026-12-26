@@ -8683,7 +8683,6 @@ mod tests {
             taken: 1,
             team_help: 1,
             gold: 1,
-            multi: 0,
             places: [1; 4],
             tips: TIP_TOP_DAMAGE | TIP_TOP_TANK | TIP_MOST_DEATHS,
         };

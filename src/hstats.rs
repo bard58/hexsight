@@ -971,7 +971,6 @@ mod tests {
             taken: 0,
             team_help: 0,
             gold: 0,
-            multi: 0,
             places: [1; 4],
             tips: 0,
         });
