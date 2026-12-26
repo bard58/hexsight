@@ -204,16 +204,9 @@ impl Ocr {
         }
         let start = top as usize * w as usize * 4;
         let band = bgra.get(start..start + rows as usize * w as usize * 4)?;
-        let scale = (BAND_HEIGHT / rows as f32)
-            .clamp(0.75, 2.0)
-            .min(self.max_side as f32 / w as f32);
-        let (nw, nh) = (
-            (w as f32 * scale).round() as u32,
-            (rows as f32 * scale).round() as u32,
-        );
-        let img = image::RgbaImage::from_raw(w, rows, band.to_vec())?;
-        let big = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
-        let lines = self.recognize(big.as_raw(), nw, nh)?;
+        let (nw, nh) = band_size(w, rows, self.max_side);
+        let big = resize_triangle(band, (w, rows), (nw, nh))?;
+        let lines = self.recognize(&big, nw, nh)?;
         Some(
             lines
                 .into_iter()
@@ -293,6 +286,126 @@ fn band_rows(crop_h: u32) -> (u32, u32) {
     };
     let (top, bottom) = (at(TITLE_BAND.0), at(TITLE_BAND.1));
     (top, bottom.saturating_sub(top))
+}
+
+/// The size of the title band for OCR: `BAND_HEIGHT` rows if the scale stays in
+/// 0.75 to 2, and never wider than the engine allows (`max_side`).
+fn band_size(w: u32, rows: u32, max_side: u32) -> (u32, u32) {
+    let scale = (BAND_HEIGHT / rows as f32)
+        .clamp(0.75, 2.0)
+        .min(max_side as f32 / w as f32);
+    (
+        (w as f32 * scale).round() as u32,
+        (rows as f32 * scale).round() as u32,
+    )
+}
+
+/// Resize four-channel pixels with a triangle filter, from and to a width and a
+/// height. The bytes are those of `image::imageops::resize`. That function walks
+/// the image by columns, one channel at a time, and took most of the processor
+/// time of a card read. `None` when `src` is too short.
+fn resize_triangle(src: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Vec<u8>> {
+    let src = src.get(..from.0 as usize * from.1 as usize * 4)?;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: SSE2 is a part of x86_64. The function has no other condition:
+        // it reads and writes through checked slices.
+        Some(unsafe { resize_sse2(src, from, to) })
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let img = image::RgbaImage::from_raw(from.0, from.1, src.to_vec())?;
+        let filter = image::imageops::FilterType::Triangle;
+        Some(image::imageops::resize(&img, to.0, to.1, filter).into_raw())
+    }
+}
+
+/// `resize_triangle` row by row, with the four channels of a pixel in one SSE
+/// register. The release build optimizes for size, and the compiler then packs
+/// no loop on its own: the same code in plain Rust is several times slower.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+fn resize_sse2(src: &[u8], (w, h): (u32, u32), (nw, nh): (u32, u32)) -> Vec<u8> {
+    use std::arch::x86_64::*;
+    if (w, h) == (nw, nh) {
+        return src.to_vec();
+    }
+    if [w, h, nw, nh].contains(&0) {
+        return vec![0; nw as usize * nh as usize * 4];
+    }
+    let (src, _) = src.as_chunks::<4>();
+    let (w, rows, cols) = (w as usize, triangle_taps(h, nh), triangle_taps(w, nw));
+    let zero = _mm_setzero_si128();
+    let half = _mm_set1_ps(0.5);
+    // One output row before the horizontal pass.
+    let mut row = vec![_mm_setzero_ps(); w];
+    let mut out = vec![0; nw as usize * nh as usize * 4];
+    let lines = out.as_chunks_mut::<4>().0.chunks_exact_mut(nw as usize);
+    for ((top, span), out) in rows.spans.iter().zip(lines) {
+        row.fill(_mm_setzero_ps());
+        let weights = &rows.weights[span.clone()];
+        for (line, k) in src[top * w..].chunks_exact(w).zip(weights) {
+            let k = _mm_set1_ps(*k);
+            for (sum, px) in row.iter_mut().zip(line) {
+                // Four bytes to four floats.
+                let px = _mm_cvtsi32_si128(i32::from_le_bytes(*px));
+                let px = _mm_unpacklo_epi16(_mm_unpacklo_epi8(px, zero), zero);
+                *sum = _mm_add_ps(*sum, _mm_mul_ps(_mm_cvtepi32_ps(px), k));
+            }
+        }
+        for ((left, span), out) in cols.spans.iter().zip(out) {
+            let mut sum = _mm_setzero_ps();
+            for (px, k) in row[*left..].iter().zip(&cols.weights[span.clone()]) {
+                sum = _mm_add_ps(sum, _mm_mul_ps(*px, _mm_set1_ps(*k)));
+            }
+            // Round to nearest, half up. A true compare is -1, so "minus" adds 1.
+            let whole = _mm_cvttps_epi32(sum);
+            let up = _mm_cmpge_ps(_mm_sub_ps(sum, _mm_cvtepi32_ps(whole)), half);
+            let px = _mm_sub_epi32(whole, _mm_castps_si128(up));
+            // Four numbers to four bytes. The packs limit each one to 0..=255.
+            let px = _mm_packus_epi16(_mm_packs_epi32(px, zero), zero);
+            *out = _mm_cvtsi128_si32(px).to_le_bytes();
+        }
+    }
+    out
+}
+
+/// The source pixels of each output pixel along one side of a triangle resize:
+/// the first one, and the place of their weights in `weights`.
+#[cfg(target_arch = "x86_64")]
+struct Taps {
+    spans: Vec<(usize, std::ops::Range<usize>)>,
+    weights: Vec<f32>,
+}
+
+/// The taps to resize `n` pixels to `to` pixels. The steps and their order are
+/// those of the image crate, so each weight has the same bits. Weights of 0 at
+/// both ends are left out: they add nothing.
+#[cfg(target_arch = "x86_64")]
+fn triangle_taps(n: u32, to: u32) -> Taps {
+    let ratio = n as f32 / to as f32;
+    let support = ratio.max(1.0);
+    let mut taps = Taps {
+        spans: Vec::with_capacity(to as usize),
+        weights: Vec::new(),
+    };
+    for o in 0..to {
+        let center = (o as f32 + 0.5) * ratio;
+        let left = ((center - support).floor() as i64).clamp(0, n as i64 - 1);
+        let right = ((center + support).ceil() as i64).clamp(left + 1, n as i64);
+        let center = center - 0.5;
+        let weight = |i: i64| (1.0 - ((i as f32 - center) / support).abs()).max(0.0);
+        let sum = (left..right).fold(0.0, |sum, i| sum + weight(i));
+        let first = (left..right).find(|&i| weight(i) > 0.0).unwrap_or(left);
+        let start = taps.weights.len();
+        taps.weights.extend(
+            (first..right)
+                .map(|i| weight(i) / sum)
+                .take_while(|&w| w > 0.0),
+        );
+        taps.spans.push((first as usize, start..taps.weights.len()));
+    }
+    taps
 }
 
 /// A line read in the band (`rows` rows from row `top`), with its place as a
@@ -1299,6 +1412,88 @@ mod tests {
         assert!((l.h - 0.03 * rows as f32 / 712.0).abs() < 1e-6);
         // Too small to read.
         assert_eq!(band_rows(0), (0, 0));
+    }
+
+    /// Pixels without a pattern. A part of the channels is black or full, to
+    /// reach both ends of the range.
+    fn noise(w: u32, h: u32) -> Vec<u8> {
+        let mut seed = (u64::from(w) << 32) | u64::from(h) | 1;
+        (0..w as usize * h as usize * 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                match seed >> 60 {
+                    0..3 => 0,
+                    3..6 => 255,
+                    _ => (seed >> 32) as u8,
+                }
+            })
+            .collect()
+    }
+
+    /// Both resizes of the same noise must give the same bytes.
+    fn same_as_the_image_crate(from: (u32, u32), to: (u32, u32)) {
+        let src = noise(from.0, from.1);
+        let img = image::RgbaImage::from_raw(from.0, from.1, src.clone()).unwrap();
+        let filter = image::imageops::FilterType::Triangle;
+        let want = image::imageops::resize(&img, to.0, to.1, filter);
+        let got = resize_triangle(&src, from, to).unwrap();
+        assert!(got == want.into_raw(), "{from:?} to {to:?}");
+    }
+
+    #[test]
+    fn the_band_scales_to_one_height_within_the_engine_limit() {
+        // Game heights 1080, 1440 and 2160: the crop is 80 % of the width.
+        assert_eq!(band_size(1536, 205, 10000), (2308, 308));
+        assert_eq!(band_size(2048, 274, 10000), (2302, 308));
+        // The scale stays in 0.75 to 2.
+        assert_eq!(band_size(3072, 411, 10000), (2304, 308));
+        assert_eq!(band_size(4000, 600, 10000), (3000, 450));
+        assert_eq!(band_size(1000, 100, 10000), (2000, 200));
+        // A small engine limit wins over both.
+        assert_eq!(band_size(3072, 411, 1024), (1024, 137));
+    }
+
+    #[test]
+    fn the_band_resize_gives_the_bytes_of_the_image_crate() {
+        // The two directions do not depend on each other. So a narrow image
+        // tests the rows, and a flat one tests the columns.
+        for (i, rows) in (8..=640).step_by(7).enumerate() {
+            let w = 8 + i as u32 % 5;
+            same_as_the_image_crate((w, rows), band_size(w, rows, 10000));
+        }
+        for w in [8, 9, 63, 640, 1001, 1536, 2047, 2048, 2752, 3072, 4096] {
+            for scale in [0.75, 0.7501, 0.9, 1.0, 1.124, 1.5, 1.5024, 1.99, 2.0] {
+                same_as_the_image_crate((w, 3), ((w as f32 * scale).round() as u32, 2));
+            }
+        }
+        // Real proportions, with odd sizes.
+        for (w, rows) in [(385, 51), (511, 69), (769, 103)] {
+            same_as_the_image_crate((w, rows), band_size(w, rows, 10000));
+            same_as_the_image_crate((w, rows), (w * 3 / 4, rows * 3 / 4));
+            same_as_the_image_crate((w, rows), (w, rows));
+        }
+    }
+
+    #[test]
+    fn the_band_resize_is_equal_at_every_engine_limit() {
+        // A limit under 0.75 of the width needs more than two pixels for each
+        // output pixel. A limit of a few pixels averages the whole band.
+        for max_side in (1..=420).step_by(13).chain([2, 3, 105, 210, 419]) {
+            let to = band_size(210, 28, max_side);
+            if to.1 > 0 {
+                same_as_the_image_crate((210, 28), to);
+            }
+        }
+        // No rows are left: an empty image, as before. The engine rejects it.
+        assert_eq!(band_size(210, 28, 3), (3, 0));
+        assert_eq!(
+            resize_triangle(&noise(210, 28), (210, 28), (3, 0)),
+            Some(vec![])
+        );
+        // Too few pixels for the size.
+        assert_eq!(resize_triangle(&[0; 60], (4, 4), (8, 8)), None);
     }
 
     #[test]
