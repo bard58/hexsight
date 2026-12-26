@@ -907,9 +907,9 @@ fn data_loop(
 // The one-click update. The window sends `Cmd::UpdateNow`. The data thread downloads the
 // exe, so no thread starts for it. See `update.rs` for the pure parts.
 
-/// Why the update cannot start now, from the state of the shared data.
-fn update_block(s: &Shared) -> Result<(), update::Blocked> {
-    update::update_allowed(s.phase, s.game_window, s.live.level, false)
+/// True when the update cannot start now, from the state of the shared data.
+fn update_block(s: &Shared) -> bool {
+    !update::update_allowed(s.phase, s.game_window, s.live.level)
 }
 
 /// Keep the result of the daily check. A newer version in a folder that Hexsight cannot
@@ -957,11 +957,7 @@ fn start_update_with(
 ) {
     {
         let s = shared.lock().unwrap();
-        if s.update.busy()
-            || !s.update_check
-            || s.update.tag().is_none()
-            || update_block(&s).is_err()
-        {
+        if s.update.busy() || !s.update_check || s.update.tag().is_none() || update_block(&s) {
             return;
         }
     }
@@ -991,7 +987,9 @@ fn update_guard(shared: &Mutex<Shared>) -> Result<(), update::UpdateError> {
         if !s.update_check {
             return Err(update::UpdateError::Disabled);
         }
-        update_block(&s).map_err(|_| update::UpdateError::Busy)?;
+        if update_block(&s) {
+            return Err(update::UpdateError::Busy);
+        }
     }
     if update::live_port_open() {
         return Err(update::UpdateError::Busy);

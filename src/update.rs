@@ -391,16 +391,6 @@ pub enum UpdateState {
     Failed(UpdateError),
 }
 
-impl UpdateState {
-    /// The download, the check or the swap runs, so a second click does nothing.
-    pub fn busy(&self) -> bool {
-        matches!(
-            self,
-            UpdateState::Downloading { .. } | UpdateState::Verifying | UpdateState::Installing
-        )
-    }
-}
-
 /// What the daily check learned. A failed request is not an answer: it says nothing about
 /// the version, so it must never clear what the window knows.
 #[derive(Clone, Debug, PartialEq)]
@@ -439,9 +429,8 @@ pub enum Update {
     Current,
     /// A newer release exists, and nothing runs.
     Available(String),
-    /// The last check failed. The tag of an update that was known before stays.
-    CheckFailed(Option<String>),
-    /// The download, the check or the swap runs. `step` is one of the busy `UpdateState`s.
+    /// The download, the check or the swap runs. `step` is `Downloading`, `Verifying` or
+    /// `Installing`.
     Running {
         tag: Option<String>,
         step: UpdateState,
@@ -460,7 +449,6 @@ impl Update {
         match self {
             Update::Unknown | Update::Current => None,
             Update::Available(tag) => Some(tag),
-            Update::CheckFailed(last) => last.as_deref(),
             Update::Running { tag, .. } | Update::Failed { tag, .. } => tag.as_deref(),
         }
     }
@@ -476,7 +464,7 @@ impl Update {
 
     /// The download, the check or the swap runs, so a second click does nothing.
     pub fn busy(&self) -> bool {
-        matches!(self, Update::Running { step, .. } if step.busy())
+        matches!(self, Update::Running { .. })
     }
 
     /// The state with no run and no failure, for this tag.
@@ -495,8 +483,6 @@ impl Update {
                 step,
             },
             (running @ Update::Running { .. }, _) => running,
-            (Update::Unknown | Update::Current, CheckAnswer::Failed) => Update::CheckFailed(None),
-            (Update::Available(tag), CheckAnswer::Failed) => Update::CheckFailed(Some(tag)),
             (other, CheckAnswer::Failed) => other,
             (_, CheckAnswer::NoNewer) => Update::Current,
             (_, CheckAnswer::Newer(tag)) if !writable => Update::Failed {
@@ -553,28 +539,12 @@ pub fn percent(done: u64, total: u64) -> u32 {
     (done.min(total) * 100).checked_div(total).unwrap_or(0) as u32
 }
 
-/// Why the update waits.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Blocked {
-    ChampSelect,
-    Game,
-}
-
 /// Hexsight never replaces itself in a champ select or in a game. The phase, the game
-/// window and the level come from the poll thread. `live_port_open` is the result of
-/// a look at port 2999 of the Live Client.
-pub fn update_allowed(
-    phase: Phase,
-    game_window: Option<bool>,
-    live_level: i64,
-    live_port_open: bool,
-) -> Result<(), Blocked> {
-    match phase {
-        Phase::ChampSelect => Err(Blocked::ChampSelect),
-        Phase::InGame => Err(Blocked::Game),
-        _ if game_window == Some(true) || live_level > 0 || live_port_open => Err(Blocked::Game),
-        _ => Ok(()),
-    }
+/// window and the level come from the poll thread.
+pub fn update_allowed(phase: Phase, game_window: Option<bool>, live_level: i64) -> bool {
+    !matches!(phase, Phase::ChampSelect | Phase::InGame)
+        && game_window != Some(true)
+        && live_level <= 0
 }
 
 /// True when something listens on port 2999 of this PC, the port of the Live Client of
@@ -1430,25 +1400,17 @@ mod tests {
             Phase::PostGame,
         ];
         for phase in all {
-            let calm = update_allowed(phase, None, 0, false);
+            let calm = update_allowed(phase, None, 0);
             match phase {
-                Phase::ChampSelect => assert_eq!(calm, Err(Blocked::ChampSelect)),
-                Phase::InGame => assert_eq!(calm, Err(Blocked::Game)),
-                _ => assert_eq!(calm, Ok(()), "{phase:?}"),
+                Phase::ChampSelect | Phase::InGame => assert!(!calm, "{phase:?}"),
+                _ => assert!(calm, "{phase:?}"),
             }
-            // A game window, a level or an open port 2999 block in every phase.
-            assert!(
-                update_allowed(phase, Some(true), 0, false).is_err(),
-                "{phase:?}"
-            );
-            assert!(update_allowed(phase, None, 3, false).is_err(), "{phase:?}");
-            assert!(update_allowed(phase, None, 0, true).is_err(), "{phase:?}");
+            // A game window or a level block in every phase.
+            assert!(!update_allowed(phase, Some(true), 0), "{phase:?}");
+            assert!(!update_allowed(phase, None, 3), "{phase:?}");
             // A closed game window is no game.
             if !matches!(phase, Phase::ChampSelect | Phase::InGame) {
-                assert!(
-                    update_allowed(phase, Some(false), 0, false).is_ok(),
-                    "{phase:?}"
-                );
+                assert!(update_allowed(phase, Some(false), 0), "{phase:?}");
             }
         }
     }
@@ -1814,15 +1776,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    #[test]
-    fn the_state_is_busy_from_the_first_byte_to_the_swap() {
-        assert!(!UpdateState::Idle.busy());
-        assert!(!UpdateState::Failed(UpdateError::Net).busy());
-        assert!(UpdateState::Downloading { done: 0, total: 0 }.busy());
-        assert!(UpdateState::Verifying.busy());
-        assert!(UpdateState::Installing.busy());
-    }
-
     // ---- The update state in memory
 
     fn now() -> std::time::Instant {
@@ -1886,20 +1839,20 @@ mod tests {
         // Bug C11: the failed request used to clear the tag.
         let known = Update::Available("v0.2.0".into());
         let after = known.checked(CheckAnswer::Failed, true, now());
-        assert_eq!(after, Update::CheckFailed(Some("v0.2.0".into())));
+        assert_eq!(after, Update::Available("v0.2.0".into()));
         assert_eq!(after.tag(), Some("v0.2.0"));
         assert_eq!(after.view(), UpdateState::Idle);
         // A second failure changes nothing.
         let again = after.clone().checked(CheckAnswer::Failed, true, now());
         assert_eq!(again, after);
-        // Nothing was known: the failure is only noted.
+        // Nothing was known: the state stays.
         assert_eq!(
             Update::Unknown.checked(CheckAnswer::Failed, true, now()),
-            Update::CheckFailed(None)
+            Update::Unknown
         );
         assert_eq!(
             Update::Current.checked(CheckAnswer::Failed, true, now()),
-            Update::CheckFailed(None)
+            Update::Current
         );
         // The next good answer sets the state again.
         assert_eq!(
@@ -1929,7 +1882,6 @@ mod tests {
     fn only_a_real_no_newer_answer_clears_the_update() {
         for state in [
             Update::Available("v0.2.0".into()),
-            Update::CheckFailed(Some("v0.2.0".into())),
             fail(UpdateError::Net),
             fail(rollback_failure()),
             fail(UpdateError::NotWritable),
