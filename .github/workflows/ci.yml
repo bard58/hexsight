@@ -27,7 +27,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The runner image has a recent Rust. Install one only when the version is not the fixed one.
       - name: Select the Rust toolchain
