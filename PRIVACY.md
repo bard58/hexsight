@@ -14,7 +14,7 @@ Hexsight is a free, open source project. The maintainer is listed on the GitHub 
 
 - **The League Client API on your PC (127.0.0.1).** Hexsight gets the port and the password from the `lockfile` in your League folder. It keeps them in memory and uses them only for local calls.
 - **The Live Client Data API on your PC (127.0.0.1, port 2999).** In a game, it gives your champion, level, game time, and death state. For the item tips and the enemy summary, Hexsight also reads the champion, items, and score of all ten players. It uses the names only to find you and does not keep them.
-- **Your match history from the League Client.** Hexsight reads your player ID and your finished ARAM Mayhem games. It keeps only your own record of a game: the date, queue, and length, champion, augments, result, kills, deaths, assists, damage, damage taken, heals and shields on allies, gold, largest multi kill, your places among the ten players, and marks for tips (for example the most deaths). It does not keep the other nine players.
+- **Your match history from the League Client.** Hexsight reads your player ID and your finished ARAM Mayhem games. It keeps only your own record of a game: the date, queue, and length, champion, augments, result, kills, deaths, assists, damage, damage taken, heals and shields on allies, gold, your places among the ten players, and marks for tips (for example the most deaths). It does not keep the other nine players.
 - **One value in `Config\game.cfg` in the League folder:** the window mode. Hexsight changes it only when you click the button "Set to Borderless": the League Client then saves the new window mode into this file.
 - **A capture of the game area of your screen,** for card reading. See section 4.
 
@@ -84,7 +84,7 @@ Hexsight ücretsiz ve açık kaynaklı bir proje. Geliştiriciyi bu deponun GitH
 
 - **Bilgisayarındaki League Client API'si (127.0.0.1).** Port ve parolayı League klasöründeki `lockfile` dosyasından alır. İkisini bellekte tutar ve yalnızca yerel çağrılarda kullanır.
 - **Bilgisayarındaki Live Client Data API'si (127.0.0.1, port 2999).** Oyundayken şampiyonunu, seviyeni, oyun süresini ve ölü olup olmadığını verir. Eşya önerileri ve karşı takımın özeti için Hexsight on oyuncunun şampiyonunu, eşyalarını ve skorunu da okur. Oyuncu adlarını yalnızca seni bulmak için kullanır, saklamaz.
-- **League Client'taki maç geçmişin.** Oyuncu kimliğini ve biten ARAM: Şamata maçlarını okur. Maçla ilgili yalnızca senin kaydını tutar: tarih, kuyruk ve süre, şampiyon, eklentiler, sonuç, öldürme, ölüm, asist, verdiğin ve aldığın hasar, takımına sağladığın iyileştirme ve kalkan, altın, en büyük çoklu öldürmen, on oyuncu arasındaki sıran ve ipuçları için kısa işaretler (örneğin en çok ölen sen miydin). Diğer dokuz oyuncunun kaydını tutmaz.
+- **League Client'taki maç geçmişin.** Oyuncu kimliğini ve biten ARAM: Şamata maçlarını okur. Maçla ilgili yalnızca senin kaydını tutar: tarih, kuyruk ve süre, şampiyon, eklentiler, sonuç, öldürme, ölüm, asist, verdiğin ve aldığın hasar, takımına sağladığın iyileştirme ve kalkan, altın, on oyuncu arasındaki sıran ve ipuçları için kısa işaretler (örneğin en çok ölen sen miydin). Diğer dokuz oyuncunun kaydını tutmaz.
 - **League klasöründeki `Config\game.cfg` dosyasından tek bir değer:** pencere modu. Hexsight bu dosyayı yalnızca sen "Çerçevesiz yap" düğmesine tıklayınca değiştirir: League istemcisi yeni pencere modunu bu dosyaya kaydeder.
 - **Oyun ekranının bir bölümü,** eklenti kartlarını okumak için. 4. bölüme bak.
 
