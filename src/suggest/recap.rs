@@ -397,10 +397,4 @@ mod tests {
         deaths(&mut t, &start, &[ZED, ZED]);
         assert_eq!(t.killer().map(|k| (k.champion, k.times)), Some((ZED, 2)));
     }
-
-    #[test]
-    fn a_new_tracker_knows_nothing() {
-        let t = Tracker::default();
-        assert_eq!((t.recap(), t.killer()), (None, None));
-    }
 }

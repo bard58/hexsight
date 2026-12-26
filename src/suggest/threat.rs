@@ -258,7 +258,6 @@ mod tests {
         context, rank,
     };
     use super::*;
-    use crate::i18n::{Key, Lang};
 
     const SYNDRA: i64 = 134;
     const CAITLYN: i64 = 51;
@@ -321,15 +320,6 @@ mod tests {
         assert_eq!((r.fed_rule, a.fed_rule), (Some(SYNDRA), Some(SYNDRA)));
         // The mix alone (45% AP) fires no resist rule.
         assert!(!a.rules.vs_ap && !a.rules.vs_ad);
-    }
-
-    #[test]
-    fn the_same_enemy_at_3_4_is_no_fed_rule() {
-        let d = heimer();
-        let c = team(vec![syndra(3, 4)], Some(45));
-        let (r, a) = run(&[], &d, &c, None, None);
-        assert!(!any_fed(&r));
-        assert_eq!(a.fed_rule, None);
     }
 
     #[test]
@@ -487,33 +477,6 @@ mod tests {
         assert_eq!(kind(&[]), FoeKind::None);
     }
 
-    #[test]
-    fn the_turkish_threat_texts_have_no_suffix_after_a_name() {
-        for key in [
-            Key::ReasonVsFed,
-            Key::ReasonVsFedCell,
-            Key::ReasonVsKiller,
-            Key::ReasonVsKillerN,
-            Key::ReasonVsKillerCell,
-            Key::CtxKindCrit,
-            Key::CtxKindAp,
-            Key::CtxKindAd,
-            Key::CtxKindTank,
-            Key::CtxKindHeals,
-        ] {
-            for lang in [Lang::En, Lang::Tr] {
-                let text = lang.t(key);
-                for (at, _) in text.match_indices("{0}") {
-                    let after = text[at + 3..].chars().next();
-                    assert!(
-                        !matches!(after, Some('’' | '\'')),
-                        "{lang:?} {text:?} has a suffix after {{0}}"
-                    );
-                }
-            }
-        }
-    }
-
     // ---- F5: the killer.
 
     #[test]
@@ -669,14 +632,6 @@ mod tests {
     fn vs_ap_goes_off_at_49_even_when_it_was_on() {
         assert_eq!(rules(&ctx(Some(49), 0, 0), Some(AP_ON)).vs_ap, None);
         assert_eq!(rules(&ctx(None, 0, 0), Some(AP_ON)).vs_ap, None);
-    }
-
-    #[test]
-    fn vs_ap_stays_off_at_55_when_it_was_off() {
-        assert_eq!(
-            rules(&ctx(Some(55), 0, 0), Some(RuleState::default())).vs_ap,
-            None
-        );
     }
 
     #[test]

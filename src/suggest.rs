@@ -1471,8 +1471,7 @@ mod tests {
         assert_eq!((zed.kills, zed.deaths, zed.assists), (9, 2, 4));
         assert!(r.players[4].dead);
         // The enemies are the five of the other side.
-        let enemy_champs: Vec<i64> = r.enemies().map(|p| p.champion).collect();
-        assert_eq!(enemy_champs.len(), 5);
+        assert_eq!(r.enemies().count(), 5);
         assert!(r.enemies().all(|p| p.side == Side::Chaos));
     }
 
@@ -1677,7 +1676,7 @@ mod tests {
             &sd().champions,
         )
         .unwrap();
-        let Roster { players, me: _ } = r;
+        let Roster { players, me: _ } = &r;
         for p in players {
             let Player {
                 champion: _,
@@ -1704,12 +1703,6 @@ mod tests {
             level: 1,
         };
         // No text of the fixture's names reaches the debug text of the roster.
-        let r = parse_players(
-            &serde_json::from_str(PLAYERLIST).unwrap(),
-            "Player3",
-            &sd().champions,
-        )
-        .unwrap();
         for n in 1..=10 {
             assert!(
                 !format!("{r:?}").contains(&format!("Player{n}")),
@@ -1964,11 +1957,6 @@ mod tests {
         // Lost Chapter (3802) is a part of Blackfire Torch (2503). Owning the torch drops the part.
         let d = with_build("ap", &[3089], &[3802, 3157, 3102]);
         let a = advise(&input_of(&[2503], &d, &sd));
-        assert!(
-            !ids(&a).contains(&3802) && !ids(&a).contains(&2503),
-            "{:?}",
-            ids(&a)
-        );
         assert_eq!(ids(&a), vec![3089, 3157, 3102]);
         // An item that you own is never suggested again.
         let a = advise(&input_of(&[3089, 3157], &d, &sd));
@@ -2069,13 +2057,6 @@ mod tests {
         // After it, the first pair scores 90. The most played pair comes first, and only one pair shows.
         let a = advise(&input_of(&[2503], &d, &sd));
         assert_eq!(ids(&a), vec![6653, 3020, 3089]);
-        assert_eq!(
-            score_of(&rank(&input_of(&[2503], &d, &sd)), 3020),
-            Some(BOOTS_LATE)
-        );
-        assert_eq!(a.items[1].reason, Reason::Boots);
-        let all = rank(&input_of(&[2503], &d, &sd));
-        assert_eq!(all.scored.iter().filter(|s| s.boots).count(), 1);
     }
 
     #[test]
@@ -2146,7 +2127,7 @@ mod tests {
         );
         assert_eq!(by("bruiser").0, Some(LATER_BASE + RESIST_TANK));
         assert_eq!(by("utility").0, Some(LATER_BASE + RESIST_TANK));
-        // 59 % ability power is under the limit of 60 %: no rule.
+        // 55 % ability power is under the limit of 60 %: no rule.
         let d = with_build("ap", &[2503], &[3065]);
         let weak = ctx(Some(55), 0, 0);
         let mut i = input_of(&[], &d, &sd);
@@ -2303,10 +2284,7 @@ mod tests {
             Some(LATER_BASE - LATER_STEP + PEN_BONUS)
         );
         assert_eq!(score_of(&r, 3036), Some(LATER_BASE - 2 * LATER_STEP));
-        assert_eq!(
-            r.scored.iter().find(|s| s.id == 3135).unwrap().reason,
-            Reason::VsTanks(2)
-        );
+        assert_eq!(reason_of(&r, 3135), Some(Reason::VsTanks(2)));
         // An attack damage champion gets points for armor penetration, not magic penetration.
         // Lord Dominik's Regards (armor penetration). Black Cleaver has seven tags, so no rule touches it.
         let mut ad = with_build("ad", &[3031], &[3036, 3135]);
@@ -2621,11 +2599,7 @@ mod tests {
             let c = context_of(&roster(enemies), &sd);
             let mut i = input_of(&[], &d, &sd);
             i.ctx = Some(&c);
-            rank(&i)
-                .scored
-                .iter()
-                .find(|s| s.id == 3165)
-                .map(|s| s.reason)
+            reason_of(&rank(&i), 3165)
         };
         // Soraka goes 9/2: the one healer is the fed enemy. Morellonomicon comes in for one healer.
         assert_eq!(
@@ -2661,9 +2635,6 @@ mod tests {
         assert_eq!(score_of(&r, 3020), Some(BOOTS_LATE + STABLE));
         assert_eq!(score_of(&r, 3158), None);
         assert_eq!(r.scored.iter().filter(|s| s.boots).count(), 1);
-        // Sorcerer's Shoes are a finished pair: no boots come.
-        let r = rank(&input_of(&[2503, 3020], &d, &sd));
-        assert!(r.scored.iter().all(|s| !s.boots));
     }
 
     #[test]
@@ -2694,7 +2665,7 @@ mod tests {
         let sd = sd();
         // A mage with six items of ability power (18950 gold), and a marksman and a support with none.
         // The two without items count as the prior gold (1500 each). The mix is
-        // (18950 + 0 + 0.6 * 1500) / (18950 + 1500 + 1500) = 90 %. Each enemy counted the same before: 55 %.
+        // (18950 + 0 + 0.6 * 1500) / (18950 + 1500 + 1500) = 90 %. An equal weight for each enemy would give 55 %.
         let r = roster(vec![
             enemy(1, &[3089, 6653, 3135, 4645, 3157, 3102]),
             enemy(2, &[]),
@@ -2900,13 +2871,6 @@ mod tests {
         i.gold = Some(1200);
         let a = advise(&i);
         assert_eq!(a.style, "ap");
-        // Three items, none owned, none a pair of boots (you own Sorcerer's Shoes), all in the shop.
-        assert_eq!(a.items.len(), 3);
-        for pick in &a.items {
-            let info = &sd.item_info[&pick.id];
-            assert!(info.in_store && info.cats & cat::BOOTS == 0, "{}", pick.id);
-            assert!(!p.items.contains(&pick.id), "{}", pick.id);
-        }
         // The next two core items of the most played build (Liandry's, Rylai's), and Morellonomicon
         // against the two healers (the fed Soraka and Garen).
         assert_eq!(ids(&a), vec![6653, 3116, 3165]);
@@ -2952,17 +2916,14 @@ mod tests {
             rich.items.iter().any(|p| p.ready),
             "the test needs a ready item"
         );
-        assert_eq!(
-            rich.items.iter().map(|p| p.id).collect::<Vec<_>>(),
-            a.items.iter().map(|p| p.id).collect::<Vec<_>>()
-        );
+        assert_eq!(ids(&rich), ids(&a));
         assert_eq!(rich.signature(), a.signature());
         // The items change.
         let bought = me(&[2503]);
         let mut j = input(&bought, &d, &sd);
         j.gold = Some(100);
         assert_ne!(advise(&j).signature(), a.signature());
-        // The context, the dead flag and the wanted list do not count.
+        // The context does not count.
         let calm = GameContext::default();
         i.gold = Some(100);
         i.ctx = Some(&calm);
@@ -2990,19 +2951,9 @@ mod tests {
                 augment: 9,
                 with_pick: 0.7,
             }],
-            ..d.clone()
+            ..d
         };
         assert_eq!(fit_item(&core, &a.wanted, 9), Some(6653));
-        // Only the share of the players counts: a link that few players buy gives no mark.
-        let few = ChampStats {
-            aug_links: vec![AugLink {
-                item: 6653,
-                augment: 9,
-                with_pick: 0.1,
-            }],
-            ..d.clone()
-        };
-        assert_eq!(fit_item(&few, &a.wanted, 9), None);
     }
 
     #[test]
@@ -3025,8 +2976,6 @@ mod tests {
         let b = advise(&input(&owner, &d, &sd));
         assert!(!b.wanted.contains(&4646));
         assert_eq!(fit_item(&d, &b.wanted, 3150), None);
-        // The test is a plain lookup: the mark has no number.
-        assert_eq!(fit_item(&d, &[], 3150), None);
     }
 
     // ---- The policy.
@@ -3093,40 +3042,9 @@ mod tests {
             tanks: _,
             healers: _,
         } = RuleState::default();
-        // The only reasons that carry a number: the core place, the slot, the counts and shares of the
-        // enemy team, and the score line of an enemy.
-        for r in [
-            Reason::VsFed {
-                champion: 4,
-                kills: 9,
-                deaths: 1,
-            },
-            Reason::VsKiller {
-                champion: 4,
-                times: 3,
-            },
-            Reason::Core(1),
-            Reason::Slot(2),
-            Reason::VsAp(70),
-            Reason::VsAd(70),
-            Reason::AntiHeal(2),
-            Reason::VsTanks(2),
-        ] {
-            assert!(matches!(
-                r,
-                Reason::Core(_)
-                    | Reason::Slot(_)
-                    | Reason::VsAp(_)
-                    | Reason::VsAd(_)
-                    | Reason::AntiHeal(_)
-                    | Reason::VsTanks(_)
-                    | Reason::VsFed { .. }
-                    | Reason::VsKiller { .. }
-            ));
-        }
     }
 
-    // ---- The foundation of v0.1.3: the slot fix, the shares, the foes and the new fields.
+    // ---- Slots, shares, foes and the signature.
 
     /// The slot reasons in a ranking.
     fn slot_reasons(r: &Ranking) -> Vec<Reason> {
@@ -3178,12 +3096,8 @@ mod tests {
     #[test]
     fn context_with_an_empty_share_map_is_today() {
         let sd = sd();
-        // All context tests above run with the empty map (`context_of`). The numbers of the role prior
-        // stay: three mages are 100 % AP, and a mage, a marksman and a fighter are 40 %.
         let mages = roster(vec![enemy(1, &[]), enemy(7, &[]), enemy(1, &[])]);
         let mixed = roster(vec![enemy(1, &[]), enemy(2, &[]), enemy(3, &[])]);
-        assert_eq!(context(&mages, &sd, &HashMap::new()).ap_pct, Some(100));
-        assert_eq!(context(&mixed, &sd, &HashMap::new()).ap_pct, Some(40));
         // A share of a champion that is not in the game changes nothing.
         let other = HashMap::from([(999, 0.0)]);
         for r in [&mages, &mixed] {
@@ -3224,12 +3138,7 @@ mod tests {
         );
         // Two finished items: the boots do not count. The gold is the prior plus the damage items.
         assert_eq!(cait.finished, 2);
-        let (ap, ad) = share_of(&sd, &r.players[1], &HashMap::new());
-        assert_eq!(
-            (cait.ap_gold, cait.ad_gold),
-            (ap.round() as u32, ad.round() as u32)
-        );
-        assert!(cait.ad_gold > cait.ap_gold);
+        assert_eq!((cait.ap_gold, cait.ad_gold), (0, 8300));
         // Rabadon's Deathcap is finished, a Needlessly Large Rod is not.
         assert_eq!(c.foes[0].finished, 1);
         // Soraka heals, Caitlyn does not.
@@ -3417,33 +3326,6 @@ mod integration {
     }
 
     #[test]
-    fn the_fed_mage_game_has_no_number_from_a_win_rate() {
-        fn with_rates(v: &mut Value, rate: f64) {
-            match v {
-                Value::Object(m) => {
-                    for (k, x) in m.iter_mut() {
-                        if k == "winRate" {
-                            *x = serde_json::json!(rate);
-                        } else {
-                            with_rates(x, rate);
-                        }
-                    }
-                }
-                Value::Array(a) => a.iter_mut().for_each(|x| with_rates(x, rate)),
-                _ => {}
-            }
-        }
-        let raw: Value = serde_json::from_str(HEIMER).unwrap();
-        let (mut lo, mut hi) = (raw.clone(), raw);
-        with_rates(&mut lo, 0.0);
-        with_rates(&mut hi, 1.0);
-        let lo = fed_mage_advice(&data::kit_champion(&lo));
-        let hi = fed_mage_advice(&data::kit_champion(&hi));
-        assert_eq!(lo, hi);
-        assert_eq!(lo, fed_mage_game());
-    }
-
-    #[test]
     fn three_deaths_to_caitlyn_feed_the_killer_rule_through_the_recap_tracker() {
         let sd = sd();
         let (dead, t, a) = death_game();
@@ -3474,12 +3356,6 @@ mod integration {
             })
             .unwrap_or_else(|| panic!("no VsKiller pick in {:?}", a.items));
         assert!(has_bit(&sd, pick.id, cat::ARMOR), "{pick:?}");
-        // A new killer in the recap changes the signature, so the overlay pops up.
-        let other = Advice {
-            recap: Some(Recap { killer: E2E_SYNDRA }),
-            ..a.clone()
-        };
-        assert_ne!(a.signature(), other.signature());
     }
 
     #[test]

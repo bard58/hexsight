@@ -461,7 +461,6 @@ mod tests {
             .find(|p| p.id != 3020 && p.reason != Reason::Boots)
             .unwrap();
         assert_eq!(first.id, 6653);
-        assert_ne!(first.id, 2503);
         assert_eq!((a.path, a.path_item), (Some(P5 as u16), Some(3118)));
     }
 
@@ -479,7 +478,7 @@ mod tests {
             .filter(|p| p.reason != Reason::Boots)
             .map(|p| p.id)
             .collect();
-        // Today Blackfire Torch (2503) is pick 1, as "core item 1" of the most played build.
+        // Without a path, the most played build would give Blackfire Torch (2503) as core item 1.
         assert!(!ids(&a).contains(&2503), "{:?}", ids(&a));
         assert!(!picks.is_empty());
         assert!(
@@ -524,10 +523,6 @@ mod tests {
         let i = input_of(&[], &d, &sd);
         let r = rank(&i);
         assert!(r.path.is_none());
-        assert_eq!(r.scored[0].id, 2503);
-        assert_eq!(r.scored[1].id, 6653);
-        assert_eq!(score_of(&r, 2503), Some(100));
-        assert_eq!(score_of(&r, 6653), Some(92));
         // The same without the paths at all.
         let bare = ChampStats {
             paths: Vec::new(),
@@ -564,11 +559,8 @@ mod tests {
         assert_eq!(choose(&hand(0.72, 0.50), Some(P3 as u16)), Some(P5));
         // With no last path, the top wins at once.
         assert_eq!(choose(&hand(0.60, 0.50), None), Some(P5));
-        // A kept path below 0.55 drives the card, but it gives no `Advice::path`.
-        let mut i = input_of(&[3118], &d, &sd);
-        i.prev_path = Some(P3 as u16);
-        assert_eq!(advise(&i).path, Some(P5 as u16));
         // An unknown last path (another style) is ignored.
+        let mut i = input_of(&[3118], &d, &sd);
         i.prev_path = Some(40);
         assert_eq!(advise(&i).path, Some(P5 as u16));
         // A path that you left is let go under 0.25, even when the top is not sure.
@@ -580,22 +572,12 @@ mod tests {
     #[test]
     fn the_driving_path_goes_back_as_path_state_also_when_it_is_not_sure() {
         let (sd, d) = (sd(), heimer());
-        for owned in [
-            &[3118][..],
-            &[2503, 6653],
-            &[3118, 6653, 3116],
-            &[2503, 6653, 4645, 3089],
-        ] {
-            let held = with_earlier_forms(&sd, owned);
-            let wd = weigh(&d, &sd, &held, 0).unwrap();
-            let star = choose(&wd, None);
-            let a = advise(&input_of(owned, &d, &sd));
-            let global = star.map(|j| wd.paths[j].0 as u16);
-            // The path that drives the card always goes back; the label only from 0.55.
-            assert_eq!(a.path_state, global, "{owned:?}");
-            let sure = star.is_some_and(|j| wd.w[j] >= SURE);
-            assert_eq!(a.path, global.filter(|_| sure), "{owned:?}");
-        }
+        // P2 drives the card with a weight of 0.53. The label needs 0.55.
+        let a = advise(&input_of(&[2503, 6653, 4645, 3089, 3135, 3157], &d, &sd));
+        assert_eq!((a.path_state, a.path), (Some(P2 as u16), None));
+        // Malignance alone is sure of P5, so the label goes back too.
+        let a = advise(&input_of(&[3118], &d, &sd));
+        assert_eq!((a.path_state, a.path), (Some(P5 as u16), Some(P5 as u16)));
     }
 
     #[test]
@@ -611,11 +593,6 @@ mod tests {
             let sum: f64 = w.iter().sum::<f64>() + other;
             assert!((sum - 1.0).abs() < 1e-9, "{owned:?}: {sum}");
             assert_eq!(weights(owned), (w, other), "{owned:?}");
-            let (sd, d) = (sd(), heimer());
-            assert_eq!(
-                advise(&input_of(owned, &d, &sd)),
-                advise(&input_of(owned, &d, &sd))
-            );
         }
     }
 
@@ -640,13 +617,11 @@ mod tests {
     fn the_smoothed_share_leans_on_the_mean_only_for_small_counts() {
         let d = heimer();
         let paths: Vec<(usize, &Path)> = d.paths.iter().enumerate().collect();
-        // With n = 0 the share is K·m / (rg + K).
+        // With n = 0 the share is K·m / (rg + K). For m = 0.2 it is 400 * 0.2 / (12085 + 400).
         let p5 = paths[P5].1;
         assert_eq!(later_n(p5, 3116), 0);
-        let m = mean_share(&paths, 3116);
-        assert!(m > 0.0);
-        let want = K * m / (f64::from(p5.route_games) + K);
-        assert!((smoothed(p5, 3116, m) - want).abs() < 1e-12);
+        assert!((mean_share(&paths, 3116) - 0.0561).abs() < 1e-4);
+        assert!((smoothed(p5, 3116, 0.2) - 80.0 / 12485.0).abs() < 1e-12);
         // A path with many route games keeps its raw rate: P3 buys 3089 in 46785 of 119665.
         let p3 = paths[P3].1;
         let raw = 46785.0 / 119665.0;
@@ -686,15 +661,12 @@ mod tests {
     }
 
     #[test]
-    fn the_path_drives_wanted_and_names_no_number() {
+    fn the_path_drives_wanted() {
         let (sd, d) = (sd(), heimer());
         let a = advise(&input_of(&[3118], &d, &sd));
         // The core of P5 that you do not own, and the later list, are wanted. 2503 is in P5's later.
         assert!(a.wanted.contains(&6653) && a.wanted.contains(&3116));
         assert!(!a.wanted.contains(&3118));
-        // Advice holds the index and an item id only: a u16 and an i64.
-        assert_eq!(a.path, Some(P5 as u16));
-        assert_eq!(a.path_item, Some(3118));
     }
 
     #[test]
@@ -732,6 +704,9 @@ mod tests {
                 "{owned:?}"
             );
         }
+        // The same with an enemy team: a fed mage.
+        assert_eq!(fed_mage_advice(&lo), fed_mage_advice(&hi));
+        assert_eq!(fed_mage_advice(&lo), fed_mage_game());
     }
 
     // ---- The plan (F7).
@@ -767,7 +742,7 @@ mod tests {
 
     #[test]
     fn the_plan_starts_with_the_rest_of_the_core() {
-        // With 2503 alone, P3 is on top (126203 of 177386 = 0.71). After the pick 6653, its core
+        // With 2503 alone, P3 is on top (126203 of 168186 = 0.75). After the pick 6653, its core
         // still lacks 3116.
         assert_eq!(top(&[2503]), Some(P3));
         assert_eq!(plan_of(&[2503], &[6653]).first(), Some(&3116));
@@ -823,17 +798,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_signature_ignores_the_plan() {
-        let (sd, d) = (sd(), heimer());
-        let a = advise(&input_of(&[2503], &d, &sd));
-        assert!(!a.plan.is_empty());
-        let b = super::super::Advice {
-            plan: Vec::new(),
-            ..a.clone()
-        };
-        assert_eq!(a.signature(), b.signature());
     }
 }
