@@ -924,16 +924,9 @@ struct Pass<'a> {
     tank: bool,
     /// Your items with their earlier forms (`with_earlier_forms`).
     held: Vec<i64>,
-    /// How many finished non-boots items you own, and whether you own a finished pair of boots.
-    #[allow(dead_code)] // For the hooks: no hook reads it yet, `rank` uses its own copy.
-    finished: usize,
-    #[allow(dead_code)] // For the hooks: no hook reads it yet, `rank` uses its own copy.
-    owns_boots: bool,
     /// The bonus of each resist bit, after `shrink` and `stats::factor`.
     mr_bonus: i32,
     armor_bonus: i32,
-    #[allow(dead_code)] // For the hooks: no hook reads it yet, `rank` uses its own copy.
-    rules: Rules,
 }
 
 impl Pass<'_> {
@@ -1049,11 +1042,8 @@ fn rank(input: &Input) -> Ranking {
         class,
         tank,
         held,
-        finished,
-        owns_boots,
         mr_bonus: resist_bonus(resist, owned_with(cat::MR), stats.mr),
         armor_bonus: resist_bonus(resist, owned_with(cat::ARMOR), stats.armor),
-        rules,
     };
     let pen = match class {
         Class::Ap => cat::MAGIC_PEN,
@@ -1291,7 +1281,6 @@ fn rank(input: &Input) -> Ranking {
                     resist: false,
                 });
             }
-            hits.extend(threat::hits(&pass, c.id, item));
         }
         let resist_points = hits
             .iter()
@@ -3376,11 +3365,8 @@ mod tests {
             class: Class::Ap,
             tank: false,
             held: Vec::new(),
-            finished: 0,
-            owns_boots: false,
             mr_bonus: 16,
             armor_bonus: 0,
-            rules: Rules::default(),
         };
         assert_eq!(
             (pass.bonus(cat::MR), pass.bonus(cat::ARMOR), pass.bonus(0)),

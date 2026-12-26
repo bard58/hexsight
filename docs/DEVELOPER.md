@@ -321,7 +321,7 @@ All the numbers are first values, in one block at the top of `src\suggest.rs`, a
 
 **The code of the tips.** `src\suggest.rs` is the parent module. It holds the types (`Input`, `Advice`, `GameContext` with one `Foe` for each known enemy, `Reason`, `RuleState`), `context`, `rank`, and `advise`. `rank` calls hooks in four child modules under `src\suggest\`, and each child has one owner:
 
-- `threat.rs`: the team rules (`Rules::of`, which gets the rule state of the last pass), the build kind of an enemy (`foe_kind`), and the resist triggers of the fed enemy and of your killer (`triggers`, `hits`).
+- `threat.rs`: the team rules (`Rules::of`, which gets the rule state of the last pass), the build kind of an enemy (`foe_kind`), and the resist triggers of the fed enemy and of your killer (`triggers`).
 - `path.rs`: the build-path tracker (`data_cands`). When it finds no path, `rank` takes the core, later, and other-build items of the build as before. It also gives the plan after the picks (`plan`).
 - `recap.rs`: the death recap and the killer, from the kill counts of two player lists (`Tracker`, `death_recap`).
 - `stats.rs`: your own armor and magic resist from `activeplayer` (`parse_my_stats`), and the factor that lowers a resist bonus when you already have that resist (`factor`).

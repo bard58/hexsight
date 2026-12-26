@@ -12,17 +12,16 @@
 //!   (`Pass::mr_bonus` or `Pass::armor_bonus`): a bonus of 0 gives no hit and no inject.
 //! - Each trigger gives a hit to every candidate with its bit (and `MAX_RULE_TAGS` tags or fewer).
 //!   The resist hits of one item combine with `max()`, not the sum.
-//! - `hits` gives extra hits for one candidate that are no resist trigger. They add up as before.
 //!
 //! Every input here is visible in the game: the items, the score line and the level of each enemy,
 //! and who killed you. No rate of any kind is read.
 
 use super::{
-    ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, FINISHED_GOLD, Foe, FoeKind, GameContext, Hit,
-    MAX_RULE_TAGS, MIX_RULE_PCT, MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player,
-    RULE_MIN_COUNT, Reason, RuleState, Trigger,
+    ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, FINISHED_GOLD, Foe, FoeKind, GameContext, MAX_RULE_TAGS,
+    MIX_RULE_PCT, MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player, RULE_MIN_COUNT,
+    Reason, RuleState, Trigger,
 };
-use crate::model::{ItemInfo, StaticData, cat};
+use crate::model::{StaticData, cat};
 
 /// A damage rule that fired stays on down to this share (percent) of its damage type.
 const MIX_OFF_PCT: u8 = 50;
@@ -266,13 +265,6 @@ pub(super) fn triggers(p: &Pass) -> Threat {
         out.fed_rule = Some(f.champion);
     }
     out
-}
-
-/// Extra hits for one candidate that are no resist trigger (they add to the score and can give the
-/// reason). The resist hits of the triggers do not come from here: the killer and fed rules are
-/// resist triggers only, so this module adds no extra hit today.
-pub(super) fn hits(_p: &Pass, _id: i64, _item: &ItemInfo) -> Vec<Hit> {
-    Vec::new()
 }
 
 #[cfg(test)]
