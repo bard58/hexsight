@@ -118,9 +118,7 @@ pub fn badge_scale(game_height: i32, ppp: f32) -> f32 {
 
 /// The size of a badge at scale 1, in points: the pill height, the room at its
 /// ends, and the tier square. The tier is what the player reads first, so the square
-/// is big (36, before 31, and 24 before the 1.3 times growth) and its letter is 18
-/// points. The pill is 5 points higher than before (44, before 39), so the square keeps
-/// its 4 points of room above and below.
+/// is big and its letter is 18 points. The pill leaves 4 points of room above and below it.
 const PILL_H: f32 = 44.0;
 const PILL_PAD: f32 = 6.5;
 const PILL_SQUARE: f32 = 36.0;
@@ -160,7 +158,7 @@ fn fit_in(rect: Rect, area: Rect) -> Vec2 {
 // ---------------------------------------------------------------------------
 // Painting
 
-/// The outline of a plate (before: 1 point, white at 50 of 255).
+/// The outline of a plate.
 fn plate_edge(k: f32) -> Stroke {
     Stroke::new((1.25 * k).max(1.0), Color32::from_white_alpha(PLATE_EDGE_A))
 }
@@ -170,7 +168,7 @@ fn paint_badge(p: &egui::Painter, area: Rect, top: Pos2, k: f32, b: &Badge) {
     let shift = fit_in(pill, area);
     let (pill, tier) = (pill.translate(shift), tier.translate(shift));
     if b.top {
-        // A green glow around the pill (before: 55 % of the green).
+        // A green glow around the pill.
         let glow = Shadow {
             offset: [0, 0],
             blur: (26.0 * k).min(255.0) as u8,
@@ -246,7 +244,6 @@ struct Win {
 #[derive(Default)]
 pub struct Window {
     win: Arc<Win>,
-    open: bool,
     last: Option<Arc<Layer>>,
 }
 
@@ -259,13 +256,11 @@ impl Window {
     /// window that the app does not show in a frame.
     pub fn update(&mut self, ctx: &egui::Context, layer: Option<Layer>) {
         let Some(layer) = layer else {
-            self.open = false;
             self.last = None;
             return;
         };
-        if !self.open {
+        if self.last.is_none() {
             // A new window: it has to find its native window again.
-            self.open = true;
             self.win = Arc::new(Win::default());
         }
         let changed = self.last.as_deref() != Some(&layer);
@@ -363,9 +358,9 @@ fn draw(ui: &mut egui::Ui, layer: &Layer, win: &Win) {
     }
 }
 
-/// Save a picture of the badge window as a PNG with a transparent background
+/// Save a picture of a window as a PNG with a transparent background
 /// (a test hook).
-fn save_shot(img: &egui::ColorImage, path: &std::path::Path) {
+pub(crate) fn save_shot(img: &egui::ColorImage, path: &std::path::Path) {
     let [w, h] = img.size;
     let mut buf = Vec::with_capacity(w * h * 4);
     for c in &img.pixels {

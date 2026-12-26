@@ -44,9 +44,6 @@ pub fn segmented<T: PartialEq + Copy>(
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let n = items.len();
-    if n == 0 {
-        return false;
-    }
     // The widest case of each label: the selected segment has the semibold face.
     let text: Vec<f32> = items
         .iter()
@@ -134,13 +131,13 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
-/// The width of the track of a toggle switch, in points (before: 44).
+/// The width of the track of a toggle switch, in points.
 pub const SWITCH_W: f32 = 40.0;
 
-/// The height of the track of a toggle switch, in points (before: 26).
+/// The height of the track of a toggle switch, in points.
 pub const SWITCH_H: f32 = 24.0;
 
-/// The font size of the label of a toggle row (before: 13.5, the size of `body`).
+/// The font size of the label of a toggle row.
 const TOGGLE_FONT: f32 = 13.0;
 
 /// The size of a toggle row for a label that is `text_h` points high: at least
@@ -156,8 +153,7 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> bool {
     toggle_row(ui, on, label, None)
 }
 
-/// A toggle row with a hover tip. The tip holds the note that used to sit under the row, so the
-/// row keeps one line. The behavior is the same as `toggle`.
+/// A `toggle` row with a hover tip, so a note does not need a second line.
 pub fn toggle_tip(ui: &mut Ui, on: &mut bool, label: &str, tip: &str) -> bool {
     toggle_row(ui, on, label, Some(tip))
 }
@@ -205,7 +201,7 @@ fn toggle_row(ui: &mut Ui, on: &mut bool, label: &str, tip: Option<&str>) -> boo
     p.rect_filled(
         track,
         CornerRadius::same((SWITCH_H / 2.0) as u8),
-        lerp_color(off, GREEN, t),
+        off.lerp_to_gamma(GREEN, t),
     );
     // The knob is 2 points smaller than the track on each side.
     let knob = SWITCH_H / 2.0 - 2.0;
@@ -220,16 +216,6 @@ fn toggle_row(ui: &mut Ui, on: &mut bool, label: &str, tip: Option<&str>) -> boo
         resp.on_hover_text(tip);
     }
     changed
-}
-
-fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
-    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t) as u8;
-    Color32::from_rgba_premultiplied(
-        l(a.r(), b.r()),
-        l(a.g(), b.g()),
-        l(a.b(), b.b()),
-        l(a.a(), b.a()),
-    )
 }
 
 /// Rounded tier badge: "S+", "S", "A" ... in a tinted square.
@@ -290,7 +276,6 @@ pub fn paint_grade(p: &egui::Painter, rect: Rect, grade: Option<Grade>) {
     }
 }
 
-/// The letter of a grade.
 pub fn grade_letter(g: Grade) -> &'static str {
     match g {
         Grade::S => "S",
@@ -301,10 +286,8 @@ pub fn grade_letter(g: Grade) -> &'static str {
 }
 
 /// A badge: an opaque plate tinted with the color, a full-strength edge, and the
-/// text in the same color with a dark shadow. Before, the fill had 18 % of the
-/// color on a see-through plate, the edge 45 %, and the text no shadow.
-/// With `top` (S+ and S), the letter is larger (`TOP_LETTER` of the size, not half),
-/// and the edge is a little wider.
+/// text in the same color with a dark shadow. With `top` (S+ and S), the letter is
+/// larger (`TOP_LETTER` of the size, not half), and the edge is a little wider.
 fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, top: bool) {
     let size = rect.width();
     let radius = (size * 0.28) as u8;
@@ -312,7 +295,11 @@ fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, top: bool)
     // on it (34 % gave 5.4:1).
     let edge = if top { 0.065 } else { 0.05 };
     let stroke = Stroke::new((size * edge).max(1.25), c);
-    p.rect_filled(rect, CornerRadius::same(radius), lerp_color(PLATE, c, 0.26));
+    p.rect_filled(
+        rect,
+        CornerRadius::same(radius),
+        PLATE.lerp_to_gamma(c, 0.26),
+    );
     p.rect_stroke(rect, CornerRadius::same(radius), stroke, StrokeKind::Inside);
     shadow_text(
         p,
@@ -383,22 +370,12 @@ pub fn shadow_text(
     shadow_galley(p, at, galley, color, off);
 }
 
-/// The font of a pill.
-fn pill_font() -> egui::FontId {
-    egui::FontId::new(11.5, semibold())
-}
-
-/// The room around the text of a pill: left and right, and top and bottom.
-fn pill_pad(dot: bool) -> Vec2 {
-    vec2(if dot { 22.0 } else { 16.0 }, 8.0)
-}
-
 /// Capsule label, for example a status or a rarity.
 pub fn pill(ui: &mut Ui, text: &str, color: Color32, dot: bool) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text.to_string(), pill_font(), color);
-    let pad = pill_pad(dot);
+    let galley =
+        ui.painter()
+            .layout_no_wrap(text.to_string(), egui::FontId::new(11.5, semibold()), color);
+    let pad = vec2(if dot { 22.0 } else { 16.0 }, 8.0);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + pad, Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, CornerRadius::same(255), color.gamma_multiply(0.16));
@@ -444,8 +421,7 @@ pub fn list<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .inner
 }
 
-/// The green frame of a top-tier card or row: a light fill (18 %, before 12 %)
-/// and a 1.5 point edge (before 1 point) at 90 % of the green (before 55 %).
+/// The green frame of a top-tier card or row: a light fill and an edge.
 /// The text "top" goes with it, so color is never the only cue.
 pub fn paint_top(p: &egui::Painter, rect: Rect, radius: u8) {
     p.rect_filled(rect, CornerRadius::same(radius), GREEN.gamma_multiply(0.18));
@@ -482,27 +458,21 @@ pub fn hairline(ui: &mut Ui, inset: f32) {
 }
 
 /// Round icon button with a hover fill.
-pub fn icon_button(ui: &mut Ui, g: char, tip: &str, active: bool) -> Response {
+pub fn icon_button(ui: &mut Ui, g: char, tip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::click());
     let t = ui
         .ctx()
         .animate_bool_with_time(resp.id, resp.hovered(), 0.12);
     let p = ui.painter();
-    if t > 0.0 || active {
-        let a = if active { 40 } else { (28.0 * t) as u8 };
+    if t > 0.0 {
+        let a = (28.0 * t) as u8;
         p.rect_filled(
             rect,
             CornerRadius::same(8),
             Color32::from_rgba_premultiplied(a, a, a, a),
         );
     }
-    let col = if active {
-        BLUE
-    } else if resp.hovered() {
-        LABEL
-    } else {
-        LABEL_2
-    };
+    let col = if resp.hovered() { LABEL } else { LABEL_2 };
     p.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -513,7 +483,6 @@ pub fn icon_button(ui: &mut Ui, g: char, tip: &str, active: bool) -> Response {
     resp.on_hover_text(tip)
 }
 
-/// The font of an accent button.
 fn button_font() -> egui::FontId {
     egui::FontId::new(12.5, semibold())
 }
@@ -854,10 +823,10 @@ mod tests {
                 );
                 // The plate is tinted with the gold, as much as the plate of A with its blue.
                 assert!(
-                    plate.contains(&lerp_color(PLATE, TOP_GOLD, 0.26)),
+                    plate.contains(&PLATE.lerp_to_gamma(TOP_GOLD, 0.26)),
                     "{plate:?}"
                 );
-                assert!(a_plate.contains(&lerp_color(PLATE, theme::tier_color(2), 0.26)));
+                assert!(a_plate.contains(&PLATE.lerp_to_gamma(theme::tier_color(2), 0.26)));
             }
             // S alone gets the full top size; "S+" may be a little smaller to fit.
             assert_eq!(tops[1].0.0, size * TOP_LETTER);

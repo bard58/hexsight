@@ -4283,14 +4283,7 @@ impl App {
         }
         self.shot_sent = true;
         ctx.request_screenshot(move |img| {
-            let [w, h] = img.size;
-            let mut buf = Vec::with_capacity(w * h * 4);
-            for p in &img.pixels {
-                buf.extend_from_slice(&p.to_srgba_unmultiplied());
-            }
-            if let Some(im) = image::RgbaImage::from_raw(w as u32, h as u32, buf) {
-                let _ = im.save(&path);
-            }
+            badges::save_shot(&img, std::path::Path::new(&path));
             std::process::exit(0);
         });
     }
@@ -4343,7 +4336,7 @@ impl App {
         let p = ui.painter();
         for c in &offer.cards {
             // A card: its title line sits at the place that Hexsight read.
-            let (x0, y0) = geometry.crop.at(c.x - 0.135, c.y - 0.30);
+            let (x0, y0) = geometry.crop.at(c.x - 0.135, c.y - badges::CARD_TOP);
             let (x1, y1) = geometry.crop.at(c.x + 0.135, c.y + 0.24);
             let card = Rect::from_min_max(pos2(x0 / ppp, y0 / ppp), pos2(x1 / ppp, y1 / ppp));
             p.rect_filled(card, CornerRadius::same(10), Color32::from_rgb(34, 40, 52));
@@ -4550,7 +4543,7 @@ impl App {
             bar.add_space(4.0);
             kit::pill(&mut bar, lang.t(txt), col, true);
         } else {
-            if kit::icon_button(&mut bar, glyph::BACK, lang.t(Key::TipBack), false).clicked() {
+            if kit::icon_button(&mut bar, glyph::BACK, lang.t(Key::TipBack)).clicked() {
                 self.page = Page::Main;
             }
             bar.add_space(2.0);
@@ -4568,11 +4561,11 @@ impl App {
             return;
         }
         bar.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if kit::icon_button(ui, glyph::CLOSE, lang.t(Key::TipClose), false).clicked() {
+            if kit::icon_button(ui, glyph::CLOSE, lang.t(Key::TipClose)).clicked() {
                 self.settings.save();
                 self.hide_window(ui.ctx());
             }
-            if kit::icon_button(ui, glyph::SETTINGS, lang.t(Key::TipSettings), false).clicked() {
+            if kit::icon_button(ui, glyph::SETTINGS, lang.t(Key::TipSettings)).clicked() {
                 self.page = Page::Settings;
             }
         });
