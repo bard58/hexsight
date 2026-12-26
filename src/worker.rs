@@ -35,7 +35,8 @@ const WAIT_GIVE_UP: Duration = Duration::from_secs(45);
 ///
 /// A heartbeat capture first runs the cheap `ocr::cards_visible` check (about
 /// 5 us) and does the 200 ms read only when cards show or `FULL_READ_EVERY` is
-/// due. A late pick screen is seen after 1.5 s at most.
+/// due. A late pick screen is seen after 1.5 s at most. The capture
+/// takes only the area of that check first (see `glance`).
 const HEARTBEAT: Duration = Duration::from_millis(1500);
 
 /// The heartbeat after the last normal pick screen (`Picks::Finished`). A game has four
@@ -2595,9 +2596,10 @@ fn save_games(
 /// Reads the cards only in ARAM Mayhem games. Scan rate: every 0.6 s while
 /// cards show (every 0.3 s while the title band does not change, because such
 /// a scan skips OCR), every 1.2 s while a pick screen is due, and every 1.5 s as a
-/// heartbeat while picks are left. The heartbeat reads a capture only when the
-/// cheap check sees cards (or every 30 s, as a safety). The scan hotkey (F9 at
-/// first) scans at any time. On a locked screen the loop does not capture.
+/// heartbeat while picks are left. The heartbeat captures only the area of the
+/// cheap check, and takes and reads a whole capture when that check sees cards
+/// (or every 30 s, as a safety). The scan hotkey (F9 at first) scans at any time.
+/// On a locked screen the loop does not capture.
 fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
     unsafe {
         let _ = windows::Win32::System::WinRT::RoInitialize(
@@ -2735,21 +2737,27 @@ fn ocr_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context) {
         // Only a plain heartbeat may skip the read: not a pick that is due, not
         // an offer that shows, not "all game", and not the scan hotkey.
         let must_read = manual || always || pending || has_offer;
-        let (rec, kind) = scan_once(
-            engine,
-            m,
-            manual,
-            overlay,
-            may_skip_read(must_read, last_read.map(|t| t.elapsed())),
-            &mut memo,
-        );
+        let mut may_skip = may_skip_read(must_read, last_read.map(|t| t.elapsed()));
+        if may_skip {
+            match glance(ocr::capture_card_area().as_ref(), &mut watch) {
+                Glance::NoCards(h) => {
+                    last_scan = Some(Instant::now());
+                    set_capture(&shared, &ctx, ocr::capture_state(desk, h));
+                    std::thread::sleep(scan_pause(false, false, false));
+                    continue;
+                }
+                Glance::Cards => may_skip = false,
+                Glance::Unsure => {}
+            }
+        }
+        let (rec, kind) = scan_once(engine, m, manual, overlay, may_skip, &mut memo);
         last_scan = Some(rec.at);
         // A capture of the screen (F9 without a game window) says nothing about the game.
         let health = rec
             .shot
             .as_ref()
             .filter(|s| s.game_window)
-            .map(|s| ocr::capture_state(desk, watch.step(&s.bgra, live.level)));
+            .map(|s| ocr::capture_state(desk, watch.step_shot(s, live.level)));
         if kind == ScanKind::Skipped {
             // No cards on this capture: keep the last read, update only the health of the capture.
             if let Some(h) = health {
@@ -2863,6 +2871,26 @@ impl BandMemo {
     /// than `SIG_REUSE_MAX` (`age`).
     fn answers(&self, sig: u64, crop: ocr::Crop, overlay: Option<[i32; 4]>, age: Duration) -> bool {
         self.sig == sig && self.crop == crop && self.overlay == overlay && age < SIG_REUSE_MAX
+    }
+}
+
+/// What the small capture of a heartbeat says (see `ocr::capture_card_area`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Glance {
+    /// No cards, and the capture works: no whole capture is needed.
+    NoCards(CaptureHealth),
+    /// Cards show: take the whole capture and read it.
+    Cards,
+    /// No small capture, or no cards but a dark or a still area. Take the whole
+    /// capture: it decides about the cards and about a black or a frozen image.
+    Unsure,
+}
+
+fn glance(area: Option<&ocr::CardArea>, watch: &mut CaptureWatch) -> Glance {
+    match area {
+        None => Glance::Unsure,
+        Some(a) if a.cards_visible() => Glance::Cards,
+        Some(a) => watch.step_area(a).map_or(Glance::Unsure, Glance::NoCards),
     }
 }
 
@@ -3497,6 +3525,12 @@ mod tests {
         assert!(!may_skip_read(false, ago(30)));
         assert!(!may_skip_read(false, ago(600)));
         assert!(!may_skip_read(false, None));
+    }
+
+    #[test]
+    fn without_a_small_capture_the_heartbeat_takes_the_whole_one() {
+        // No game window, or a capture that failed.
+        assert_eq!(glance(None, &mut CaptureWatch::default()), Glance::Unsure);
     }
 
     #[test]
@@ -5425,9 +5459,7 @@ WindowMode=2
                 // Keep the sender alive: a closed channel is another case.
                 std::thread::sleep(wait + TEST_WAIT);
             });
-            wait_cmds(&rx, start + wait, |m: i32| {
-                at.push((m, start.elapsed()))
-            });
+            wait_cmds(&rx, start + wait, |m: i32| at.push((m, start.elapsed())));
         });
         assert_eq!(at.len(), 1);
         assert!(at[0].1 < wait / 2, "{:?}", at[0].1);
