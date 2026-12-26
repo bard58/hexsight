@@ -848,13 +848,19 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
 
 /// The word for the place of a card in the verdict lines ("left", "soldaki").
 fn place_word(lang: Lang, x: f32) -> &'static str {
-    lang.t(if x < 0.4 {
-        Key::CoachAtLeft
+    let keys = [Key::CoachAtLeft, Key::CoachAtMiddle, Key::CoachAtRight];
+    lang.t(side_key(x, keys))
+}
+
+/// The key for the side of the x center of a card (0..1), from the keys for left, middle and right.
+fn side_key(x: f32, [left, middle, right]: [Key; 3]) -> Key {
+    if x < 0.4 {
+        left
     } else if x > 0.6 {
-        Key::CoachAtRight
+        right
     } else {
-        Key::CoachAtMiddle
-    })
+        middle
+    }
 }
 
 /// The texts of the verdict line of a pick screen, the best first: with the card names, then
@@ -1347,15 +1353,32 @@ fn bench_hit(icon: Rect) -> Rect {
 /// (`icon`), on a ring of the card color so it reads over the portrait. A champion
 /// without stats gets the muted dash. The bench grid and the trade card use it.
 fn paint_corner_badge(p: &egui::Painter, icon: Rect, row: Option<ChampRow>) {
-    let badge = bench_badge(icon);
+    paint_ringed_badge(p, bench_badge(icon), BENCH_BADGE_RING, row);
+}
+
+/// Paint a tier badge at `badge` on a ring of the card color that is `ring` points wide.
+fn paint_ringed_badge(p: &egui::Painter, badge: Rect, ring: f32, row: Option<ChampRow>) {
     p.rect_filled(
-        badge.expand(BENCH_BADGE_RING),
-        CornerRadius::same((BENCH_BADGE * 0.28) as u8 + BENCH_BADGE_RING as u8),
+        badge.expand(ring),
+        CornerRadius::same((badge.width() * 0.28) as u8 + ring as u8),
         SURFACE,
     );
     match row {
         Some(r) => kit::paint_tier(p, badge, Some(r.tier)),
         None => kit::paint_no_stats(p, badge),
+    }
+}
+
+/// Paint the light edge of a champion icon under the mouse. `hover` goes from 0 to 1.
+fn paint_hover_edge(p: &egui::Painter, rect: Rect, hover: f32) {
+    if hover > 0.0 {
+        let edge = egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(RADIUS),
+            edge,
+            egui::StrokeKind::Inside,
+        );
     }
 }
 
@@ -1423,6 +1446,14 @@ fn choice_badge(icon: Rect) -> Rect {
 /// The tier of a champion as its letters ("S+", "C"), or "—" without stats.
 fn tier_text(row: Option<ChampRow>) -> &'static str {
     row.map_or("—", |r| TIER_NAMES[r.tier.min(5) as usize])
+}
+
+/// The games of a champion as words ("1,234 games"), or "No data" without stats.
+fn games_text(lang: Lang, row: Option<ChampRow>) -> String {
+    row.map_or_else(
+        || lang.t(Key::NoData).to_string(),
+        |r| lang.games(r.games, &fmt_n(lang, r.games)),
+    )
 }
 
 /// The champion whose item sets the window asks for now, or `None`. Once per
@@ -1730,13 +1761,7 @@ fn result_line(lang: Lang, champion: &str, g: &Game) -> String {
 /// "Left", "Middle" or "Right" (Turkish: "Sol", "Orta", "Sağ") for the x center
 /// of a card (0..1).
 fn position_label(lang: Lang, x: f32) -> &'static str {
-    lang.t(if x < 0.4 {
-        Key::PosLeft
-    } else if x > 0.6 {
-        Key::PosRight
-    } else {
-        Key::PosMiddle
-    })
+    lang.t(side_key(x, [Key::PosLeft, Key::PosMiddle, Key::PosRight]))
 }
 
 /// Name of a hotkey on the screen. `key_label` has the names that read the
@@ -3358,17 +3383,40 @@ struct View {
 
 /// Paint one line of text, cut with "…" at `max_w`.
 fn text_at(ui: &Ui, pos: egui::Pos2, text: &str, font: FontId, color: Color32, max_w: f32) -> Rect {
-    let mut job = egui::text::LayoutJob::single_section(
-        text.to_string(),
-        egui::TextFormat::simple(font, color),
+    parts_at(ui, pos, &[(text.to_string(), color)], font, max_w)
+}
+
+/// The width of a text on one line, in points.
+fn text_w(p: &egui::Painter, text: &str, font: &FontId) -> f32 {
+    p.layout_no_wrap(text.to_string(), font.clone(), LABEL)
+        .size()
+        .x
+}
+
+/// Does the text fit on one line of `room` points?
+fn text_fits(ui: &Ui, text: &str, font: &FontId, room: f32) -> bool {
+    text_w(ui.painter(), text, font) <= room
+}
+
+/// Paint a small chip after a card name that ends at `after`, in the row that starts at `top`. Returns
+/// its place, or `None` when it does not fit left of `right`.
+fn name_chip(ui: &Ui, text: &str, ink: Color32, after: f32, top: f32, right: f32) -> Option<Rect> {
+    let p = ui.painter();
+    let g = p.layout_no_wrap(text.to_string(), FontId::new(10.5, semibold()), ink);
+    let chip = Rect::from_min_size(
+        pos2(after + 6.0, top + 10.0),
+        vec2(g.size().x + 12.0, g.size().y + 2.0),
     );
-    job.wrap.max_width = max_w.max(10.0);
-    job.wrap.max_rows = 1;
-    job.wrap.break_anywhere = true;
-    let g = ui.painter().layout_job(job);
-    let r = Rect::from_min_size(pos, g.size());
-    ui.painter().galley(pos, g, color);
-    r
+    if chip.right() > right {
+        return None;
+    }
+    p.rect_filled(chip, CornerRadius::same(255), ink.gamma_multiply(0.16));
+    p.galley(
+        pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
+        g,
+        ink,
+    );
+    Some(chip)
 }
 
 /// Like `text_at`, with several colored parts on one line.
@@ -4253,6 +4301,22 @@ impl App {
         )
     }
 
+    /// The cells of a pick screen with their letters, for the strip and the pick card, and the coach
+    /// behind them.
+    fn graded_cells(&self, v: &View, offer: &Offer) -> (Vec<PickCell>, Option<coach::Coaching>) {
+        let earlier = earlier_offers(&v.offered, offer.screen);
+        let mut cells = pick_cells(
+            v.details.as_deref(),
+            offer,
+            &earlier,
+            self.settings.min_games,
+            self.settings.marks(),
+        );
+        let grades = self.coach_of(v, offer);
+        grade_cells(&mut cells, grades.as_ref(), self.settings.top_highlight);
+        (cells, grades)
+    }
+
     /// Debug capture (HEXSIGHT_VIEW=badges): the badges in the main window, over
     /// three fake cards. The window acts as the game. The same code places the
     /// badges as over the real game. The window over the game cannot be captured
@@ -4695,11 +4759,7 @@ impl App {
             (None, _) => (left, right, color),
         };
         let font = FontId::proportional(11.0);
-        let right_w = ui
-            .painter()
-            .layout_no_wrap(right.clone(), font.clone(), color)
-            .size()
-            .x;
+        let right_w = text_w(ui.painter(), &right, &font);
         let room = rect.width()
             - if right.is_empty() {
                 0.0
@@ -4862,20 +4922,11 @@ impl App {
                     // gives way to the style when it is too wide.
                     let header = lang.upper(lang.t(Key::SecNextItems));
                     let font = FontId::new(11.0, semibold());
-                    let room = ui.available_width()
-                        - ui.painter()
-                            .layout_no_wrap(header.clone(), font.clone(), LABEL_3)
-                            .size()
-                            .x
-                        - 8.0;
+                    let room = ui.available_width() - text_w(ui.painter(), &header, &font) - 8.0;
                     let style = match (&v.sd, v.advice.as_deref()) {
-                        (Some(sd), Some(a)) => fit_or_last(style_notes(lang, sd, a), |t| {
-                            ui.painter()
-                                .layout_no_wrap(t.to_string(), font.clone(), LABEL_3)
-                                .size()
-                                .x
-                                <= room
-                        }),
+                        (Some(sd), Some(a)) => {
+                            fit_or_last(style_notes(lang, sd, a), |t| text_fits(ui, t, &font, room))
+                        }
                         _ => None,
                     };
                     section_note(ui, &header, style.as_deref().map(|t| (t, LABEL_3)));
@@ -5116,24 +5167,8 @@ impl App {
             .animate_bool_with_time(resp.id, resp.hovered(), 0.1);
         self.paint_icon(ui, &c.icon, rect, RADIUS);
         let p = ui.painter();
-        if hover > 0.0 {
-            let edge = egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(RADIUS),
-                edge,
-                egui::StrokeKind::Inside,
-            );
-        }
-        p.rect_filled(
-            badge.expand(CHOICE_BADGE_RING),
-            CornerRadius::same((CHOICE_BADGE * 0.28) as u8 + CHOICE_BADGE_RING as u8),
-            SURFACE,
-        );
-        match row {
-            Some(r) => kit::paint_tier(p, badge, Some(r.tier)),
-            None => kit::paint_no_stats(p, badge),
-        }
+        paint_hover_edge(p, rect, hover);
+        paint_ringed_badge(p, badge, CHOICE_BADGE_RING, row);
         let chip = fill_text(lang, fills);
         if let Some(text) = chip {
             paint_fill_chip(p, rect, text);
@@ -5154,19 +5189,11 @@ impl App {
             name,
             LABEL,
         );
-        let games = row.map_or_else(
-            || lang.t(Key::NoData).to_string(),
-            |r| lang.games(r.games, &fmt_n(lang, r.games)),
-        );
+        let games = games_text(lang, row);
         // The games sit under the name, centered. A text that does not fit the column drops its noun.
         let font = FontId::proportional(11.0);
         let mut shown = games.clone();
-        if let Some(r) = row.filter(|_| {
-            p.layout_no_wrap(games.clone(), font.clone(), LABEL_2)
-                .size()
-                .x
-                > col_w
-        }) {
+        if let Some(r) = row.filter(|_| text_w(p, &games, &font) > col_w) {
             shown = fmt_n(lang, r.games);
         }
         p.text(
@@ -5279,16 +5306,8 @@ impl App {
         if cell.best {
             kit::glow(ui, rect, GREEN);
         }
-        if hover > 0.0 {
-            // A light edge on hover. The best swap keeps its glow under it.
-            let edge = egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
-            p.rect_stroke(
-                rect,
-                CornerRadius::same(RADIUS),
-                edge,
-                egui::StrokeKind::Inside,
-            );
-        }
+        // A light edge on hover. The best swap keeps its glow under it.
+        paint_hover_edge(p, rect, hover);
         // The badge sits on a ring of the card color, so it reads over the portrait.
         paint_corner_badge(p, rect, cell.row);
         let chip = fill_text(lang, fills);
@@ -5298,10 +5317,7 @@ impl App {
         if resp.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let games = cell.row.map_or_else(
-            || lang.t(Key::NoData).to_string(),
-            |r| lang.games(r.games, &fmt_n(lang, r.games)),
-        );
+        let games = games_text(lang, cell.row);
         let mut tip = format!("{}\n{games}\n{}", c.name, lang.t(Key::BenchClickToSwap));
         if chip.is_some() {
             tip = format!("{tip}\n{}", lang.t(Key::TipFill));
@@ -5380,24 +5396,12 @@ impl App {
                 if matches!(ask, MateAsk::Asked(_)) {
                     paint_clock(p, rect.center(), LABEL);
                 }
-                if hover > 0.0 {
-                    let edge =
-                        egui::Stroke::new(1.5, Color32::from_white_alpha((90.0 * hover) as u8));
-                    p.rect_stroke(
-                        rect,
-                        CornerRadius::same(RADIUS),
-                        edge,
-                        egui::StrokeKind::Inside,
-                    );
-                }
+                paint_hover_edge(p, rect, hover);
                 paint_corner_badge(p, rect, row_of(mate.champion));
                 if call.is_some() && resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                let games = row_of(mate.champion).map_or_else(
-                    || lang.t(Key::NoData).to_string(),
-                    |r| lang.games(r.games, &fmt_n(lang, r.games)),
-                );
+                let games = games_text(lang, row_of(mate.champion));
                 let hint = match ask {
                     MateAsk::Ask(_) => Key::TeamAskTrade,
                     MateAsk::Asked(_) => Key::TeamAsked,
@@ -5465,13 +5469,7 @@ impl App {
             let names = format!("{} + {}", first.name, second.name);
             let font = FontId::proportional(11.5);
             let room = icon1.left() - 8.0 - x;
-            if ui
-                .painter()
-                .layout_no_wrap(names.clone(), font.clone(), LABEL_2)
-                .size()
-                .x
-                <= room
-            {
+            if text_fits(ui, &names, &font, room) {
                 text_at(
                     ui,
                     pos2(x, row.center().y - 7.0),
@@ -5613,15 +5611,7 @@ impl App {
         let (Some(sd), Some(offer)) = (&v.sd, &v.offer) else {
             return;
         };
-        let min_games = self.settings.min_games;
-        let earlier = earlier_offers(&v.offered, offer.screen);
-        let mut cells = pick_cells(
-            v.details.as_deref(),
-            offer,
-            &earlier,
-            min_games,
-            self.settings.marks(),
-        );
+        let (mut cells, grades) = self.graded_cells(v, offer);
         fit_cells(
             &mut cells,
             v.details.as_deref(),
@@ -5635,8 +5625,6 @@ impl App {
             self.settings.marks(),
             &mut self.own_cache.borrow_mut(),
         );
-        let grades = self.coach_of(v, offer);
-        grade_cells(&mut cells, grades.as_ref(), self.settings.top_highlight);
         // One line for the whole screen: the clear best card, a close call, or all weak.
         let verdict = grades.as_ref().and_then(|g| g.verdict);
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
@@ -5668,11 +5656,7 @@ impl App {
                     let font = FontId::proportional(11.5);
                     let x_of = |id: i64| offer.cards.iter().find(|c| c.id == id).map(|c| c.x);
                     let text = fit_or_last(verdict_texts(lang, sd, verdict, x_of), |t| {
-                        ui.painter()
-                            .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                            .size()
-                            .x
-                            <= room
+                        text_fits(ui, t, &font, room)
                     })
                     .unwrap_or_default();
                     let ink = if verdict == coach::Verdict::AllWeak {
@@ -5749,61 +5733,25 @@ impl App {
         );
         // A quest card gets a small chip after the name, when it fits in the row.
         let mut after = name.right();
-        if aug.quest {
-            let g = ui.painter().layout_no_wrap(
-                lang.t(Key::ChipQuest).to_string(),
-                FontId::new(10.5, semibold()),
-                PRISM,
-            );
-            let chip = Rect::from_min_size(
-                pos2(after + 6.0, r.top() + 10.0),
-                vec2(g.size().x + 12.0, g.size().y + 2.0),
-            );
-            if chip.right() <= x + room {
-                ui.painter()
-                    .rect_filled(chip, CornerRadius::same(255), PRISM.gamma_multiply(0.16));
-                ui.painter().galley(
-                    pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
-                    g,
-                    PRISM,
-                );
-                ui.interact(chip, ui.scope_id().with(("quest", c.id)), Sense::hover())
-                    .on_hover_text(lang.t(Key::TipQuest));
-                after = chip.right();
-            }
+        if aug.quest
+            && let Some(chip) =
+                name_chip(ui, lang.t(Key::ChipQuest), PRISM, after, r.top(), x + room)
+        {
+            ui.interact(chip, ui.scope_id().with(("quest", c.id)), Sense::hover())
+                .on_hover_text(lang.t(Key::TipQuest));
+            after = chip.right();
         }
         // The mark "fits your build": a small chip after the name, when it fits in the row. The line under the
         // row names the item. The mark has no number, and it does not rank the cards.
         if c.fit.is_some() {
-            let g = ui.painter().layout_no_wrap(
-                lang.t(Key::FitMark).to_string(),
-                FontId::new(10.5, semibold()),
-                TEAL,
-            );
-            let chip = Rect::from_min_size(
-                pos2(after + 6.0, r.top() + 10.0),
-                vec2(g.size().x + 12.0, g.size().y + 2.0),
-            );
-            if chip.right() <= x + room {
-                ui.painter()
-                    .rect_filled(chip, CornerRadius::same(255), TEAL.gamma_multiply(0.16));
-                ui.painter().galley(
-                    pos2(chip.left() + 6.0, chip.center().y - g.size().y / 2.0),
-                    g,
-                    TEAL,
-                );
-            }
+            name_chip(ui, lang.t(Key::FitMark), TEAL, after, r.top(), x + room);
         }
         // The second line: the first reason of the Hexsight letter, or the place.
         let second = match c.grade.and_then(|g| g.reason) {
             Some(reason) => {
                 let font = FontId::proportional(11.5);
                 fit_or_last(why_texts(lang, sd, reason), |t| {
-                    ui.painter()
-                        .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                        .size()
-                        .x
-                        <= room
+                    text_fits(ui, t, &font, room)
                 })
                 .unwrap_or_default()
             }
@@ -5829,13 +5777,8 @@ impl App {
                 });
             let font = FontId::proportional(11.0);
             let room = r.right() - x - 8.0;
-            let [pre, name, post] = pairs_line(template, partner, |text| {
-                ui.painter()
-                    .layout_no_wrap(text.to_string(), font.clone(), LABEL)
-                    .size()
-                    .x
-                    <= room
-            });
+            let [pre, name, post] =
+                pairs_line(template, partner, |text| text_fits(ui, text, &font, room));
             let parts = [(pre, LABEL_2), (name, TEAL), (post, LABEL_2)];
             parts_at(ui, pos2(x, r.top() + 50.0), &parts, font, room);
         }
@@ -6847,39 +6790,23 @@ impl App {
             key_text(lang, key)
         };
         // The key keeps its size. The label takes the room that is left, and a long label wraps to a second line.
-        let room = (ui.available_width() - keycap_width(ui, &shown) - ui.spacing().item_spacing.x)
-            .max(60.0);
-        let lines = ui
-            .painter()
-            .layout(what.to_string(), FontId::proportional(13.5), LABEL, room);
-        let row = vec2(ui.available_width(), lines.size().y.max(26.0));
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.scope(|ui| {
-                    ui.set_max_width(room);
-                    ui.add(egui::Label::new(body(what)).wrap());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let tip = lang.t(if waiting {
-                        Key::HotCancel
-                    } else {
-                        Key::HotChangeTip
-                    });
-                    if keycap_button(ui, &shown, waiting)
-                        .on_hover_text(tip)
-                        .clicked()
-                    {
-                        self.set_rebinding((!waiting).then_some(which));
-                        // The page wakes up at the end of the wait.
-                        ui.ctx().request_repaint_after(
-                            REBIND_WAIT + std::time::Duration::from_millis(100),
-                        );
-                    }
-                });
-            },
-        );
+        let room = ui.available_width() - keycap_width(ui, &shown) - ui.spacing().item_spacing.x;
+        label_row(ui, what, room, |ui| {
+            let tip = lang.t(if waiting {
+                Key::HotCancel
+            } else {
+                Key::HotChangeTip
+            });
+            if keycap_button(ui, &shown, waiting)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                self.set_rebinding((!waiting).then_some(which));
+                // The page wakes up at the end of the wait.
+                ui.ctx()
+                    .request_repaint_after(REBIND_WAIT + std::time::Duration::from_millis(100));
+            }
+        });
     }
 
     /// The row that moves the overlay: the label, the unlock key as a keycap ("Ctrl + F8"), and the
@@ -6895,28 +6822,14 @@ impl App {
         let right = keycap_width(ui, &key)
             + kit::accent_button_width(ui, reset)
             + 2.0 * ui.spacing().item_spacing.x;
-        let room = (ui.available_width() - right).max(60.0);
-        let lines = ui
-            .painter()
-            .layout(what.to_string(), FontId::proportional(13.5), LABEL, room);
-        let row = vec2(ui.available_width(), lines.size().y.max(26.0));
+        let room = ui.available_width() - right;
         let mut clicked = false;
-        ui.allocate_ui_with_layout(
-            row,
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                ui.scope(|ui| {
-                    ui.set_max_width(room);
-                    ui.add(egui::Label::new(body(what)).wrap());
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    clicked = kit::accent_button(ui, reset, SURFACE_3)
-                        .on_hover_text(lang.t(Key::SetResetOverlayTip))
-                        .clicked();
-                    keycap(ui, &key, false).on_hover_text(lang.t(Key::HotUnlockTip));
-                });
-            },
-        );
+        label_row(ui, what, room, |ui| {
+            clicked = kit::accent_button(ui, reset, SURFACE_3)
+                .on_hover_text(lang.t(Key::SetResetOverlayTip))
+                .clicked();
+            keycap(ui, &key, false).on_hover_text(lang.t(Key::HotUnlockTip));
+        });
         clicked
     }
 
@@ -7301,6 +7214,26 @@ impl App {
     }
 }
 
+/// A row of the Settings page: a label that wraps in `room` points (at least 60), and `right` at the right end.
+fn label_row(ui: &mut Ui, what: &str, room: f32, right: impl FnOnce(&mut Ui)) {
+    let room = room.max(60.0);
+    let lines = ui
+        .painter()
+        .layout(what.to_string(), FontId::proportional(13.5), LABEL, room);
+    let row = vec2(ui.available_width(), lines.size().y.max(26.0));
+    ui.allocate_ui_with_layout(
+        row,
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.scope(|ui| {
+                ui.set_max_width(room);
+                ui.add(egui::Label::new(body(what)).wrap());
+            });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+        },
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Overlay
 
@@ -7565,6 +7498,40 @@ impl App {
         Rect::from_min_max(pill.min, pos2(pill.min.x + width, bottom))
     }
 
+    /// The orange line over the strip and the advice card while the overlay is unlocked: how to lock it.
+    fn lock_hint(&self, ui: &mut Ui) {
+        if self.mode.unlocked() {
+            let lock = self.lang.fmt(
+                Key::OverlayDrag,
+                &[&key_text(self.lang, self.settings.overlay_key)],
+            );
+            ui.label(
+                egui::RichText::new(lock)
+                    .size(11.5)
+                    .family(semibold())
+                    .color(ORANGE),
+            );
+        }
+    }
+
+    /// The start of the header of the strip and of the advice card: the mark and the name. Returns
+    /// the place of the header and of the name.
+    fn overlay_head(ui: &mut Ui) -> (Rect, Rect) {
+        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+        let mark =
+            Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
+        kit::app_mark(ui, mark);
+        let name = text_at(
+            ui,
+            pos2(mark.right() + 8.0, head.center().y - 9.0),
+            "Hexsight",
+            strip_name_font(),
+            LABEL,
+            80.0,
+        );
+        (head, name)
+    }
+
     /// The orange hint lines of the strip and of the advice card: a black or frozen
     /// capture, and League in Fullscreen. The advice card replaces the pill (and its hint)
     /// for a while, so it must show them too.
@@ -7596,41 +7563,10 @@ impl App {
     fn overlay_strip(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let Some(offer) = &v.offer else { return };
-        if self.mode.unlocked() {
-            let lock = lang.fmt(
-                Key::OverlayDrag,
-                &[&key_text(lang, self.settings.overlay_key)],
-            );
-            ui.label(
-                egui::RichText::new(lock)
-                    .size(11.5)
-                    .family(semibold())
-                    .color(ORANGE),
-            );
-        }
-        let earlier = earlier_offers(&v.offered, offer.screen);
-        let mut cells = pick_cells(
-            v.details.as_deref(),
-            offer,
-            &earlier,
-            self.settings.min_games,
-            self.settings.marks(),
-        );
-        let grades = self.coach_of(v, offer);
-        grade_cells(&mut cells, grades.as_ref(), self.settings.top_highlight);
+        self.lock_hint(ui);
+        let (cells, _) = self.graded_cells(v, offer);
         // The header: the mark and the name, and your level.
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        let mark =
-            Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
-        kit::app_mark(ui, mark);
-        let name = text_at(
-            ui,
-            pos2(mark.right() + 8.0, head.center().y - 9.0),
-            "Hexsight",
-            strip_name_font(),
-            LABEL,
-            80.0,
-        );
+        let (head, name) = Self::overlay_head(ui);
         if v.level > 0 {
             text_at(
                 ui,
@@ -7872,11 +7808,7 @@ impl App {
         let font = recap_font();
         let room = ui.available_width();
         let Some(line) = fit_or_last(recap_texts(self.lang, sd, a), |t| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                .size()
-                .x
-                <= room
+            text_fits(ui, t, &font, room)
         }) else {
             return;
         };
@@ -7928,13 +7860,7 @@ impl App {
                 // when that does not fit either.
                 let font = FontId::proportional(11.5);
                 let room = ui.available_width();
-                let plan = first_fit(plan_texts(lang, sd, a), |t| {
-                    ui.painter()
-                        .layout_no_wrap(t.to_string(), font.clone(), LABEL_2)
-                        .size()
-                        .x
-                        <= room
-                });
+                let plan = first_fit(plan_texts(lang, sd, a), |t| text_fits(ui, t, &font, room));
                 if let Some(plan) = plan {
                     ui.add_space(2.0);
                     ui.label(egui::RichText::new(plan).font(font).color(LABEL_2));
@@ -7979,11 +7905,7 @@ impl App {
         // The sentence with the names, or the count form when it is too wide.
         let reason_font = FontId::proportional(11.5);
         let reason = fit_or_last(row_reason_texts(lang, sd, p.reason, a.ctx.as_ref()), |t| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), reason_font.clone(), LABEL)
-                .size()
-                .x
-                <= room
+            text_fits(ui, t, &reason_font, room)
         })
         .unwrap_or_default();
         text_at(
@@ -8053,46 +7975,9 @@ impl App {
         ui.scope(|ui| {
             kit::group(ui, |ui| {
                 if let Some(ap) = c.ap_pct {
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center(),
-                        Align2::LEFT_CENTER,
-                        lang.t(Key::CtxEnemyDamage),
-                        FontId::new(13.5, semibold()),
-                        LABEL,
-                    );
-                    p.text(
-                        row.right_center(),
-                        Align2::RIGHT_CENTER,
-                        mix_text(lang, ap),
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                    );
+                    summary_row(ui, lang.t(Key::CtxEnemyDamage), mix_text(lang, ap));
                     // The bar: ability power in violet at the left, attack damage in orange. The words say the same.
-                    let (bar, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
-                    if ap > 0 {
-                        let split = bar.left() + bar.width() * f32::from(ap.min(100)) / 100.0;
-                        let radius = if ap >= 100 {
-                            CornerRadius::same(3)
-                        } else {
-                            CornerRadius {
-                                nw: 3,
-                                sw: 3,
-                                ne: 0,
-                                se: 0,
-                            }
-                        };
-                        p.rect_filled(
-                            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
-                            radius,
-                            PRISM,
-                        );
-                    }
+                    split_bar(ui, f32::from(ap.min(100)), 100.0);
                 }
                 if let Some(f) = &c.fed {
                     ui.add_space(4.0);
@@ -8133,80 +8018,20 @@ impl App {
                             fed_text(lang, sd, c, *f, true),
                             fed_text(lang, sd, c, *f, false),
                         ],
-                        |t| {
-                            ui.painter()
-                                .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                                .size()
-                                .x
-                                <= room
-                        },
+                        |t| text_fits(ui, t, &font, room),
                     )
                     .unwrap_or_default();
                     text_at(ui, pos2(x, row.center().y - 8.0), &text, font, LABEL, room);
                 }
                 if let Some(gold) = c.team_gold {
                     ui.add_space(4.0);
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center(),
-                        Align2::LEFT_CENTER,
-                        lang.t(Key::CtxItemGold),
-                        FontId::new(13.5, semibold()),
-                        LABEL,
-                    );
-                    p.text(
-                        row.right_center(),
-                        Align2::RIGHT_CENTER,
-                        gold_sides_text(lang, gold),
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                    );
+                    summary_row(ui, lang.t(Key::CtxItemGold), gold_sides_text(lang, gold));
                     // The bar: your team in violet at the left, the enemy team in orange.
-                    let (bar, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
-                    let total = (gold.0 + gold.1).max(1) as f32;
-                    let split = bar.left() + bar.width() * gold.0 as f32 / total;
-                    let p = ui.painter();
-                    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
-                    if gold.0 > 0 {
-                        let radius = if gold.1 == 0 {
-                            CornerRadius::same(3)
-                        } else {
-                            CornerRadius {
-                                nw: 3,
-                                sw: 3,
-                                ne: 0,
-                                se: 0,
-                            }
-                        };
-                        p.rect_filled(
-                            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
-                            radius,
-                            PRISM,
-                        );
-                    }
+                    split_bar(ui, gold.0 as f32, (gold.0 + gold.1).max(1) as f32);
                 }
                 if let Some(text) = anti_heal_text(lang, c) {
                     ui.add_space(4.0);
-                    let (row, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-                    let p = ui.painter();
-                    p.text(
-                        row.left_center(),
-                        Align2::LEFT_CENTER,
-                        lang.t(Key::CtxAntiHeal),
-                        FontId::new(13.5, semibold()),
-                        LABEL,
-                    );
-                    p.text(
-                        row.right_center(),
-                        Align2::RIGHT_CENTER,
-                        text,
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                    );
+                    summary_row(ui, lang.t(Key::CtxAntiHeal), text);
                 }
                 self.icon_rows(ui, sd, c);
             });
@@ -8300,31 +8125,9 @@ impl App {
         let (Some(sd), Some(a)) = (&v.sd, v.advice.as_deref()) else {
             return;
         };
-        if self.mode.unlocked() {
-            let lock = lang.fmt(
-                Key::OverlayDrag,
-                &[&key_text(lang, self.settings.overlay_key)],
-            );
-            ui.label(
-                egui::RichText::new(lock)
-                    .size(11.5)
-                    .family(semibold())
-                    .color(ORANGE),
-            );
-        }
+        self.lock_hint(ui);
         let items = self.settings.suggest_items && !a.items.is_empty();
-        let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        let mark =
-            Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
-        kit::app_mark(ui, mark);
-        let name = text_at(
-            ui,
-            pos2(mark.right() + 8.0, head.center().y - 9.0),
-            "Hexsight",
-            strip_name_font(),
-            LABEL,
-            80.0,
-        );
+        let (head, name) = Self::overlay_head(ui);
         if items && !a.style.is_empty() {
             let style = lang.fmt(Key::SuggestStyle, &[&lang.style(&a.style)]);
             let g = ui
@@ -8340,13 +8143,7 @@ impl App {
         // grow. Each line drops its parts when it is too wide (the share, then the score; the kind).
         let line_font = FontId::new(11.5, semibold());
         let room = ui.available_width();
-        let fits = |t: &str| {
-            ui.painter()
-                .layout_no_wrap(t.to_string(), line_font.clone(), LABEL)
-                .size()
-                .x
-                <= room
-        };
+        let fits = |t: &str| text_fits(ui, t, &line_font, room);
         let recap = (self.settings.suggest_items || self.settings.suggest_context)
             .then(|| fit_or_last(recap_texts(lang, sd, a), fits))
             .flatten();
@@ -8542,6 +8339,51 @@ impl App {
             ),
             g,
             ink,
+        );
+    }
+}
+
+/// A row of the card "This game": the label at the left and its value at the right.
+fn summary_row(ui: &mut Ui, label: &str, value: String) {
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let p = ui.painter();
+    p.text(
+        row.left_center(),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::new(13.5, semibold()),
+        LABEL,
+    );
+    p.text(
+        row.right_center(),
+        Align2::RIGHT_CENTER,
+        value,
+        FontId::proportional(11.5),
+        LABEL_2,
+    );
+}
+
+/// A bar of the card "This game": `part` of `total` in violet at the left, the rest in orange.
+fn split_bar(ui: &mut Ui, part: f32, total: f32) {
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(bar, CornerRadius::same(3), ORANGE);
+    if part > 0.0 {
+        let split = bar.left() + bar.width() * part / total;
+        let radius = if part >= total {
+            CornerRadius::same(3)
+        } else {
+            CornerRadius {
+                nw: 3,
+                sw: 3,
+                ne: 0,
+                se: 0,
+            }
+        };
+        p.rect_filled(
+            Rect::from_min_max(bar.min, pos2(split, bar.bottom())),
+            radius,
+            PRISM,
         );
     }
 }
