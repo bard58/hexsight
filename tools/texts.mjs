@@ -25,8 +25,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SRC_DIR = path.join(root, "src");
 
-// Screens in the order of the review file. The key is the heading of a
-// section in the table of i18n.rs (the text after "// ---- ").
+// Screens in the order of the review file.
 const SCREENS = [
   "Title bar",
   "Champion select",
@@ -206,8 +205,7 @@ function lineOf(src, offset) {
 
 // ---- Where a key is used --------------------------------------------------------
 
-// Lines of a source file that count as code of the program: everything but the
-// tests module at the end. Returns a function line number -> is test.
+// The line where the tests module at the end starts, or Infinity.
 function testStart(lines) {
   for (let n = 0; n < lines.length - 1; n += 1) {
     if (lines[n] === "#[cfg(test)]" && /^mod\s/.test(lines[n + 1])) return n + 1;
@@ -299,7 +297,7 @@ function readTextFile(file) {
   if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf.subarray(2));
   if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf.subarray(2));
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buf).replace(/^﻿/, "");
+    return new TextDecoder("utf-8", { fatal: true }).decode(buf);
   } catch {
     return new TextDecoder("windows-1254").decode(buf);
   }

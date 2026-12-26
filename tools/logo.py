@@ -28,8 +28,6 @@ Then build again: cargo build --release
 Needs Pillow and numpy (pip install pillow numpy).
 """
 import argparse
-import io
-import struct
 import sys
 from pathlib import Path
 
@@ -108,19 +106,6 @@ def render(master, size, pad=None):
     return tile
 
 
-def pack_ico(pngs, path):
-    """One .ico file with a PNG entry for each size (Windows Vista and later)."""
-    header = struct.pack("<HHH", 0, 1, len(pngs))
-    entries, blobs = [], []
-    offset = 6 + 16 * len(pngs)
-    for size, data in pngs:
-        side = 0 if size >= 256 else size  # 0 means 256
-        entries.append(struct.pack("<BBBBHHII", side, side, 0, 0, 1, 32, len(data), offset))
-        blobs.append(data)
-        offset += len(data)
-    path.write_bytes(header + b"".join(entries) + b"".join(blobs))
-
-
 def font(names, size):
     for name in names:
         try:
@@ -142,10 +127,9 @@ def social(master, path):
 
 
 def preview(tiles, path):
-    """All sizes on the dark and the light background, and the title bar mark at 1x and 1.5x."""
+    """All sizes on the dark and the light background."""
     gap = 24
-    marks = [(tiles[64].resize((s, s), Image.LANCZOS), s) for s in (20, 30)]
-    shown = [tiles[s] for s in reversed(SIZES)] + [m for m, _ in marks]
+    shown = [tiles[s] for s in reversed(SIZES)]
     width = gap + sum(t.width + gap for t in shown)
     row = 256 + 2 * gap
     sheet = Image.new("RGB", (width, 2 * row), DARK)
@@ -175,16 +159,13 @@ def main():
     master = load(args.logo, args.keep_bg)
     small = load(args.small, args.keep_bg) if args.small else master
     args.out.mkdir(parents=True, exist_ok=True)
-    tiles, pngs = {}, []
+    tiles = {}
     for size in SIZES:
         tile = render(small if size <= SMALL_UP_TO else master, size)
-        png = io.BytesIO()
-        tile.save(png, "PNG", optimize=True)
         if size in PNG_SIZES:
-            (args.out / f"icon-{size}.png").write_bytes(png.getvalue())
+            tile.save(args.out / f"icon-{size}.png", optimize=True)
         tiles[size] = tile
-        pngs.append((size, png.getvalue()))
-    pack_ico(pngs, args.out / "icon.ico")
+    tiles[256].save(args.out / "icon.ico", sizes=[(s, s) for s in SIZES], append_images=list(tiles.values()))
     social(master, args.out / "social-preview.png")
     print(f"wrote icon-64.png, icon-128.png, icon-256.png, icon.ico and social-preview.png to {args.out}")
     if args.preview:

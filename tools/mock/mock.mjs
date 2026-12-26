@@ -18,8 +18,8 @@
 // decline needs RECEIVED, and cancel needs SENT (all three then AVAILABLE). /mock/route/<trades|swaps> picks the
 // route that exists. The other one answers 404, as an older client would, so the fall back of the app shows.
 // Game settings, as the client keeps them: GET /lol-game-settings/v1/game-settings, PATCH the same route with the
-// changed settings (it merges, and the file waits), and POST /lol-game-settings/v1/save writes game.cfg. The app uses
-// them for the button "Fix" next to the Fullscreen note.
+// changed settings (it takes only General.WindowMode, and the file waits), and POST /lol-game-settings/v1/save writes
+// game.cfg. The app uses them for the button "Set to Borderless" next to the Fullscreen note.
 // Match history, in the shape of the real LCU: /lol-summoner/v1/current-summoner,
 // /lol-match-history/v1/products/lol/<puuid>/matches (the newest games of the player), and
 // /lol-match-history/v1/games/<id> (one whole game). The game of the gameflow session (id 7000100)
@@ -71,7 +71,7 @@ const T0 = 1792747231762; // 2026-10-23 09:20:31 UTC
 const DAY = 86_400_000;
 
 // A whole game: ten players, the local player is participant 3. `augments` are the playerAugment1..6 slots.
-function wholeGame({ id, queue = 2400, ago, champ, win, k, d, a, augments, duration = 1186 }) {
+function wholeGame({ id, queue = 2400, ago, champ, win, k, d, a, augments }) {
   const champs = [1, 89, champ, 412, 99, 51, 103, 222, 234, 18];
   const participants = champs.map((championId, i) => {
     const participantId = i + 1;
@@ -91,7 +91,7 @@ function wholeGame({ id, queue = 2400, ago, champ, win, k, d, a, augments, durat
   }));
   return {
     gameId: id, queueId: queue, gameMode: queue === 2400 ? "KIWI" : "ARAM", gameType: "MATCHED_GAME",
-    gameCreation: T0 - ago, gameCreationDate: new Date(T0 - ago).toISOString(), gameDuration: duration,
+    gameCreation: T0 - ago, gameCreationDate: new Date(T0 - ago).toISOString(), gameDuration: 1186,
     gameVersion: "16.21.829.8620", mapId: 12, platformId: "TR1", seasonId: 16, participants, participantIdentities, teams: [],
   };
 }
