@@ -5,6 +5,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 ## [Unreleased]
 
 ### Changed
+- Card reading uses less processor time between pick screens: the regular check captures only the middle part with the cards, about 31% of the area. When it sees cards, or when that part is dark or does not change, Hexsight takes the whole capture as before.
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
 
 ## [0.1.8] - 2026-12-21
