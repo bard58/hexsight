@@ -7,6 +7,9 @@ All notable changes to this project are in this file. The format follows [Keep a
 ### Changed
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
 
+### Fixed
+- The data cache no longer grows with each new version of the stats. After the stats index loads, Hexsight deletes the stats files of the versions that the index does not list any more. Before, each file stayed for 45 days, and the cache could pass 500 MB. The first start after the update also deletes the old files that are there already. The icons, the names and the stats in use stay, so a start without a network works as before.
+
 ## [0.1.8] - 2026-12-21
 
 ### Changed

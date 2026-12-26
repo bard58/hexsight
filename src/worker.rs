@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The levels of the pick screens in ARAM Mayhem. A screen that shows at
 /// another level is still read: the heartbeat scan finds it.
@@ -797,6 +797,21 @@ impl Refresh {
     }
 }
 
+/// Delete the cache files of dead stats versions on a thread of its own that ends at once.
+/// The first run after an update can delete more than 1,500 files. The background mode of
+/// Windows gives the thread the lowest CPU and disk priority, so no other thread waits for it.
+fn delete_old_stats(stats: Arc<Stats>, before: SystemTime) {
+    let _ = std::thread::Builder::new()
+        .name("cache-cleanup".into())
+        .spawn(move || {
+            use windows_sys::Win32::System::Threading::{
+                GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN,
+            };
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+            stats.delete_old_versions(&cache::dir(), before);
+        });
+}
+
 /// Static data (client language) and the stats index. Runs apart from the
 /// poll thread, so slow downloads never freeze champ select. After the static
 /// data loads, it hands all augment icon URLs to `warm` once, so the first
@@ -875,10 +890,13 @@ fn data_loop(
             ctx.request_repaint();
         }
         if now >= next_stats {
+            let before = SystemTime::now();
             match Stats::load(&web, refresh.force()) {
                 Ok(st) => {
+                    let st = Arc::new(st);
+                    delete_old_stats(st.clone(), before);
                     let mut s = shared.lock().unwrap();
-                    s.stats = Some(Arc::new(st));
+                    s.stats = Some(st);
                     // Keep the old details. The UI shows them until the new
                     // ones arrive, so the overlay never flashes "Loading".
                     let old = std::mem::take(&mut s.details);

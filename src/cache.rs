@@ -2,6 +2,7 @@
 //! folder is `%LOCALAPPDATA%\Hexsight`, or `Hexsight-data` next to the exe in
 //! portable mode.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
@@ -217,7 +218,8 @@ pub fn chosen_app_dir() -> Option<PathBuf> {
     Some(d)
 }
 
-fn key(url: &str) -> String {
+/// The file name of a URL in the cache folder.
+pub(crate) fn key(url: &str) -> String {
     // FNV-1a keeps the file name short and stable.
     let mut h: u64 = 0xcbf29ce484222325;
     for b in url.as_bytes() {
@@ -263,6 +265,61 @@ pub fn cleanup(max_age: Duration) {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// How many bytes at the start of a file `cleanup_dead` reads.
+const HEAD_LEN: u64 = 64;
+
+/// True for a name that `key` gives to a JSON file: 16 hex digits and ".json".
+fn is_json_key(name: &str) -> bool {
+    name.strip_suffix(".json").is_some_and(|h| {
+        h.len() == 16
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// Delete the JSON files that no request can ask for any more. `urls` gets the first bytes
+/// of a file and gives every URL that can still use a file of that kind. `None` means that
+/// the kind is not known, and the file stays. A file also stays when it has the name of one
+/// of the URLs, or when it is not older than `before`. Ignore errors. Gives the number of
+/// deleted files and their bytes.
+///
+/// A path to delete always comes from the listing of `folder`, never from a URL. It goes
+/// into no sub-folder and follows no link, also when `folder` itself is a link.
+pub fn cleanup_dead(
+    folder: &Path,
+    before: SystemTime,
+    urls: impl Fn(&[u8]) -> Option<Vec<String>>,
+) -> (usize, u64) {
+    let mut gone = (0, 0);
+    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        return gone;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return gone;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str().filter(|n| is_json_key(n)) else {
+            continue;
+        };
+        // The metadata of an entry is the entry itself, not the target of a link.
+        let Ok(meta) = e.metadata() else { continue };
+        if !meta.is_file() || !meta.modified().is_ok_and(|t| t < before) {
+            continue;
+        }
+        let mut head = Vec::new();
+        let read = std::fs::File::open(e.path())
+            .and_then(|f| f.take(HEAD_LEN).read_to_end(&mut head))
+            .is_ok();
+        let dead = read && urls(&head).is_some_and(|live| live.iter().all(|u| key(u) != name));
+        if dead && std::fs::remove_file(e.path()).is_ok() {
+            gone.0 += 1;
+            gone.1 += meta.len();
+        }
+    }
+    gone
 }
 
 /// Make sure `body` is the kind of file that `url` names. This keeps an HTML
@@ -821,7 +878,7 @@ mod tests {
 
     /// A local server that answers one request with `body` and this HTTP status.
     fn serve_status(status: u16, body: &'static [u8]) -> String {
-        use std::io::{Read, Write};
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -1101,5 +1158,136 @@ mod tests {
                 "client error"
             ]
         );
+    }
+
+    // ---- The clean-up of dead files.
+
+    const LIVE: &str = "https://example.test/new/1.json";
+    const DEAD: &str = "https://example.test/old/1.json";
+
+    /// The live URL for a file that starts with "{", and `None` for any other file.
+    fn live_url(head: &[u8]) -> Option<Vec<String>> {
+        head.starts_with(b"{").then(|| vec![LIVE.to_string()])
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn soon() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn only_a_known_file_without_a_live_url_is_deleted() {
+        let folder = temp_base("dead");
+        std::fs::write(folder.join(key(LIVE)), "{}").unwrap();
+        std::fs::write(folder.join(key(DEAD)), "{\"a\":1}").unwrap();
+        let mut stay = vec![
+            key(LIVE),
+            // A kind that `urls` does not know, and an empty file.
+            key("https://example.test/list.json"),
+            key("https://example.test/empty.json"),
+            // Names that `key` does not give to a JSON file.
+            key("https://example.test/a.png"),
+            "0123456789ABCDEF.json".to_string(),
+            "0123456789abcdef.json.tmp".to_string(),
+            "settings.json".to_string(),
+        ];
+        std::fs::write(folder.join(&stay[1]), "[]").unwrap();
+        std::fs::write(folder.join(&stay[2]), "").unwrap();
+        for name in &stay[3..] {
+            std::fs::write(folder.join(name), "{}").unwrap();
+        }
+        // A folder with the name of a cache file, with a dead file in it.
+        let sub = "00000000000000aa.json".to_string();
+        std::fs::create_dir(folder.join(&sub)).unwrap();
+        std::fs::write(folder.join(&sub).join(key(DEAD)), "{}").unwrap();
+        stay.push(sub.clone());
+        stay.sort();
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (1, 7));
+        assert_eq!(names(&folder), stay);
+        assert_eq!(names(&folder.join(&sub)), [key(DEAD)]);
+        // The next run has nothing to do.
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (0, 0));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_file_that_is_newer_than_the_index_stays() {
+        // Another copy of Hexsight can have a newer index and write files of a version
+        // that this copy does not know yet.
+        let folder = temp_base("dead-new");
+        let before = SystemTime::now() - Duration::from_secs(60);
+        std::fs::write(folder.join(key(DEAD)), "{}").unwrap();
+        assert_eq!(cleanup_dead(&folder, before, live_url), (0, 0));
+        assert_eq!(names(&folder), [key(DEAD)]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_missing_folder_deletes_nothing() {
+        let base = temp_base("dead-none");
+        assert_eq!(cleanup_dead(&base.join("cache"), soon(), live_url), (0, 0));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_clean_up_follows_no_junction() {
+        let base = temp_base("dead-link");
+        let (outside, folder) = (base.join("outside"), base.join("cache"));
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(outside.join(key(DEAD)), "{}").unwrap();
+        // A junction in the cache folder with the name of a cache file, and a junction in
+        // the place of the cache folder. A junction needs no admin rights.
+        let (inner, whole) = (folder.join("00000000000000aa.json"), base.join("linked"));
+        for link in [&inner, &whole] {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (0, 0));
+        assert_eq!(cleanup_dead(&whole, soon(), live_url), (0, 0));
+        assert_eq!(names(&outside), [key(DEAD)]);
+        assert_eq!(names(&folder), ["00000000000000aa.json"]);
+        // `remove_dir` removes a junction and not its target.
+        std::fs::remove_dir(&inner).unwrap();
+        std::fs::remove_dir(&whole).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_dead_file_does_not_stop_the_clean_up() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = temp_base("dead-locked");
+        let others = [
+            "https://example.test/old/2.json",
+            "https://example.test/old/3.json",
+        ];
+        for url in [DEAD, others[0], others[1]] {
+            std::fs::write(folder.join(key(url)), "{}").unwrap();
+        }
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(folder.join(key(DEAD)))
+            .unwrap();
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (2, 4));
+        drop(lock);
+        // The next run gets it.
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (1, 2));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }
