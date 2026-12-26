@@ -9283,14 +9283,6 @@ mod tests {
         assert!(!passes_mouse(false, Phase::InGame, false));
     }
 
-    fn offer_of(ids: [i64; 3]) -> Offer {
-        Offer {
-            cards: cards(ids),
-            screen: 1,
-            geometry: None,
-        }
-    }
-
     #[test]
     fn the_card_stays_one_and_a_half_seconds_after_the_cards_go_away() {
         use std::time::{Duration, Instant};
@@ -9299,7 +9291,7 @@ mod tests {
         let ids = |o: Option<Offer>| o.map(|o| o.augment_ids());
         let mut held = None;
         // The cards show: the card shows them, and there is no hold.
-        let o = offer_of([1, 2, 3]);
+        let o = offer_on(1, [1, 2, 3]);
         assert_eq!(held_card(&mut held, Some(&o), at(0)).1, None);
         // The cards are gone at 100 ms: the last offer stays for 1.5 s.
         let (shown, left) = held_card(&mut held, None, at(100));
@@ -9324,10 +9316,10 @@ mod tests {
         let t0 = Instant::now();
         let at = |ms: u64| t0 + Duration::from_millis(ms);
         let mut held = None;
-        held_card(&mut held, Some(&offer_of([1, 2, 3])), at(0));
+        held_card(&mut held, Some(&offer_on(1, [1, 2, 3])), at(0));
         // A missed scan at 100 ms, and the cards are back at 800 ms with another set.
         assert!(held_card(&mut held, None, at(100)).0.is_some());
-        let (shown, left) = held_card(&mut held, Some(&offer_of([4, 5, 6])), at(800));
+        let (shown, left) = held_card(&mut held, Some(&offer_on(1, [4, 5, 6])), at(800));
         assert_eq!(
             (shown.map(|o| o.augment_ids()), left),
             (Some(vec![4, 5, 6]), None)
@@ -10458,44 +10450,31 @@ mod tests {
         // On the main page, Esc does nothing.
         assert!(!esc_goes_back(Page::Main, false, true));
         // The window follows it: a frame with Esc on the Settings page goes back, a frame without Esc stays.
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         window_texts(&mut app, &v, None);
         assert_eq!(app.page, Page::Settings);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let esc = key_event(egui::Key::Escape, true, false);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-            events: vec![esc],
-            ..Default::default()
+        let esc_frame = |app: &mut App| {
+            let ctx = egui::Context::default();
+            theme::setup(&ctx);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
+                events: vec![key_event(egui::Key::Escape, true, false)],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                app.window_ui(ui, &v);
+            })
+            .drop_without_applying_deltas();
         };
-        ctx.run_ui(input, |ui| {
-            app.window_ui(ui, &v);
-        })
-        .drop_without_applying_deltas();
+        esc_frame(&mut app);
         assert_eq!(app.page, Page::Main);
         // While a hotkey waits, the same frame leaves the page open and cancels the wait.
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         app.set_rebinding(Some(Hotkey::Overlay));
-        let esc = key_event(egui::Key::Escape, true, false);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-            events: vec![esc],
-            ..Default::default()
-        };
-        ctx.run_ui(input, |ui| {
-            app.window_ui(ui, &v);
-        })
-        .drop_without_applying_deltas();
+        esc_frame(&mut app);
         assert_eq!((app.page, app.rebinding), (Page::Settings, None));
     }
 
@@ -10772,27 +10751,19 @@ mod tests {
         );
         // The overlay uses them: the strip of a pick screen and the pill each paint one plate, and
         // one soft shadow under it. The shadow is a blurred shape that comes before the plate.
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
         for strip in [true, false] {
             let mut app = test_app(Settings::default(), Lang::En);
             let mut v = pick_view();
             if !strip {
                 v.offer = None;
             }
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(OVERLAY_WINDOW_W, 300.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.overlay_ui(ui, &v));
+            let shapes = paint_frames(vec2(OVERLAY_WINDOW_W, 300.0), 1, |ui| {
+                app.overlay_ui(ui, &v)
+            });
             // The strip paints plate and edge in one shape. The pill paints the fill and the edge one after the other.
-            let plates = rects_where(&out.shapes, |r| r.fill == overlay_fill(false));
-            let edges = rects_where(&out.shapes, |r| r.stroke == overlay_edge());
-            let all = shapes_in_order(&out.shapes);
-            out.drop_without_applying_deltas();
+            let plates = rects_where(&shapes, |r| r.fill == overlay_fill(false));
+            let edges = rects_where(&shapes, |r| r.stroke == overlay_edge());
+            let all = shapes_in_order(&shapes);
             assert_eq!(
                 (plates.len(), edges.len()),
                 (1, 1),
@@ -11170,17 +11141,10 @@ mod tests {
         };
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.trade_requests(ui, &v));
-            let texts = painted_text(&out.shapes);
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.trade_requests(ui, &v)
+            });
+            let texts = painted_text(&shapes);
             // The tier badge of each icon: yours is C, theirs has no stats (a dash).
             assert!(
                 texts.iter().any(|t| t == "C") && texts.iter().any(|t| t == "—"),
@@ -11191,11 +11155,11 @@ mod tests {
                 "{lang:?}: {texts:?}"
             );
             // The card: the surface color and a blue edge of 1.5 points. No orange, and no glow.
-            let frames = rects_where(&out.shapes, |r| {
+            let frames = rects_where(&shapes, |r| {
                 r.fill == SURFACE && r.stroke.color == BLUE && r.stroke.width == 1.5
             });
             assert_eq!(frames.len(), 1, "{lang:?}");
-            let old = rects_where(&out.shapes, |r| {
+            let old = rects_where(&shapes, |r| {
                 r.fill == Color32::from_rgba_unmultiplied(52, 40, 20, 235)
                     || [0.45, 0.5, 0.14, 0.06]
                         .iter()
@@ -11206,8 +11170,8 @@ mod tests {
                 "{lang:?}: the brown fill, the orange edge or the orange glow is back: {old:?}"
             );
             // Decline at the left and Accept at the right, with the same width, across the bottom of the card.
-            let decline = rects_where(&out.shapes, |r| r.fill == SURFACE_3.gamma_multiply(0.85));
-            let accept = rects_where(&out.shapes, |r| r.fill == GREEN.gamma_multiply(0.85));
+            let decline = rects_where(&shapes, |r| r.fill == SURFACE_3.gamma_multiply(0.85));
+            let accept = rects_where(&shapes, |r| r.fill == GREEN.gamma_multiply(0.85));
             assert_eq!((decline.len(), accept.len()), (1, 1), "{lang:?}");
             let (d, a) = (decline[0], accept[0]);
             assert!(
@@ -11225,7 +11189,6 @@ mod tests {
                 frames[0].contains_rect(d) && frames[0].contains_rect(a),
                 "{lang:?}"
             );
-            out.drop_without_applying_deltas();
         }
     }
 
@@ -11258,24 +11221,9 @@ mod tests {
             Key::CheckDataNo,
             Key::CheckDataWait,
         ];
-        // The card is 272 points wide with 12 points of room at each side. A text starts 24 points in.
-        let room = MAIN_W - 2.0 * MARGIN - 24.0 - 24.0;
-        let lines = |text: &str| {
-            let mut count = 0;
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                ..Default::default()
-            };
-            ctx.run_ui(input, |ui| {
-                count = ui
-                    .painter()
-                    .layout(text.to_string(), FontId::proportional(12.5), LABEL, room)
-                    .rows
-                    .len()
-            })
-            .drop_without_applying_deltas();
-            count
-        };
+        // The inside of a card is `CARD_INNER` points wide. A text starts 26 points in (`check_row`).
+        let room = CARD_INNER - 26.0;
+        let lines = |text: &str| label_rows(&ctx, text, FontId::proportional(12.5), room);
         for lang in [Lang::En, Lang::Tr] {
             for key in rows {
                 assert!(
@@ -11299,22 +11247,26 @@ mod tests {
         }
     }
 
-    /// The number of lines that a label takes in `room` points.
-    fn label_rows(ctx: &egui::Context, text: &str, font: FontId, room: f32) -> usize {
-        let mut rows = 0;
+    /// The number of lines and the width of a label that wraps in `room` points.
+    fn label_size(ctx: &egui::Context, text: &str, font: FontId, room: f32) -> (usize, f32) {
+        let mut size = (0, 0.0);
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
             ..Default::default()
         };
         ctx.run_ui(input, |ui| {
-            rows = ui
+            let g = ui
                 .painter()
-                .layout(text.to_string(), font.clone(), LABEL, room)
-                .rows
-                .len()
+                .layout(text.to_string(), font.clone(), LABEL, room);
+            size = (g.rows.len(), g.size().x);
         })
         .drop_without_applying_deltas();
-        rows
+        size
+    }
+
+    /// The number of lines that a label takes in `room` points.
+    fn label_rows(ctx: &egui::Context, text: &str, font: FontId, room: f32) -> usize {
+        label_size(ctx, text, font, room).0
     }
 
     #[test]
@@ -11398,23 +11350,8 @@ mod tests {
         let room = CARD_INNER;
         for lang in [Lang::En, Lang::Tr] {
             for key in [Key::AboutPortable, Key::AboutPortableFallback] {
-                let mut rows = 0;
-                let mut widest = 0.0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    let g = ui.painter().layout(
-                        lang.t(key).to_string(),
-                        FontId::proportional(11.5),
-                        LABEL_2,
-                        room,
-                    );
-                    rows = g.rows.len();
-                    widest = g.size().x;
-                })
-                .drop_without_applying_deltas();
+                let (rows, widest) =
+                    label_size(&ctx, lang.t(key), FontId::proportional(11.5), room);
                 assert!(rows <= 2, "{lang:?} {key:?}: {rows} lines in {room} points");
                 // The long path is one word. It must not stick out of the card.
                 assert!(widest <= room, "{lang:?} {key:?}: {widest:.1} points wide");
@@ -11521,16 +11458,7 @@ mod tests {
 
     /// An app with no thread and no window, for the tests that paint a view.
     fn test_app(settings: Settings, lang: Lang) -> App {
-        let (cmd, _) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
-        let (want, _) = std::sync::mpsc::channel();
-        let h = Handles {
-            shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
-            cmd,
-            icon,
-            want,
-        };
-        App::assemble(h, settings, None, lang, None)
+        test_app_rx(settings, lang).0
     }
 
     /// A pick screen with strong numbers: three cards, a top card, a pair with an earlier pick, and
@@ -11592,18 +11520,24 @@ mod tests {
         }
     }
 
+    /// The view of `pick_view` with no game and no offer.
+    fn idle_view() -> View {
+        View {
+            phase: Phase::Idle,
+            offer: None,
+            ..pick_view()
+        }
+    }
+
     /// Every text that a shape list paints.
     fn painted_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
-        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
-            match shape {
-                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
-        out
+        shapes_in_order(shapes)
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The texts of the pick card in the main window and of the overlay strip, for one setting and one language.
@@ -11620,19 +11554,12 @@ mod tests {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
                 ..Default::default()
             };
-            let out = ctx.run_ui(input, |ui| {
+            let out = ctx.run_ui(input.clone(), |ui| {
                 app.pick_card(ui, &v);
             });
             card = painted_text(&out.shapes);
             out.drop_without_applying_deltas();
-            let out = ctx.run_ui(
-                egui::RawInput {
-                    time: Some(i as f64 / 30.0),
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
-                    ..Default::default()
-                },
-                |ui| app.overlay_strip(ui, &v),
-            );
+            let out = ctx.run_ui(input, |ui| app.overlay_strip(ui, &v));
             strip = painted_text(&out.shapes);
             out.drop_without_applying_deltas();
         }
@@ -11822,16 +11749,7 @@ mod tests {
     fn many_games(n: i64, champions: i64) -> Arc<Vec<Game>> {
         let game = |i: i64| Game {
             id: n - i,
-            date: String::new(),
-            queue: 2400,
-            champion: 1 + i % champions,
-            augments: vec![1, 2],
-            win: i % 3 != 0,
-            kills: 5,
-            deaths: 4,
-            assists: 9,
-            secs: 1200,
-            report: None,
+            ..stat_game(0, 1 + i % champions, i % 3 != 0, &[1, 2])
         };
         Arc::new((0..n).map(game).collect())
     }
@@ -11845,11 +11763,9 @@ mod tests {
     fn the_settings_and_games_pages_never_make_the_window_cut_the_footer() {
         // 200 saved games over 40 champions: My games lists its most played champions.
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             sd: Some(window_data(40)),
             history: many_games(200, 40),
-            ..pick_view()
+            ..idle_view()
         };
         for lang in [Lang::En, Lang::Tr] {
             for page in [Page::Settings, Page::Games] {
@@ -12211,20 +12127,13 @@ mod tests {
         shapes: &[egui::epaint::ClippedShape],
         pick: impl Fn(&egui::epaint::RectShape) -> bool,
     ) -> Vec<Rect> {
-        fn walk(
-            shape: &egui::Shape,
-            pick: &dyn Fn(&egui::epaint::RectShape) -> bool,
-            out: &mut Vec<Rect>,
-        ) {
-            match shape {
-                egui::Shape::Rect(r) if pick(r) => out.push(r.rect),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, pick, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &pick, &mut out));
-        out
+        shapes_in_order(shapes)
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) if pick(r) => Some(r.rect),
+                _ => None,
+            })
+            .collect()
     }
 
     /// An app with a receiver for the calls it sends to the worker.
@@ -12295,17 +12204,10 @@ mod tests {
         ] {
             let line = lang.fmt(Key::BenchBestSwap, &[&"Lux (S)", &"Garen (C)"]);
             let app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.bench_card(ui, &v));
-            let texts = painted_text(&out.shapes);
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.bench_card(ui, &v)
+            });
+            let texts = painted_text(&shapes);
             assert!(texts.iter().any(|t| t == button), "{lang:?}: {texts:?}");
             assert!(
                 !texts
@@ -12321,19 +12223,19 @@ mod tests {
                 );
             }
             // The icons (grey tiles: the test has no image) in the order of the bench in the game: Teemo first, Lux (S) last.
-            let icons = rects_where(&out.shapes, |r| {
+            let icons = rects_where(&shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - BENCH_ICON).abs() < 0.01
             });
             assert_eq!(icons.len(), 6, "{lang:?}: {icons:?}");
             // The glow is around one icon, Lux. Its first ring has the color at 0.6 and sits 1 point out.
-            let first = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(0.6));
+            let first = rects_where(&shapes, |r| r.stroke.color == GREEN.gamma_multiply(0.6));
             assert_eq!(first.len(), 1, "{lang:?}: {first:?}");
             assert!(
                 (first[0].shrink(1.0).min - icons[5].min).length() < 0.01,
                 "{lang:?}: {first:?} {icons:?}"
             );
             // The button is as wide as the card and 32 points high, with the green fill at 0.18.
-            let buttons = rects_where(&out.shapes, |r| {
+            let buttons = rects_where(&shapes, |r| {
                 r.fill == GREEN.gamma_multiply(SWAP_BUTTON_REST)
             });
             assert_eq!(buttons.len(), 1, "{lang:?}: {buttons:?}");
@@ -12357,7 +12259,6 @@ mod tests {
                 (icons[4].right() - icons[0].left() - CARD_INNER).abs() < 0.01,
                 "{lang:?}: {icons:?}"
             );
-            out.drop_without_applying_deltas();
         }
     }
 
@@ -12472,17 +12373,10 @@ mod tests {
         let v = team_view(TradeState::Busy);
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.team_card(ui, &v));
-            let texts = painted_text(&out.shapes);
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.team_card(ui, &v)
+            });
+            let texts = painted_text(&shapes);
             assert!(
                 texts.iter().any(|t| *t == lang.upper(lang.t(Key::SecTeam))),
                 "{lang:?}: {texts:?}"
@@ -12494,21 +12388,20 @@ mod tests {
                     "{lang:?} {tier}: {texts:?}"
                 );
             }
-            let icons = rects_where(&out.shapes, |r| {
+            let icons = rects_where(&shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - BENCH_ICON).abs() < 0.01
             });
             assert_eq!(icons.len(), 4, "{lang:?}");
             assert!(icons.iter().all(|r| r.top() == icons[0].top()), "one row");
             // Lux, who can be asked, is bright. Jinx (asked), Sion (busy) and Galio (no trade) are dim.
-            let dim = rects_where(&out.shapes, |r| r.fill == MATE_DIM);
+            let dim = rects_where(&shapes, |r| r.fill == MATE_DIM);
             assert_eq!(dim, icons[1..].to_vec(), "{lang:?}");
             // The clock sits only on Jinx.
-            let clocks = circles_where(&out.shapes, |c| {
+            let clocks = circles_where(&shapes, |c| {
                 c.radius == MATE_CLOCK_R && c.stroke.width == MATE_CLOCK_LINE
             });
             assert_eq!(clocks.len(), 1, "{lang:?}: {clocks:?}");
             assert!((clocks[0].center - icons[1].center()).length() < 0.01);
-            out.drop_without_applying_deltas();
         }
         // Without teammates there is no strip.
         let mut empty = team_view(TradeState::Busy);
@@ -12576,25 +12469,17 @@ mod tests {
             "a frame sent a call without a click"
         );
         // A press and a release on the button ask for the swap to Lux (champion 2), once.
-        let button = egui::PointerButton::Primary;
-        frame(
-            3,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        frame(
-            4,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
+        for (i, pressed) in [(3, true), (4, false)] {
+            frame(
+                i,
+                vec![egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            );
+        }
         assert!(matches!(sent.try_recv(), Ok(Cmd::BenchSwap(2))));
         assert!(sent.try_recv().is_err());
         // Without a better champion on the bench there is no button.
@@ -12918,7 +12803,7 @@ mod tests {
         assert!(
             !after
                 .iter()
-                .any(|t| t == "PICK YOUR CHAMPION" || t == lang_text(Key::ChooseNote)),
+                .any(|t| t == "PICK YOUR CHAMPION" || t == Lang::En.t(Key::ChooseNote)),
             "{after:?}"
         );
         assert!(
@@ -12927,15 +12812,10 @@ mod tests {
         );
         // The sets are in the shop: the note sits at the right of the header "BUILD".
         assert!(
-            after.iter().any(|t| t == lang_text(Key::ShopReady))
+            after.iter().any(|t| t == Lang::En.t(Key::ShopReady))
                 && after.iter().any(|t| *t == glyph::CHECK.to_string()),
             "{after:?}"
         );
-    }
-
-    /// The English text of a key.
-    fn lang_text(key: Key) -> &'static str {
-        Lang::En.t(key)
     }
 
     #[test]
@@ -12996,28 +12876,8 @@ mod tests {
             }
             let w = text_width(&ctx, lang.t(Key::NoData), FontId::proportional(11.0));
             assert!(w <= col, "{lang:?}: {w:.1} of {col:.1}");
-            // The note and the empty line wrap to a few lines in the card.
-            let rows = |text: &str| {
-                let mut n = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    n = ui
-                        .painter()
-                        .layout(
-                            text.to_string(),
-                            FontId::proportional(12.0),
-                            LABEL_2,
-                            CARD_INNER,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
-                n
-            };
+            // The empty line wraps to a few lines in the card. The note is the tooltip of the card.
+            let rows = |text: &str| label_rows(&ctx, text, FontId::proportional(12.0), CARD_INNER);
             assert!(
                 rows(lang.t(Key::ChooseNote)) <= 2 && rows(lang.t(Key::ChooseEmpty)) <= 2,
                 "{lang:?}"
@@ -13138,23 +12998,7 @@ mod tests {
 
     /// Every text that a window page paints, after some frames. `scroll` is the offset of a long page.
     fn window_texts(app: &mut App, v: &View, scroll: Option<f32>) -> Vec<String> {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        app.debug_scroll = scroll;
-        let mut texts = Vec::new();
-        for i in 0..6 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, v);
-            });
-            texts = painted_text(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        texts
+        painted_text(&window_frame(app, v, scroll))
     }
 
     /// The texts on screen while the pointer rests on the row of `label` in the Settings page: the
@@ -13241,16 +13085,7 @@ mod tests {
 
     #[test]
     fn the_fix_is_sent_only_by_a_click_and_once() {
-        let (cmd, sent) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
-        let (want, _) = std::sync::mpsc::channel();
-        let h = Handles {
-            shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
-            cmd,
-            icon,
-            want,
-        };
-        let mut app = App::assemble(h, Settings::default(), None, Lang::En, None);
+        let (mut app, sent) = test_app_rx(Settings::default(), Lang::En);
         let v = View {
             phase: Phase::Lobby,
             offer: None,
@@ -13315,14 +13150,12 @@ mod tests {
             );
             // The Settings page shows it with the card reading rows.
             let v = View {
-                phase: Phase::Idle,
-                offer: None,
                 window_mode: Some(0),
                 read: ReadView {
                     window_mode: Some(0),
                     ..ReadView::default()
                 },
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -13367,11 +13200,9 @@ mod tests {
             let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
             // A black capture: the hint shows on both pages, and there is no Fix button (League is not in Fullscreen).
             let black = View {
-                phase: Phase::Idle,
-                offer: None,
                 capture: CaptureHealth::Black,
                 window_mode: Some(2),
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -13472,24 +13303,7 @@ mod tests {
                     !text.contains("game.cfg") && !text.contains("LCU") && !text.contains("{0}"),
                     "{lang:?} {key:?}"
                 );
-                let mut rows = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    rows = ui
-                        .painter()
-                        .layout(
-                            text.to_string(),
-                            FontId::new(12.5, semibold()),
-                            LABEL,
-                            MAIN_W - 56.0,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
+                let rows = label_rows(&ctx, text, FontId::new(12.5, semibold()), MAIN_W - 56.0);
                 assert!(rows <= 4, "{lang:?} {key:?}: {rows} lines");
             }
         }
@@ -13569,11 +13383,7 @@ mod tests {
     #[test]
     fn the_settings_page_has_the_panel_switch_the_update_switch_and_the_feedback_button() {
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                ..pick_view()
-            };
+            let v = idle_view();
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
             let top = window_texts(&mut app, &v, None);
@@ -13616,11 +13426,7 @@ mod tests {
     fn the_settings_page_has_no_switch_that_does_nothing() {
         // "Hide win rates" hid nothing since the item sets lost their rates. No switch, no note, no feedback line.
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                ..pick_view()
-            };
+            let v = idle_view();
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
             let all = [
@@ -13654,30 +13460,10 @@ mod tests {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         for lang in [Lang::En, Lang::Tr] {
-            let rows = |text: &str, size: f32| {
-                let mut rows = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    rows = ui
-                        .painter()
-                        .layout(
-                            text.to_string(),
-                            FontId::proportional(size),
-                            LABEL_2,
-                            CARD_INNER,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
-                rows
-            };
-            // The caption in the About fold wraps inside the card. The note stays short.
-            assert!(rows(lang.t(Key::SetUpdateCheckNote), 11.5) <= 3, "{lang:?}");
-            assert!(rows(lang.t(Key::SendFeedbackNote), 11.5) <= 4, "{lang:?}");
+            // The caption in the About fold wraps inside the card.
+            let note = lang.t(Key::SetUpdateCheckNote);
+            let rows = label_rows(&ctx, note, FontId::proportional(11.5), CARD_INNER);
+            assert!(rows <= 3, "{lang:?}: {rows} lines");
             // A tip is a tooltip inside the window (the page width, and 8 points of padding on both
             // sides). It stays short, so it does not cover the page.
             let tip_room = MAIN_W - 2.0 * MARGIN - 16.0;
@@ -13688,25 +13474,9 @@ mod tests {
                 Key::SetUpdateCheckNote,
                 Key::SetItemSetsTip,
                 Key::SetAutostartTip,
+                Key::SendFeedbackNote,
             ] {
-                let mut lines = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    lines = ui
-                        .painter()
-                        .layout(
-                            lang.t(key).to_string(),
-                            FontId::proportional(13.0),
-                            LABEL,
-                            tip_room,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
+                let lines = label_rows(&ctx, lang.t(key), FontId::proportional(13.0), tip_room);
                 assert!(lines <= 6, "{lang:?} {key:?}: {lines} lines");
             }
             // The link line in About fits on one line with a long tag.
@@ -13772,18 +13542,7 @@ mod tests {
                 offer: None,
                 ..pick_view()
             };
-            let paint = |v: &View| {
-                let ctx = egui::Context::default();
-                theme::setup(&ctx);
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
-                    ..Default::default()
-                };
-                let out = ctx.run_ui(input, |ui| app.spells_card(ui, v));
-                let texts = painted_text(&out.shapes);
-                out.drop_without_applying_deltas();
-                texts
-            };
+            let paint = |v: &View| part_texts(&app, |app, ui| app.spells_card(ui, v));
             let texts = paint(&v);
             assert!(
                 texts.iter().any(|t| t == lang.t(Key::SpellsLabel)),
@@ -14021,6 +13780,28 @@ mod tests {
             gold: Some(1000),
             ..pick_view()
         }
+    }
+
+    /// The shapes of the last of `n` frames, 0.1 seconds apart, on a screen of `size` points.
+    fn paint_frames(
+        size: Vec2,
+        n: usize,
+        mut add: impl FnMut(&mut Ui),
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let ctx = egui::Context::default();
+        theme::setup(&ctx);
+        let mut shapes = Vec::new();
+        for i in 0..n {
+            let input = egui::RawInput {
+                time: Some(i as f64 / 10.0),
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), size)),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, &mut add);
+            shapes = std::mem::take(&mut out.shapes);
+            out.drop_without_applying_deltas();
+        }
+        shapes
     }
 
     /// The texts that a part of the window paints, after some frames.
@@ -16512,11 +16293,7 @@ mod tests {
 
     #[test]
     fn the_suggestion_settings_show_in_the_settings_page_in_both_languages() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -16760,10 +16537,8 @@ mod tests {
         let mut stats = crate::data::Stats::of_champions(Default::default());
         stats.patch = "16.21".into();
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             stats: Some(Arc::new(stats)),
-            ..pick_view()
+            ..idle_view()
         };
         for (lang, left) in [(Lang::En, "Patch 16.21"), (Lang::Tr, "16.21 yaması")] {
             let mut app = test_app(Settings::default(), lang);
@@ -16832,10 +16607,8 @@ mod tests {
             .with_data_path("data/16.22-20261025-56d26ac2ef6f");
         stats.patch = "16.22".into();
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             stats: Some(Arc::new(stats)),
-            ..pick_view()
+            ..idle_view()
         };
         for (lang, left) in [
             (Lang::En, "Patch 16.22 · Data: Oct 25"),
@@ -16891,21 +16664,12 @@ mod tests {
             capture: CaptureHealth::Black,
             ..waiting_view(Some(game_advice()))
         };
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(
-                pos2(0.0, 0.0),
-                vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-            )),
-            ..Default::default()
-        };
-        let mut out = ctx.run_ui(input, |ui| app.next_pick_card(ui, &v));
-        let discs = circles_where(&out.shapes, |c| c.radius == 3.0);
-        let texts = painted_boxes(&out.shapes);
-        let card = rects_where(&out.shapes, |r| r.fill == SURFACE);
-        out.shapes.clear();
-        out.drop_without_applying_deltas();
+        let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+            app.next_pick_card(ui, &v)
+        });
+        let discs = circles_where(&shapes, |c| c.radius == 3.0);
+        let texts = painted_boxes(&shapes);
+        let card = rects_where(&shapes, |r| r.fill == SURFACE);
         // The level is 7 and one pick screen is done: the next pick is at level 7 (the second dot).
         assert_eq!(
             discs.iter().map(|c| c.fill).collect::<Vec<_>>(),
@@ -16931,21 +16695,13 @@ mod tests {
 
     #[test]
     fn a_header_note_sits_at_the_right_end_of_the_header_line() {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(272.0, 200.0))),
-            ..Default::default()
-        };
         let shop = format!("{} In shop", glyph::CHECK);
-        let mut out = ctx.run_ui(input, |ui| {
+        let shapes = paint_frames(vec2(272.0, 200.0), 1, |ui| {
             section_note(ui, "BUILD", Some((shop.as_str(), GREEN)));
             section_note(ui, "NEXT ITEMS", Some(("AP build", LABEL_3)));
             section_note(ui, "AUGMENTS", None);
         });
-        let boxes = painted_boxes(&out.shapes);
-        out.shapes.clear();
-        out.drop_without_applying_deltas();
+        let boxes = painted_boxes(&shapes);
         let find = |t: &str| {
             boxes
                 .iter()
@@ -17003,23 +16759,14 @@ mod tests {
         };
         for lang in [Lang::En, Lang::Tr] {
             let app = test_app(Settings::default(), lang);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(MAIN_W - 2.0 * MARGIN, 600.0),
-                )),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| app.build_card(ui, &v));
-            let boxes = painted_boxes(&out.shapes);
-            let icons = rects_where(&out.shapes, |r| {
+            let shapes = paint_frames(vec2(MAIN_W - 2.0 * MARGIN, 600.0), 1, |ui| {
+                app.build_card(ui, &v)
+            });
+            let boxes = painted_boxes(&shapes);
+            let icons = rects_where(&shapes, |r| {
                 r.fill == SURFACE_2 && (r.rect.width() - 26.0).abs() < 0.01
             });
-            let pills = rects_where(&out.shapes, |r| r.fill == LABEL_2.gamma_multiply(0.16));
-            out.shapes.clear();
-            out.drop_without_applying_deltas();
+            let pills = rects_where(&shapes, |r| r.fill == LABEL_2.gamma_multiply(0.16));
             // The styles are plain text, no pill, and no check mark.
             assert!(pills.is_empty(), "{lang:?}: {pills:?}");
             assert!(
@@ -17424,12 +17171,10 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             // 30 games: the newest ten are L W W L W W L W W L (6 wins, 4 losses), so 20 wins in all (67 %).
             let v = View {
-                phase: Phase::Idle,
-                offer: None,
                 sd: Some(sd.clone()),
                 stats: Some(select_stats()),
                 history: many_games(30, 12),
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Games;
@@ -17712,15 +17457,9 @@ mod tests {
             Game {
                 id: n - i,
                 date,
-                queue: 2400,
-                champion: 1 + i % 40,
-                augments,
-                win: i % 3 != 0,
                 kills: i as u32,
-                deaths: 4,
-                assists: 9,
                 secs: if i == 3 { 0 } else { 1200 },
-                report: None,
+                ..stat_game(0, 1 + i % 40, i % 3 != 0, &augments)
             }
         };
         Arc::new((0..n).map(game).collect())
@@ -18335,11 +18074,9 @@ mod tests {
     /// The My games page of a history, with the data of `window_data` and the clock of `dated_games`.
     fn stats_app(lang: Lang, history: Arc<Vec<Game>>) -> (App, View) {
         let v = View {
-            phase: Phase::Idle,
-            offer: None,
             sd: Some(window_data(40)),
             history,
-            ..pick_view()
+            ..idle_view()
         };
         let mut app = test_app(Settings::default(), lang);
         app.page = Page::Games;
@@ -18824,11 +18561,7 @@ mod tests {
 
     #[test]
     fn the_settings_page_holds_the_overlay_rows_and_the_way_to_quit() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -18920,11 +18653,7 @@ mod tests {
 
     #[test]
     fn the_about_fold_holds_the_privacy_text_and_the_riot_disclaimer() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         for lang in [Lang::En, Lang::Tr] {
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -18973,11 +18702,9 @@ mod tests {
     fn an_orange_note_and_the_update_link_stay_outside_the_about_fold() {
         for lang in [Lang::En, Lang::Tr] {
             let v = View {
-                phase: Phase::Idle,
-                offer: None,
                 update: Some("v9.9.9".into()),
                 note: Some(Key::OcrUnavailable),
-                ..pick_view()
+                ..idle_view()
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
@@ -18994,11 +18721,7 @@ mod tests {
 
     #[test]
     fn a_click_on_a_keycap_waits_for_a_key_and_a_second_click_cancels() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         let ctx = egui::Context::default();
@@ -19073,11 +18796,7 @@ mod tests {
 
     #[test]
     fn the_reset_button_in_the_move_row_puts_the_overlay_back() {
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            ..pick_view()
-        };
+        let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         app.settings.overlay_pos = Some([100.0, 100.0]);
