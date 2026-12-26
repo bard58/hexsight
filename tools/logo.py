@@ -14,8 +14,9 @@ become transparent too: use a transparent PNG for such a logo.
     --preview FILE  also write a sheet with all sizes on dark and light backgrounds
 
 Writes to the output folder:
-    icon-16.png ... icon-256.png  the app icon at 7 sizes. The exe also uses icon-64.png
-                                  for the window icon.
+    icon-64.png, icon-128.png, icon-256.png
+                                  the app icon. The exe also uses icon-64.png for the
+                                  window icon.
     icon.ico                      the 7 sizes in one file (Explorer, taskbar, Start menu)
 
 The script does not write logo-mark.png (the mark in the title bar and the overlay),
@@ -27,6 +28,7 @@ Then build again: cargo build --release
 Needs Pillow and numpy (pip install pillow numpy).
 """
 import argparse
+import io
 import struct
 import sys
 from pathlib import Path
@@ -35,6 +37,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 SIZES = [16, 24, 32, 48, 64, 128, 256]
+PNG_SIZES = [64, 128, 256]  # the sizes that also get a PNG file
 SMALL_UP_TO = 24  # the --small logo is used up to this size
 
 NOISE = 8  # a pixel this close to the background color is background (JPEG and WebP noise)
@@ -175,13 +178,15 @@ def main():
     tiles, pngs = {}, []
     for size in SIZES:
         tile = render(small if size <= SMALL_UP_TO else master, size)
-        path = args.out / f"icon-{size}.png"
-        tile.save(path, optimize=True)
+        png = io.BytesIO()
+        tile.save(png, "PNG", optimize=True)
+        if size in PNG_SIZES:
+            (args.out / f"icon-{size}.png").write_bytes(png.getvalue())
         tiles[size] = tile
-        pngs.append((size, path.read_bytes()))
+        pngs.append((size, png.getvalue()))
     pack_ico(pngs, args.out / "icon.ico")
     social(master, args.out / "social-preview.png")
-    print(f"wrote icon-16.png ... icon-256.png, icon.ico and social-preview.png to {args.out}")
+    print(f"wrote icon-64.png, icon-128.png, icon-256.png, icon.ico and social-preview.png to {args.out}")
     if args.preview:
         preview(tiles, args.preview)
         print(f"wrote {args.preview}")

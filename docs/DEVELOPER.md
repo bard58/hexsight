@@ -604,13 +604,13 @@ The release profile builds a small exe: `opt-level = "s"`, `lto = true`, `codege
 
 The script `build.rs` adds `assets\icon.ico`, the product name, and the file description to the exe with the `winresource` crate. If this step fails, the build still works and Cargo prints a warning. The compiler also includes two PNG files in the exe: `assets\icon-64.png` is the window icon, and `assets\logo-mark.png` (the logo mark for dark backgrounds, 64 px) is the app mark in the title bar and the overlay.
 
-The icon files come from a drawn logo set. `icon.ico` has 17 sizes from 16 to 256 px, and the small sizes are drawn on their own (at 32 px and less, the center of the star is filled). `icon-16.png` to `icon-256.png` are frames of `icon.ico`, and `docs\icon.png` (the project page) is a copy of `icon-128.png`. The SVG files, the light variants and the palette are in `assets\brand` (see `assets\brand\README.md`). To write the PNG frames again from the ico (needs Python with Pillow):
+The icon files come from a drawn logo set. `icon.ico` has 17 sizes from 16 to 256 px, and the small sizes are drawn on their own (at 32 px and less, the center of the star is filled). `icon-64.png`, `icon-128.png` and `icon-256.png` are frames of `icon.ico`, and `docs\icon.png` (the project page) is a copy of `icon-128.png`. The SVG files, the light variants and the palette are in `assets\brand` (see `assets\brand\README.md`). To write the PNG frames again from the ico (needs Python with Pillow):
 
 ```powershell
-py -3 -c "from PIL import Image; im=Image.open('assets/icon.ico'); [(setattr(im,'size',(s,s)), im.copy().save(f'assets/icon-{s}.png')) for s in (16,24,32,48,64,128,256)]"
+py -3 -c "from PIL import Image; im=Image.open('assets/icon.ico'); [(setattr(im,'size',(s,s)), im.copy().save(f'assets/icon-{s}.png')) for s in (64,128,256)]"
 ```
 
-`tools\logo.py` makes all icon files from one logo image (needs Python with Pillow and numpy). It writes `icon-16.png` to `icon-256.png`, `icon.ico`, and `social-preview.png` (the GitHub repository card) to `assets`. It scales one image to every size, so it replaces the drawn small sizes of the current icon: use it only for a new logo. The options: `--small` gives a simpler logo for 16 and 24 px, `--keep-bg` keeps the background, and `--preview` writes a sheet with all sizes on dark and light backgrounds.
+`tools\logo.py` makes all icon files from one logo image (needs Python with Pillow and numpy). It writes `icon-64.png`, `icon-128.png`, `icon-256.png`, `icon.ico` (7 sizes from 16 to 256 px), and `social-preview.png` (the GitHub repository card) to `assets`. It scales one image to every size, so it replaces the drawn small sizes of the current icon: use it only for a new logo. The options: `--small` gives a simpler logo for 16 and 24 px, `--keep-bg` keeps the background, and `--preview` writes a sheet with all sizes on dark and light backgrounds.
 
 ```powershell
 py -3 tools\logo.py logo.png --preview logo-preview.png
