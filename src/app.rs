@@ -3711,8 +3711,7 @@ impl App {
             })
         };
         if let Some(h) = hwnd {
-            // No glass: the extended frame of the acrylic backdrop let the caption buttons of Windows show through.
-            crate::win::style_window(h, false);
+            crate::win::style_window(h);
         }
         let keys = Keys {
             overlay: settings.overlay_key,
@@ -3905,12 +3904,11 @@ impl App {
         let on = self.mode.is_overlay();
         self.overlay_size = None;
         self.held_offer = None;
-        // No acrylic blur, in the overlay or in the main window (see `Settings::glass`).
-        // The overlay is also hidden from screen captures, unless the user
+        // The overlay is hidden from screen captures, unless the user
         // wants it in recordings. Then the card reader skips its text.
         // It shows without taking the game focus.
         if let Some(h) = self.hwnd {
-            crate::win::style_window(h, false);
+            crate::win::style_window(h);
             crate::win::exclude_from_capture(h, on && !self.settings.overlay_in_captures);
             if on {
                 crate::win::show_no_activate(h);
@@ -4712,15 +4710,9 @@ impl App {
     fn window_ui(&mut self, ui: &mut Ui, v: &View) -> f32 {
         let ctx = ui.ctx().clone();
         let full = ui.max_rect();
-        // The main window never uses glass (see `Settings::glass`): the extended frame of the
+        // The main window never uses glass: the extended frame of the
         // acrylic backdrop let the caption buttons of Windows show through the title bar.
-        let glass = false;
-        let bg = if glass {
-            Color32::from_rgba_unmultiplied(16, 16, 18, 222)
-        } else {
-            BG
-        };
-        ui.painter().rect_filled(full, CornerRadius::same(8), bg);
+        ui.painter().rect_filled(full, CornerRadius::same(8), BG);
         // Esc is the way back from Settings and My games. While a hotkey waits for a key,
         // Esc cancels the wait instead (`settings_ui`).
         if esc_goes_back(

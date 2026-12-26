@@ -109,13 +109,9 @@ pub fn window_rect(hwnd: isize) -> Option<[i32; 4]> {
     ok.then_some([r.left, r.top, r.right, r.bottom])
 }
 
-/// First Windows build with the acrylic backdrop for normal windows
-/// (`DWMWA_SYSTEMBACKDROP_TYPE`): Windows 11 22H2.
-const GLASS_BUILD: u32 = 22621;
-
 /// Windows build number, for example 26200. 0 when the registry has none.
 /// Test hook: HEXSIGHT_WINDOWS_BUILD=<number> acts as another build, for example
-/// 19045 to see the screens of Windows 10.
+/// 19045 (Windows 10) in the crash line and the feedback text.
 pub fn windows_build() -> u32 {
     use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
     if let Some(build) = std::env::var("HEXSIGHT_WINDOWS_BUILD")
@@ -155,26 +151,10 @@ fn parse_build(text: &[u16]) -> u32 {
         .unwrap_or(0)
 }
 
-/// True when a Windows with this build number has the acrylic backdrop.
-fn build_has_glass(build: u32) -> bool {
-    build >= GLASS_BUILD
-}
-
-/// True when this Windows can show the acrylic backdrop. On older builds
-/// (Windows 10) the extended frame would show through the see-through fill,
-/// so Hexsight keeps the glass off there.
-pub fn glass_supported() -> bool {
-    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SUPPORTED.get_or_init(|| build_has_glass(windows_build()))
-}
-
-/// Windows 11 window look: dark frame, round corners, and an acrylic
-/// backdrop behind the transparent client area. `glass` counts only when
-/// this Windows supports it (see `glass_supported`).
-pub fn style_window(hwnd: isize, glass: bool) {
+/// Windows 11 window look: dark frame and round corners.
+pub fn style_window(hwnd: isize) {
     use windows_sys::Win32::Graphics::Dwm::*;
     use windows_sys::Win32::UI::Controls::MARGINS;
-    let glass = glass && glass_supported();
     let hwnd = hwnd as windows_sys::Win32::Foundation::HWND;
     let set = |attr: i32, v: u32| unsafe {
         DwmSetWindowAttribute(hwnd, attr as _, (&v as *const u32).cast(), 4);
@@ -182,25 +162,17 @@ pub fn style_window(hwnd: isize, glass: bool) {
     set(DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
     set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND as u32);
     set(DWMWA_BORDER_COLOR, 0x0033_3333);
-    // Glass off (also used in overlay mode): no backdrop, no extended frame.
-    let m = if glass { -1 } else { 0 };
+    // No backdrop, no extended frame.
     let margins = MARGINS {
-        cxLeftWidth: m,
-        cxRightWidth: m,
-        cyTopHeight: m,
-        cyBottomHeight: m,
+        cxLeftWidth: 0,
+        cxRightWidth: 0,
+        cyTopHeight: 0,
+        cyBottomHeight: 0,
     };
     unsafe {
         DwmExtendFrameIntoClientArea(hwnd, &margins);
     }
-    set(
-        DWMWA_SYSTEMBACKDROP_TYPE,
-        if glass {
-            DWMSBT_TRANSIENTWINDOW
-        } else {
-            DWMSBT_NONE
-        } as u32,
-    );
+    set(DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE as u32);
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -633,16 +605,6 @@ mod tests {
         assert_eq!(parse_build(&wide("22621")), 22621);
         assert_eq!(parse_build(&[]), 0);
         assert_eq!(parse_build(&utf16("abc")), 0);
-    }
-
-    #[test]
-    fn glass_starts_at_windows_11_22h2() {
-        // Windows 10 22H2 and Windows 11 21H2 have no system backdrop type.
-        assert!(!build_has_glass(19045));
-        assert!(!build_has_glass(22000));
-        assert!(!build_has_glass(22620));
-        assert!(build_has_glass(22621));
-        assert!(build_has_glass(26200));
     }
 
     #[test]

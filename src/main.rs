@@ -184,7 +184,7 @@ fn main() -> eframe::Result {
         }
     }
     // Frameless and transparent: the app draws its own title bar, and
-    // Windows 11 adds round corners and the acrylic backdrop.
+    // Windows 11 adds round corners.
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Hexsight")
         .with_inner_size([app::MAIN_W, 380.0])

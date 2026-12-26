@@ -52,7 +52,7 @@ Hexsight gives unused memory pages back to Windows two times: 20 seconds after t
 
 ### Requirements
 
-- Windows. The round corners need Windows 11. The glass background needs Windows 11 22H2 (build 22621). Older Windows versions ignore them. On such a version, the glass switch on the Settings page is off and dim.
+- Windows. The round corners need Windows 11. Older Windows versions ignore them.
 - League of Legends and the League Client on the same PC.
 - Windows OCR for card reading. It is part of Windows and needs no extra download.
 - An internet connection. Hexsight downloads its data from the sites in section 5.
@@ -185,7 +185,6 @@ Some settings have no switch on the page. Edit them in `settings.json` while Hex
 | `overlay_in_captures` | false | False hides the overlay from screen captures. True shows it, and the card reader skips the text of the overlay (section 3). The switch "Hide the panel from recordings and screenshots" in the group Overlay sets it (the switch is on when this is false). It works from the next time the overlay opens |
 | `min_games` | 300 | Rows with fewer games show dim, and a card needs this many games to count for the top tier |
 | `scan_always` | false | Reads the cards all game long, not only when a pick is likely (more CPU) |
-| `glass` | true | Shows the acrylic backdrop behind the window. It needs Windows 11 22H2 (build 22621) |
 | `show_on_champ_select` | true | Restores a minimized window when champ select starts |
 
 Hexsight has no setting for augment win rates. It shows none, and it shows no number that comes from one (section 6). An older `settings.json` can still hold the key `augment_rates`. Hexsight ignores it. The three marks have the keys `top_highlight`, `pair_hints`, and `fit_marks`. All are true by default (the owner's decision), and each has its own switch in the group Card marks. A file that sets one to false keeps it off. The two suggestion switches have the keys `suggest_items` and `suggest_context`. Both are true by default. `suggest_items`, `suggest_context`, and `fit_marks` need the player list: when all three are off, Hexsight does not read it. An older `settings.json` has none of these keys, and it loads with these defaults. The old key `tiers_only` ("Hide win rates") has no switch and no effect any more, because Hexsight shows no augment win rate and the item sets carry no rate. Hexsight keeps the key so that an old file loads and saves as it was.
@@ -259,7 +258,7 @@ A letter or a digit also works. The hotkey then fires each time you press that k
 
 ### The overlay
 
-The overlay is a small window that stays on top of the game and lets mouse clicks pass through. It has no glass backdrop. It opens when a Mayhem game starts, if the setting is on. Press F8 to show or hide it. The window fits its content, so it covers as little of the game as it can.
+The overlay is a small window that stays on top of the game and lets mouse clicks pass through. It opens when a Mayhem game starts, if the setting is on. Press F8 to show or hide it. The window fits its content, so it covers as little of the game as it can.
 
 The overlay has three forms:
 
@@ -701,7 +700,7 @@ These environment variables change how Hexsight starts. They work with a locked 
 - `HEXSIGHT_SAVE_SCAN`: a number of seconds. At this time after the start, Hexsight acts as if you pressed "Save the last scan".
 - `HEXSIGHT_SCAN_IMAGE`: the path of a PNG file. The card reader reads this image in place of the screen, with the same crop. A game window counts as found. Use it with the mock phase InProgress and a pick screen from `tools\fake_pick.ps1`. The scan, the card, and the Settings numbers then work without a game.
 - `HEXSIGHT_OCR_MAX_SIDE`: a number of pixels. Hexsight uses it as the size limit of the OCR engine. With a small number you can test the halving of large images. The test PC has a limit of 10000 pixels.
-- `HEXSIGHT_WINDOWS_BUILD`: a Windows build number. Hexsight uses it in place of the real build. With 19045 (Windows 10) the glass is off and the glass switch is dim.
+- `HEXSIGHT_WINDOWS_BUILD`: a Windows build number. Hexsight uses it in place of the real build in the crash line and the feedback text.
 
 The script `tools\mock\make_history.mjs` writes a fake `history.json` with many games, so the My games page has many rows. It needs the data folder of a test run as its first argument. It refuses the real folder `%LOCALAPPDATA%\Hexsight`, so your own history stays clean.
 
