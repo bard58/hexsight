@@ -2,9 +2,6 @@
 //!
 //! The source is the kill deltas of `playerlist` only. Names never enter this module: the roster
 //! holds none.
-//!
-//! Owner: package B (the engine). The worker keeps one `Tracker` in `Shared`, calls `observe` on
-//! each new roster, and passes `killer` and `recap` into `Input`.
 
 use super::Roster;
 use std::time::{Duration, Instant};
@@ -134,7 +131,7 @@ impl Tracker {
         if let Some(one) = self.current.as_ref().map(|c| c.killer) {
             return Some(Killer {
                 champion: one,
-                times: self.count(one).max(1),
+                times: self.count(one),
             });
         }
         self.killed_by

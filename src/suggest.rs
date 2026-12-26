@@ -19,8 +19,7 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
-// The child modules. Each one has an owner package and holds its hooks of `rank` and `advise`.
-// `rank` stays here and calls them; the children read the private items of this module.
+// `rank` and `advise` call hooks in the child modules, which read the private items of this module.
 pub mod kiwi_cards;
 pub mod kiwi_champs;
 pub mod kiwi_coach;
@@ -33,6 +32,7 @@ pub mod stats;
 pub(crate) mod testkit;
 mod threat;
 
+use kiwi_profile::Dmg;
 pub use recap::{Killer, Recap};
 pub use stats::MyStats;
 use threat::Rules;
@@ -102,8 +102,6 @@ const PRIO_PEN: u8 = 3;
 const PRIO_RESIST: u8 = 4;
 /// How many levels of the recipe tree Hexsight follows.
 const RECIPE_DEPTH: u8 = 4;
-/// The most items in a suggestion.
-const MAX_PICKS: usize = 3;
 
 /// An enemy champion starts with a guess of its damage type, worth this much gold of items.
 /// The guess fades as the enemy buys items.
@@ -310,7 +308,6 @@ pub struct Foe {
     pub deaths: u16,
     pub assists: u16,
     pub level: u8,
-    pub dead: bool,
     /// The finished non-boots items (`FINISHED_GOLD` or more).
     pub finished: u8,
     /// The weighted gold of ability power and attack damage of the enemy (`share_of`): the prior of
@@ -423,10 +420,7 @@ fn is_tanky(sd: &StaticData, p: &Player) -> bool {
                 && (i.cats & (cat::AP | cat::AD) == 0 || i.cats & cat::HEALTH != 0)
         })
         .count();
-    let tank_role = sd
-        .roles
-        .get(&p.champion)
-        .is_some_and(|r| r.iter().any(|r| r == "tank"));
+    let tank_role = kiwi_profile::has_tank_role(sd, p.champion);
     resist >= 2 || (tank_role && resist >= 1)
 }
 
@@ -534,7 +528,6 @@ pub fn context(roster: &Roster, sd: &StaticData, shares: &HashMap<i64, f32>) -> 
                 deaths: p.deaths,
                 assists: p.assists,
                 level: p.level,
-                dead: p.dead,
                 finished: finished_items(sd, &p.items).min(255) as u8,
                 ap_gold: ap.round() as u32,
                 ad_gold: ad.round() as u32,
@@ -667,8 +660,8 @@ pub struct Advice {
     /// The items you could still want: the suggested ones, and the core and later items of the
     /// build, minus what you own. The mark "fits your build" looks here.
     pub wanted: Vec<i64>,
-    /// The index of the build path that you follow, when the path tracker is sure of it. The worker
-    /// passes it back as `Input::prev_path`. No weight of the path is here.
+    /// The index of the build path that you follow, when the path tracker is sure of it. No
+    /// weight of the path is here.
     pub path: Option<u16>,
     /// The index of the path that drove the card, also when the tracker is not sure enough to name
     /// it (`path` is `None` then). The worker passes it back as `Input::prev_path`, so the hysteresis
@@ -724,7 +717,7 @@ pub struct Input<'a> {
     pub killer: Option<Killer>,
     /// The recap of your current death. `advise` copies it into `Advice::recap`.
     pub recap: Option<&'a Recap>,
-    /// `Advice::path` of the last pass, for the hysteresis of the path tracker.
+    /// `Advice::path_state` of the last pass, for the hysteresis of the path tracker.
     pub prev_path: Option<u16>,
     /// `Advice::fed_rule` of the last pass, so a fed enemy that dies once keeps the rule.
     pub prev_fed: Option<i64>,
@@ -851,14 +844,7 @@ fn pick_build(builds: &[Build], owned: &[i64]) -> usize {
 /// Your damage class: mostly ability power, mostly attack damage, or mixed (or unknown). It comes
 /// from the gold of the damage items in the core of your build, and from the damage split of your
 /// champion when the core has none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Class {
-    Ap,
-    Ad,
-    Mixed,
-}
-
-fn class_of(sd: &StaticData, build: &Build, details: &ChampStats) -> Class {
+fn class_of(sd: &StaticData, build: &Build, details: &ChampStats) -> Dmg {
     let (ap, ad) = item_gold(sd, &build.items);
     let share = if ap + ad > 0.0 {
         Some(ap / (ap + ad))
@@ -866,10 +852,31 @@ fn class_of(sd: &StaticData, build: &Build, details: &ChampStats) -> Class {
         details.magic_share
     };
     match share {
-        Some(m) if m >= CLASS_AP => Class::Ap,
-        Some(m) if m <= CLASS_AD => Class::Ad,
-        _ => Class::Mixed,
+        Some(m) if m >= CLASS_AP => Dmg::Ap,
+        Some(m) if m <= CLASS_AD => Dmg::Ad,
+        _ => Dmg::Mixed,
     }
+}
+
+/// The list for your class, from the lists `[tank, AP, AD]`. A mixed class has none.
+fn class_list(tank: bool, class: Dmg, lists: [&'static [i64]; 3]) -> &'static [i64] {
+    let [tank_list, ap_list, ad_list] = lists;
+    match class {
+        _ if tank => tank_list,
+        Dmg::Ap => ap_list,
+        Dmg::Ad => ad_list,
+        Dmg::Mixed => &[],
+    }
+}
+
+/// The items of a resist bit (`cat::MR` or `cat::ARMOR`) for your class.
+fn resist_list(tank: bool, class: Dmg, bit: u16) -> &'static [i64] {
+    let lists: [&'static [i64]; 3] = if bit == cat::MR {
+        [&MR_TANK, &MR_AP, &MR_AD]
+    } else {
+        [&ARMOR_TANK, &ARMOR_AP, &ARMOR_AD]
+    };
+    class_list(tank, class, lists)
 }
 
 /// A tank build: two core items with health and armor or magic resist, or the style "tank".
@@ -925,7 +932,7 @@ struct Pass<'a> {
     /// The build that fits your items, and its index in `details.builds` (the style).
     build: &'a Build,
     build_at: usize,
-    class: Class,
+    class: Dmg,
     tank: bool,
     /// Your items with their earlier forms (`with_earlier_forms`).
     held: Vec<i64>,
@@ -1047,37 +1054,26 @@ fn rank(input: &Input) -> Ranking {
         armor_bonus: resist_bonus(resist, owned_with(cat::ARMOR), stats.armor),
     };
     let pen = match class {
-        Class::Ap => cat::MAGIC_PEN,
-        Class::Ad => cat::ARMOR_PEN,
-        Class::Mixed => 0,
+        Dmg::Ap => cat::MAGIC_PEN,
+        Dmg::Ad => cat::ARMOR_PEN,
+        Dmg::Mixed => 0,
     };
     let pen_bonus = shrink(PEN_BONUS, owned_with(pen));
 
     // The resist triggers, in inject order: the killer and the fed enemy, then the damage mix.
     let threat = threat::triggers(&pass);
-    let class_list = |[tank_list, ap_list, ad_list]: [&'static [i64]; 3]| -> &'static [i64] {
-        if tank {
-            tank_list
-        } else {
-            match class {
-                Class::Ap => ap_list,
-                Class::Ad => ad_list,
-                Class::Mixed => &[],
-            }
-        }
-    };
     let mut threat_triggers = threat.triggers;
     let mut mix_triggers: Vec<Trigger> = Vec::new();
     mix_triggers.extend(rules.vs_ap.map(|ap| Trigger {
         bit: cat::MR,
         reason: Reason::VsAp(ap),
-        list: class_list([&MR_TANK, &MR_AP, &MR_AD]),
+        list: resist_list(tank, class, cat::MR),
         priority: PRIO_RESIST,
     }));
     mix_triggers.extend(rules.vs_ad.map(|ad| Trigger {
         bit: cat::ARMOR,
         reason: Reason::VsAd(ad),
-        list: class_list([&ARMOR_TANK, &ARMOR_AP, &ARMOR_AD]),
+        list: resist_list(tank, class, cat::ARMOR),
         priority: PRIO_RESIST,
     }));
     // A bonus of 0 gives no hit and no inject.
@@ -1207,15 +1203,7 @@ fn rank(input: &Input) -> Ranking {
         let own = owned
             .iter()
             .any(|&id| is_anti_heal(id) && info(id).is_some_and(|i| i.total >= FINISHED_GOLD));
-        let list: &[i64] = if tank {
-            &ANTI_HEAL_TANK
-        } else {
-            match class {
-                Class::Ap => &ANTI_HEAL_AP,
-                Class::Ad => &ANTI_HEAL_AD,
-                Class::Mixed => &[],
-            }
-        };
+        let list = class_list(tank, class, [&ANTI_HEAL_TANK, &ANTI_HEAL_AP, &ANTI_HEAL_AD]);
         if !have
             && !own
             && injects < MAX_INJECTS
@@ -1350,7 +1338,7 @@ fn rank(input: &Input) -> Ranking {
     }
 }
 
-/// The next items for the player. See the module description for the steps.
+/// The next items for the player.
 ///
 /// Picks 1 and 2 follow the score. Pick 3 goes to the best item that a rule raised (with a score of at
 /// least `RULE_PICK_MIN`) when there is one, else to the next by score. Before your first finished
@@ -1395,7 +1383,6 @@ pub fn advise(input: &Input) -> Advice {
     chosen.extend(third);
     out.items = chosen
         .into_iter()
-        .take(MAX_PICKS)
         .map(|s| {
             let need = gold_need(input.sd, s.id, owned);
             ItemPick {
@@ -1410,7 +1397,7 @@ pub fn advise(input: &Input) -> Advice {
             }
         })
         .collect();
-    out.slots_full = ranking.no_slot && out.items.is_empty() && owned.len() >= 6;
+    out.slots_full = ranking.no_slot && out.items.is_empty();
     out.rules = ranking.rules;
     out.fed_rule = ranking.fed_rule;
     let held = with_earlier_forms(input.sd, owned);
@@ -1433,7 +1420,7 @@ pub fn advise(input: &Input) -> Advice {
     out.path_state = ranking.path.as_ref().and_then(|p| p.driving);
     out.path_item = ranking.path.as_ref().and_then(|p| p.item);
     let picks: Vec<i64> = out.items.iter().map(|p| p.id).collect();
-    out.plan = path::plan(input, build, ranking.path.as_ref(), &picks);
+    out.plan = path::plan(input, ranking.build, ranking.path.as_ref(), &picks);
     out
 }
 
@@ -2591,10 +2578,7 @@ mod tests {
                 r.scored.iter().filter(|s| s.boots).count() <= 1,
                 "{owned:?}"
             );
-            assert!(
-                advise(&input(&p, &d, &sd)).items.len() <= MAX_PICKS,
-                "{owned:?}"
-            );
+            assert!(advise(&input(&p, &d, &sd)).items.len() <= 3, "{owned:?}");
         }
         // Items from other builds start at 30 and fall: they never reach 40 alone.
         let other = ChampStats {
@@ -2917,7 +2901,7 @@ mod tests {
         let a = advise(&i);
         assert_eq!(a.style, "ap");
         // Three items, none owned, none a pair of boots (you own Sorcerer's Shoes), all in the shop.
-        assert_eq!(a.items.len(), MAX_PICKS);
+        assert_eq!(a.items.len(), 3);
         for pick in &a.items {
             let info = &sd.item_info[&pick.id];
             assert!(info.in_store && info.cats & cat::BOOTS == 0, "{}", pick.id);
@@ -3096,7 +3080,6 @@ mod tests {
             deaths: _,
             assists: _,
             level: _,
-            dead: _,
             finished: _,
             ap_gold: _,
             ad_gold: _,
@@ -3222,7 +3205,6 @@ mod tests {
         let r = roster(vec![
             Player {
                 level: 12,
-                dead: true,
                 ..scored_enemy(51, &[3031, 3036, 3020], 9, 1, 4)
             },
             scored_enemy(6, &[3072], 2, 3, 7),
@@ -3237,8 +3219,8 @@ mod tests {
         );
         let cait = c.foes[2];
         assert_eq!(
-            (cait.kills, cait.deaths, cait.assists, cait.level, cait.dead),
-            (9, 1, 4, 12, true)
+            (cait.kills, cait.deaths, cait.assists, cait.level),
+            (9, 1, 4, 12)
         );
         // Two finished items: the boots do not count. The gold is the prior plus the damage items.
         assert_eq!(cait.finished, 2);
@@ -3348,7 +3330,7 @@ mod tests {
             input: &i,
             build: &mage.builds[0],
             build_at: 0,
-            class: Class::Ap,
+            class: Dmg::Ap,
             tank: false,
             held: Vec::new(),
             mr_bonus: 16,

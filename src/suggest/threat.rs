@@ -1,9 +1,6 @@
 //! The threat rules: which rules fire for the enemy team, the fed carry (F2, `Reason::VsFed`), the
 //! killer (F5, `Reason::VsKiller`), and the build kind of each enemy (`FoeKind`).
 //!
-//! Owner: package A. The team rules of the game context (`Rules::of`, with a hysteresis), the build
-//! kind of each enemy, and the killer and fed triggers of `rank`.
-//!
 //! How `rank` uses this module:
 //! - `Rules::of` decides the team rules (VsAp, VsAd, healers, tanks). `rank` turns VsAp and VsAd into
 //!   resist triggers itself, after the triggers of `triggers`.
@@ -17,9 +14,8 @@
 //! and who killed you. No rate of any kind is read.
 
 use super::{
-    ARMOR_AD, ARMOR_AP, ARMOR_TANK, Class, Foe, FoeKind, GameContext, MAX_RULE_TAGS, MIX_RULE_PCT,
-    MR_AD, MR_AP, MR_TANK, PRIO_FED, PRIO_KILLER, Pass, Player, RULE_MIN_COUNT, Reason, RuleState,
-    Trigger, foe_share, is_finished,
+    Foe, FoeKind, GameContext, MAX_RULE_TAGS, MIX_RULE_PCT, PRIO_FED, PRIO_KILLER, Pass, Player,
+    RULE_MIN_COUNT, Reason, RuleState, Trigger, foe_share, is_finished, resist_list,
 };
 use crate::model::{StaticData, cat};
 
@@ -176,28 +172,19 @@ fn resist_bit(f: &Foe, crit: bool) -> Option<u16> {
 /// The inject list of a resist bit for your class. A tank build that heals (a LIFESTEAL item in its
 /// core or later) gets Spirit Visage first for magic resist.
 fn inject_list(p: &Pass, bit: u16) -> &'static [i64] {
-    let mr = bit == cat::MR;
-    if p.tank {
-        let heals = p.build.items.iter().chain(&p.build.later).any(|id| {
+    let heals = || {
+        p.build.items.iter().chain(&p.build.later).any(|id| {
             p.input
                 .sd
                 .item_info
                 .get(id)
                 .is_some_and(|i| i.cats & cat::LIFESTEAL != 0)
-        });
-        return match (mr, heals) {
-            (true, true) => &MR_TANK_HEAL,
-            (true, false) => &MR_TANK,
-            (false, _) => &ARMOR_TANK,
-        };
+        })
+    };
+    if p.tank && bit == cat::MR && heals() {
+        return &MR_TANK_HEAL;
     }
-    match (p.class, mr) {
-        (Class::Ap, true) => &MR_AP,
-        (Class::Ap, false) => &ARMOR_AP,
-        (Class::Ad, true) => &MR_AD,
-        (Class::Ad, false) => &ARMOR_AD,
-        (Class::Mixed, _) => &[],
-    }
+    resist_list(p.tank, p.class, bit)
 }
 
 /// The foe that the fed rule looks at: `ctx.fed`, or else `prev_fed` while that foe still has

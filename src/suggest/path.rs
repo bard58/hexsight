@@ -1,6 +1,6 @@
 //! The build-path tracker: "On your Malignance path" (F1), and the plan-ahead line (F7).
 //!
-//! Owner: package C. A path is a profile of the data: the first three finished items of a style,
+//! A path is a profile of the data: the first three finished items of a style,
 //! with its buying orders and the items bought after it (`model::Path`). Your finished items give
 //! each path of your style a weight. The top path then gives the core, later and other-build
 //! candidates of `rank`, in place of the most played build.
@@ -9,8 +9,8 @@
 //! the index of the path, an item id, and the plan ids. The weights come from game counts only.
 
 use super::{
-    Build, CORE_BASE, CORE_STEP, ChampStats, Input, LATER_BASE, LATER_STEP, OTHER_BASE, OTHER_STEP,
-    Pass, Reason, StaticData, cat, is_finished, with_earlier_forms,
+    CORE_BASE, CORE_STEP, ChampStats, Input, LATER_BASE, LATER_STEP, OTHER_BASE, OTHER_STEP, Pass,
+    Reason, StaticData, cat, is_finished, with_earlier_forms,
 };
 use crate::model::Path;
 
@@ -102,7 +102,7 @@ fn smoothed(p: &Path, id: i64, m: f64) -> f64 {
 }
 
 /// The weights of the paths of the style `style` for the items `held`. `None` when the style has no
-/// path, or when no weight is above 0.
+/// path.
 fn weigh<'a>(
     details: &'a ChampStats,
     sd: &StaticData,
@@ -154,9 +154,6 @@ fn weigh<'a>(
     let mut other =
         u64::from(style_games).saturating_sub(known) as f64 * OTHER_PER_ITEM.powi(n as i32);
     let total: f64 = w.iter().sum::<f64>() + other;
-    if total <= 0.0 {
-        return None;
-    }
     for x in &mut w {
         *x /= total;
     }
@@ -212,9 +209,6 @@ fn later_mix(wd: &Weighed, sd: &StaticData, skip: &[i64]) -> Vec<(i64, f64)> {
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    if sum <= 0.0 {
-        return Vec::new();
-    }
     let mut out: Vec<(i64, f64)> = ids
         .into_iter()
         .map(|id| {
@@ -346,13 +340,13 @@ pub(super) fn data_cands(p: &Pass) -> Option<PathPick> {
     })
 }
 
-/// The plan after the picks (F7), at most 2 ids. With owned' = your items and the non-boots
-/// `picks`: the rest of the core of the top path (of `build.items` with no path), then the later
-/// mix with a share of 0.15 or more, without owned' and the picks. Only items in the store. The
-/// plan ignores rules and boots, and it is not in `Advice::signature`.
+/// The plan after the picks (F7), at most 2 ids: the rest of the core of the top path (of the
+/// build at `build_at` with no path), then the later mix with a share of 0.15 or more, without your
+/// items and the `picks`. Only items in the store. The plan ignores rules and boots, and it is not
+/// in `Advice::signature`.
 pub(super) fn plan(
     input: &Input,
-    build: &Build,
+    build_at: usize,
     pick: Option<&PathPick>,
     picks: &[i64],
 ) -> Vec<i64> {
@@ -363,20 +357,13 @@ pub(super) fn plan(
             .get(id)
             .is_some_and(|i| i.cats & cat::BOOTS != 0)
     };
-    let mut owned: Vec<i64> = held.clone();
-    owned.extend(picks.iter().filter(|id| !boots(id)));
     // Without a path, the core of the build and the later mix of the paths of its style.
     let fallback;
     let (core, mix): (&[i64], &[(i64, f64)]) = match pick {
         Some(p) => (&p.core_left, &p.mix),
         None => {
-            let style = input
-                .details
-                .builds
-                .iter()
-                .position(|b| std::ptr::eq(b, build));
-            fallback = style
-                .and_then(|s| weigh(input.details, sd, &held, s))
+            let build = &input.details.builds[build_at];
+            fallback = weigh(input.details, sd, &held, build_at)
                 .map(|wd| {
                     let skip: Vec<i64> = held.iter().chain(&build.items).copied().collect();
                     later_mix(&wd, sd, &skip)
@@ -391,7 +378,7 @@ pub(super) fn plan(
         let in_store = sd.item_info.get(&id).is_some_and(|i| i.in_store);
         if in_store
             && !boots(&id)
-            && !owned.contains(&id)
+            && !held.contains(&id)
             && !picks.contains(&id)
             && !out.contains(&id)
         {
@@ -409,7 +396,7 @@ pub(super) fn plan(
 #[cfg(test)]
 mod tests {
     use super::super::testkit::*;
-    use super::super::{advise, rank};
+    use super::super::{Build, advise, rank};
     use super::*;
 
     // The paths of the real Heimerdinger fixture (`tests/fixtures/heimerdinger-suggest.json`), style
@@ -753,7 +740,7 @@ mod tests {
         let (sd, d) = (sd(), heimer());
         let i = input_of(owned, &d, &sd);
         let r = rank(&i);
-        plan(&i, &d.builds[r.build], r.path.as_ref(), picks)
+        plan(&i, r.build, r.path.as_ref(), picks)
     }
 
     #[test]
@@ -810,14 +797,14 @@ mod tests {
         let i = input_of(&[2503, 6653, 3089], &d, &sd);
         let r = rank(&i);
         assert!(r.path.is_some());
-        assert!(plan(&i, &d.builds[0], r.path.as_ref(), &[]).is_empty());
+        assert!(plan(&i, 0, r.path.as_ref(), &[]).is_empty());
         // The same without a path: the core is owned, and no path gives a later step.
         let bare = ChampStats {
             paths: Vec::new(),
             ..d.clone()
         };
         let i = input_of(&[2503, 6653, 3089], &bare, &sd);
-        assert!(plan(&i, &bare.builds[0], None, &[]).is_empty());
+        assert!(plan(&i, 0, None, &[]).is_empty());
     }
 
     #[test]

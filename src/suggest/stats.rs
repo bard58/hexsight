@@ -1,6 +1,6 @@
 //! Your own armor and magic resist, from the `activeplayer` read that already happens (F4).
 //!
-//! Owner: package B. The worker parses the stats on each read of `activeplayer` (no extra call),
+//! The worker parses the stats on each read of `activeplayer` (no extra call),
 //! keeps them in `Live.stats` and passes them into `Input.stats`. `factor` lowers the resist bonus
 //! when you already have much of that resist, so no tip says "buy armor" at 170 armor.
 
@@ -32,9 +32,7 @@ pub fn parse_my_stats(activeplayer: &Value) -> Option<MyStats> {
 }
 
 /// The share of a resist bonus that is left when you already have `x` of that resist:
-/// `x.map_or(1.0, |x| ((160.0 - x) / 100.0).clamp(0.0, 1.0))`. 60 or less gives 1.0, 110 gives 0.5,
-/// and 160 or more gives 0.0. `rank` takes `min(shrink(resist, n), round(resist * factor))`, and a
-/// bonus of 0 gives no hit and no inject for that resist.
+/// 60 or less gives 1.0, 110 gives 0.5, and 160 or more gives 0.0. An unknown resist gives 1.0.
 pub fn factor(x: Option<f32>) -> f32 {
     x.map_or(1.0, |x| ((160.0 - x) / 100.0).clamp(0.0, 1.0))
 }
