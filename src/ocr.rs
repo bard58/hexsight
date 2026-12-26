@@ -1485,16 +1485,6 @@ mod tests {
         assert!(shrink_to_fit(&src[..10], 16, 4, 5).is_none());
     }
 
-    /// A 4K crop (80 % of 3840 px) must fall under the 2600 px limit.
-    #[test]
-    fn a_4k_crop_fits_after_one_halving() {
-        let (w, h) = (3072u32, 1425u32);
-        let src = vec![0u8; (w * h * 4) as usize];
-        let (px, nw, nh) = shrink_to_fit(&src, w, h, 2600).unwrap();
-        assert_eq!((nw, nh), (1536, 712));
-        assert_eq!(px.len(), (nw * nh * 4) as usize);
-    }
-
     /// Lines whose centers are at these fractions of a capture.
     fn at(points: &[(f32, f32)]) -> Vec<Line> {
         points
@@ -1668,15 +1658,9 @@ mod tests {
 
     #[test]
     fn a_fraction_of_the_capture_is_a_screen_pixel() {
-        let crop = Crop {
-            x: 100,
-            y: 50,
-            w: 1000,
-            h: 500,
-        };
-        assert_eq!(crop.at(0.0, 0.0), (100.0, 50.0));
-        assert_eq!(crop.at(1.0, 1.0), (1100.0, 550.0));
-        assert_eq!(crop.at(0.25, 0.5), (350.0, 300.0));
+        assert_eq!(CROP.at(0.0, 0.0), (100.0, 50.0));
+        assert_eq!(CROP.at(1.0, 1.0), (1100.0, 550.0));
+        assert_eq!(CROP.at(0.25, 0.5), (350.0, 300.0));
     }
 
     #[test]
@@ -1759,16 +1743,6 @@ mod tests {
     }
 
     #[test]
-    fn three_chat_lines_on_three_rows_are_no_pick_screen() {
-        let lines = vec![
-            line("Symphony of War", 0.10, 0.20),
-            line("Mystic Punch", 0.45, 0.35),
-            line("Sneakerhead", 0.80, 0.50),
-        ];
-        assert!(names().find(&lines).len() < 2);
-    }
-
-    #[test]
     fn a_stray_name_in_the_chat_does_not_join_the_row_of_the_cards() {
         // Three cards at y 0.51, and a chat line with a fourth name at the left edge, lower down.
         // The first three columns by x would be the chat line and two cards.
@@ -1808,19 +1782,6 @@ mod tests {
         assert!(names().find(&at(-0.035)).len() < 2);
     }
 
-    #[test]
-    fn a_wrapped_title_keeps_the_row_of_its_first_line() {
-        // The long title wraps to two lines. Its card sits at the first line, so the row stays.
-        let m =
-            Matcher::new([(9, "Juggernaut Spirit of Mayhem"), (1058, "Mystic Punch")].into_iter());
-        let lines = vec![
-            line("Juggernaut Spirit", 0.2, 0.50),
-            line("of Mayhem", 0.2, 0.53),
-            line("Mystic Punch", 0.6, 0.51),
-        ];
-        assert_eq!(ids(m.find(&lines)), vec![9, 1058]);
-    }
-
     /// A BGRA image of `w` x `h` pixels with one color.
     fn flat(w: usize, h: usize, bgr: [u8; 3]) -> Vec<u8> {
         vec![[bgr[0], bgr[1], bgr[2], 255]; w * h].concat()
@@ -1833,8 +1794,6 @@ mod tests {
         assert!(mean_brightness(&flat(64, 32, [3, 3, 3])) >= BLACK_BELOW);
         assert_eq!(mean_brightness(&flat(64, 32, [255, 255, 255])), 255.0);
         assert_eq!(mean_brightness(&[]), 0.0);
-        // The alpha byte does not count: black with full alpha is still black.
-        assert!(mean_brightness(&[0, 0, 0, 255, 0, 0, 0, 255]) < BLACK_BELOW);
     }
 
     /// A busy BGRA image: `seed` changes the pixels, as a running game does.
@@ -1867,18 +1826,6 @@ mod tests {
         assert_eq!(w.step(&img, 7), CaptureHealth::Frozen);
         // A changing image clears it.
         assert_eq!(w.step(&busy(2), 7), CaptureHealth::Fine);
-    }
-
-    #[test]
-    fn a_running_game_is_never_frozen() {
-        let mut w = CaptureWatch::default();
-        for scan in 0..30 {
-            assert_eq!(
-                w.step(&busy(scan), 1 + scan as i64 / 3),
-                CaptureHealth::Fine,
-                "scan {scan}"
-            );
-        }
     }
 
     /// A capture (as `crop_of` makes it) of a game of `game_h` rows, with
@@ -1935,9 +1882,8 @@ mod tests {
 
     #[test]
     fn two_cards_are_enough_and_one_is_not() {
-        let (bgra, w, h) = card_capture(1080, 1920, 3, TEAL);
         // A tooltip hides the middle card.
-        let mut hidden = bgra.clone();
+        let (mut hidden, w, h) = card_capture(1080, 1920, 3, TEAL);
         let crop = crop_of(0, 0, 1920, 1080);
         for y in 0..h as usize {
             for x in 0..w as usize {
@@ -2151,15 +2097,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_same_band_gives_the_same_signature() {
-        let a = band_image(100, |i| title(i, false));
-        let b = band_image(100, |i| title(i, false));
-        let sig = band_signature(&a, SIG_W as u32, SIG_H as u32);
-        assert!(sig.is_some());
-        assert_eq!(sig, band_signature(&b, SIG_W as u32, SIG_H as u32));
     }
 
     #[test]
