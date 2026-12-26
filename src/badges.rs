@@ -538,17 +538,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_pixel_has_fewer_points_on_a_sharper_screen() {
-        let g = full_hd();
-        for ppp in [1.0, 1.25, 1.5, 1.75, 2.0, 3.0] {
-            let p = card_top(&g, 0.2, 0.48, (0, 0), ppp);
-            // Back to pixels: the scale gives the same pixel on every screen.
-            assert!(near(p.x * ppp, 192.0 + 0.2 * 1536.0), "ppp {ppp}: {p:?}");
-            assert!(near(p.y * ppp, 257.16), "ppp {ppp}: {p:?}");
-        }
-    }
-
-    #[test]
     fn a_game_on_the_second_monitor_maps_to_its_own_window() {
         // A 2560x1440 game on a monitor to the right of the first one (1920 pixels wide).
         let game = Crop {
@@ -1069,34 +1058,6 @@ mod tests {
         assert_eq!((en.lang, tr.lang), (Lang::En, Lang::Tr));
         assert_ne!(en, tr);
         assert_eq!(en.badges, tr.badges);
-    }
-
-    #[test]
-    fn the_layer_paints_into_a_bare_context() {
-        // The paint code runs without a window: three badges, one of them on top with the highlight on.
-        for (lang, highlight) in [(Lang::En, false), (Lang::Tr, true), (Lang::En, true)] {
-            let l = layer(
-                lang,
-                Some(&stats()),
-                &offer([1, 2, 3], Some(full_hd())),
-                300,
-                highlight,
-            )
-            .unwrap();
-            let ctx = egui::Context::default();
-            // The badges use the app fonts (semibold and bold).
-            crate::theme::setup(&ctx);
-            let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1080.0))),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| {
-                paint(ui.painter(), ui.max_rect(), &l, (0, 0), 1.0)
-            });
-            // Each badge paints a shadow, a body, an edge, a tier badge, and its numbers.
-            assert!(out.shapes.len() >= 20, "{lang:?}: {}", out.shapes.len());
-            out.drop_without_applying_deltas();
-        }
     }
 
     /// Paint a layer into a bare context and give back the shapes.

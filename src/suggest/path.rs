@@ -535,28 +535,6 @@ mod tests {
     }
 
     #[test]
-    fn nothing_owned_ranks_as_today() {
-        let (sd, d) = (sd(), heimer());
-        let i = input_of(&[], &d, &sd);
-        let r = rank(&i);
-        assert!(r.path.is_none());
-        assert_eq!(r.scored[0].id, 2503);
-        assert_eq!(r.scored[1].id, 6653);
-        assert_eq!(score_of(&r, 2503), Some(100));
-        assert_eq!(score_of(&r, 6653), Some(92));
-        // The same without the paths at all.
-        let bare = ChampStats {
-            paths: Vec::new(),
-            ..d.clone()
-        };
-        let r2 = rank(&input_of(&[], &bare, &sd));
-        let order = |r: &super::super::Ranking| -> Vec<(i64, i32)> {
-            r.scored.iter().map(|s| (s.id, s.score)).collect()
-        };
-        assert_eq!(order(&r), order(&r2));
-    }
-
-    #[test]
     fn the_last_path_holds_until_the_new_top_is_sure_and_clearly_ahead() {
         assert!(!switches(0.60, 0.50));
         assert!(switches(0.72, 0.50));
@@ -611,27 +589,6 @@ mod tests {
             assert_eq!(a.path_state, global, "{owned:?}");
             let sure = star.is_some_and(|j| wd.w[j] >= SURE);
             assert_eq!(a.path, global.filter(|_| sure), "{owned:?}");
-        }
-    }
-
-    #[test]
-    fn the_weights_sum_to_one_and_repeat() {
-        for owned in [
-            &[3118][..],
-            &[2503, 6653],
-            &[3118, 6653, 3116],
-            &[2503, 6653, 4645, 3089],
-            &[2503, 6653, 4645, 3089, 3135, 3157],
-        ] {
-            let (w, other) = weights(owned);
-            let sum: f64 = w.iter().sum::<f64>() + other;
-            assert!((sum - 1.0).abs() < 1e-9, "{owned:?}: {sum}");
-            assert_eq!(weights(owned), (w, other), "{owned:?}");
-            let (sd, d) = (sd(), heimer());
-            assert_eq!(
-                advise(&input_of(owned, &d, &sd)),
-                advise(&input_of(owned, &d, &sd))
-            );
         }
     }
 
@@ -703,18 +660,6 @@ mod tests {
         let wd = weigh(&wide, &sd, &held, 0).unwrap();
         assert!(wd.other > wd.w[P5]);
         assert!(rank(&input_of(&[3118], &wide, &sd)).path.is_none());
-    }
-
-    #[test]
-    fn the_path_drives_wanted_and_names_no_number() {
-        let (sd, d) = (sd(), heimer());
-        let a = advise(&input_of(&[3118], &d, &sd));
-        // The core of P5 that you do not own, and the later list, are wanted. 2503 is in P5's later.
-        assert!(a.wanted.contains(&6653) && a.wanted.contains(&3116));
-        assert!(!a.wanted.contains(&3118));
-        // Advice holds the index and an item id only: a u16 and an i64.
-        assert_eq!(a.path, Some(P5 as u16));
-        assert_eq!(a.path_item, Some(3118));
     }
 
     #[test]

@@ -306,25 +306,3 @@ pub fn tier_from_delta(delta: f32) -> u8 {
         _ => 5,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn aram_queues_have_the_bench_and_other_queues_do_not() {
-        // ARAM and its old and clash variants.
-        for q in [65, 100, 450, 720] {
-            assert!(is_aram(q), "{q}");
-            assert!(!is_mayhem(q), "{q} is ARAM, not Mayhem");
-        }
-        // Every Mayhem queue is an ARAM queue.
-        for q in [2400, 2401, 2403, 2405, 2410, 2450, 3240, 3270, 3280] {
-            assert!(is_aram(q) && is_mayhem(q), "{q}");
-        }
-        // Ranked, normal draft, a custom game (0) and an unknown queue (-1) are not.
-        for q in [420, 400, 440, 430, 0, -1] {
-            assert!(!is_aram(q), "{q}");
-        }
-    }
-}

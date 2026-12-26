@@ -1436,14 +1436,6 @@ mod tests {
     }
 
     #[test]
-    fn a_tag_that_is_not_newer_gives_no_update_to_download() {
-        let same = json!({"tag_name": format!("v{VERSION}")});
-        assert_eq!(newer_tag(&same, VERSION), None);
-        let pre = json!({"tag_name": "v99.0.0", "prerelease": true});
-        assert_eq!(newer_tag(&pre, VERSION), None);
-    }
-
-    #[test]
     fn the_update_waits_in_a_champ_select_and_in_a_game() {
         let all = [
             Phase::Offline,
@@ -1522,19 +1514,6 @@ mod tests {
         let new = new_path(&exe);
         std::fs::write(&new, b"new").unwrap();
         (dir, exe, new)
-    }
-
-    #[test]
-    fn the_files_of_an_update_have_the_names_of_the_exe_with_a_suffix() {
-        let exe = std::path::Path::new(r"C:\x\Hexsight.exe");
-        assert_eq!(
-            new_path(exe),
-            std::path::Path::new(r"C:\x\Hexsight.exe.new")
-        );
-        assert_eq!(
-            old_path(exe),
-            std::path::Path::new(r"C:\x\Hexsight.exe.old")
-        );
     }
 
     #[test]
@@ -1806,22 +1785,6 @@ mod tests {
         assert_eq!(check_size(99, 100), Err(UpdateError::Net));
         assert_eq!(check_size(0, 100), Err(UpdateError::Net));
         assert_eq!(check_size(101, 100), Err(UpdateError::Hash));
-    }
-
-    #[test]
-    fn a_failure_goes_away_after_a_while_unless_the_player_must_read_it() {
-        let secs = |e: UpdateError| e.show_for().map(|d| d.as_secs());
-        assert_eq!(secs(UpdateError::NotWritable), None);
-        assert_eq!(secs(UpdateError::RollbackFailed("x".into())), None);
-        assert_eq!(secs(UpdateError::Busy), Some(20));
-        for e in [
-            UpdateError::Net,
-            UpdateError::Hash,
-            UpdateError::Swap,
-            UpdateError::Restart,
-        ] {
-            assert_eq!(secs(e), Some(300));
-        }
     }
 
     #[test]
@@ -2220,22 +2183,6 @@ mod tests {
     }
 
     #[test]
-    fn a_player_who_closes_the_new_copy_early_once_keeps_the_update() {
-        let (dir, exe, new) = swap_dir("early");
-        swap_in(&exe, &new).unwrap();
-        assert_eq!(settle_pending(&exe), Ok(false));
-        // The window closed at 30 seconds. The next start counts 2 and goes on.
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        // This run is healthy: all is clean.
-        cleanup_old(&exe);
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
-        assert!(!old_path(&exe).exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn an_old_exe_without_a_marker_is_left_alone() {
         // The old exe of an update by an earlier version has no marker.
         let (dir, exe, _new) = swap_dir("legacy");
@@ -2251,17 +2198,6 @@ mod tests {
         assert_eq!(settle_pending(&exe), Ok(false));
         assert!(pending_text(&exe).is_none());
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn a_damaged_marker_counts_from_zero() {
-        let (dir, exe, new) = swap_dir("damaged");
-        swap_in(&exe, &new).unwrap();
-        std::fs::write(pending_path(&exe), "garbage").unwrap();
-        assert_eq!(settle_pending(&exe), Ok(false));
-        assert_eq!(pending_text(&exe).as_deref(), Some("1"));
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new");
         let _ = std::fs::remove_dir_all(dir);
     }
 

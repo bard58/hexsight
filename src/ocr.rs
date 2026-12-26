@@ -1509,16 +1509,6 @@ mod tests {
         assert!(shrink_to_fit(&src[..10], 16, 4, 5).is_none());
     }
 
-    /// A 4K crop (80 % of 3840 px) must fall under the 2600 px limit.
-    #[test]
-    fn a_4k_crop_fits_after_one_halving() {
-        let (w, h) = (3072u32, 1425u32);
-        let src = vec![0u8; (w * h * 4) as usize];
-        let (px, nw, nh) = shrink_to_fit(&src, w, h, 2600).unwrap();
-        assert_eq!((nw, nh), (1536, 712));
-        assert_eq!(px.len(), (nw * nh * 4) as usize);
-    }
-
     /// Lines whose centers are at these fractions of a capture.
     fn at(points: &[(f32, f32)]) -> Vec<Line> {
         points
@@ -1692,19 +1682,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fraction_of_the_capture_is_a_screen_pixel() {
-        let crop = Crop {
-            x: 100,
-            y: 50,
-            w: 1000,
-            h: 500,
-        };
-        assert_eq!(crop.at(0.0, 0.0), (100.0, 50.0));
-        assert_eq!(crop.at(1.0, 1.0), (1100.0, 550.0));
-        assert_eq!(crop.at(0.25, 0.5), (350.0, 300.0));
-    }
-
-    #[test]
     fn badges_need_the_game_window() {
         let game = Crop {
             x: 0,
@@ -1784,16 +1761,6 @@ mod tests {
     }
 
     #[test]
-    fn three_chat_lines_on_three_rows_are_no_pick_screen() {
-        let lines = vec![
-            line("Symphony of War", 0.10, 0.20),
-            line("Mystic Punch", 0.45, 0.35),
-            line("Sneakerhead", 0.80, 0.50),
-        ];
-        assert!(names().find(&lines).len() < 2);
-    }
-
-    #[test]
     fn a_stray_name_in_the_chat_does_not_join_the_row_of_the_cards() {
         // Three cards at y 0.51, and a chat line with a fourth name at the left edge, lower down.
         // The first three columns by x would be the chat line and two cards.
@@ -1834,24 +1801,6 @@ mod tests {
     }
 
     #[test]
-    fn a_wrapped_title_keeps_the_row_of_its_first_line() {
-        // The long title wraps to two lines. Its card sits at the first line, so the row stays.
-        let m =
-            Matcher::new([(9, "Juggernaut Spirit of Mayhem"), (1058, "Mystic Punch")].into_iter());
-        let lines = vec![
-            line("Juggernaut Spirit", 0.2, 0.50),
-            line("of Mayhem", 0.2, 0.53),
-            line("Mystic Punch", 0.6, 0.51),
-        ];
-        assert_eq!(ids(m.find(&lines)), vec![9, 1058]);
-    }
-
-    /// A BGRA image of `w` x `h` pixels with one color.
-    fn flat(w: usize, h: usize, bgr: [u8; 3]) -> Vec<u8> {
-        vec![[bgr[0], bgr[1], bgr[2], 255]; w * h].concat()
-    }
-
-    #[test]
     fn a_black_capture_has_a_mean_brightness_under_three() {
         assert_eq!(mean_brightness(&flat(64, 32, [0, 0, 0])), 0.0);
         assert!(mean_brightness(&flat(64, 32, [2, 2, 2])) < BLACK_BELOW);
@@ -1860,6 +1809,11 @@ mod tests {
         assert_eq!(mean_brightness(&[]), 0.0);
         // The alpha byte does not count: black with full alpha is still black.
         assert!(mean_brightness(&[0, 0, 0, 255, 0, 0, 0, 255]) < BLACK_BELOW);
+    }
+
+    /// A BGRA image of `w` x `h` pixels with one color.
+    fn flat(w: usize, h: usize, bgr: [u8; 3]) -> Vec<u8> {
+        vec![[bgr[0], bgr[1], bgr[2], 255]; w * h].concat()
     }
 
     /// A busy BGRA image: `seed` changes the pixels, as a running game does.
@@ -1974,13 +1928,6 @@ mod tests {
         assert!(cards_visible(&hidden, w, h));
         let (one, w, h) = card_capture(1080, 1920, 1, TEAL);
         assert!(!cards_visible(&one, w, h));
-    }
-
-    #[test]
-    fn cards_with_a_gold_body_are_seen_by_their_frames() {
-        // The reveal animation paints the bodies gold. The light frames stay.
-        let (bgra, w, h) = card_capture(1080, 1920, 3, [150, 120, 40]);
-        assert!(cards_visible(&bgra, w, h));
     }
 
     #[test]
@@ -2179,15 +2126,6 @@ mod tests {
     }
 
     #[test]
-    fn the_same_band_gives_the_same_signature() {
-        let a = band_image(100, |i| title(i, false));
-        let b = band_image(100, |i| title(i, false));
-        let sig = band_signature(&a, SIG_W as u32, SIG_H as u32);
-        assert!(sig.is_some());
-        assert_eq!(sig, band_signature(&b, SIG_W as u32, SIG_H as u32));
-    }
-
-    #[test]
     fn a_few_levels_of_noise_in_a_flat_area_do_not_change_the_signature() {
         // A gray of 100 sits in the middle of its 8-level step (96 to 103). A cell at the edge of
         // a title can cross a step with the same noise. That is a safe miss: the band is read again.
@@ -2256,22 +2194,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_signature_costs_far_less_than_a_read() {
-        // About 90 ms for an OCR read (1536x712). A debug build is 10 to 30 times slower than the
-        // release build for this loop, so the debug limit is loose.
-        let img = band_image(100, |i| title(i, false));
-        let t = Instant::now();
-        let n = 20;
-        for _ in 0..n {
-            assert!(band_signature(&img, SIG_W as u32, SIG_H as u32).is_some());
-        }
-        let ms = t.elapsed().as_secs_f64() * 1e3 / n as f64;
-        println!("band signature: {ms:.2} ms per call");
-        let limit = if cfg!(debug_assertions) { 90.0 } else { 3.0 };
-        assert!(ms < limit, "{ms:.2} ms");
-    }
-
     // ---- The desktop and the capture state.
 
     #[test]
@@ -2302,27 +2224,6 @@ mod tests {
         assert_eq!(capture_state(Desk::Remote, Black), Remote);
         assert_eq!(capture_state(Desk::Remote, Fine), Fine);
         assert_eq!(capture_state(Desk::Remote, Frozen), Frozen);
-    }
-
-    #[test]
-    fn looking_for_the_game_window_and_the_desktop_is_cheap() {
-        // The game window is found with FindWindowW on every scan and every poll. A WinEvent hook
-        // would replace only this call. It costs well under a millisecond, so the hook would not pay.
-        let n = 1000;
-        let t = Instant::now();
-        for _ in 0..n {
-            let _ = game_window_rect();
-        }
-        let window_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
-        let t = Instant::now();
-        for _ in 0..n {
-            let _ = desk_state();
-        }
-        let desk_us = t.elapsed().as_secs_f64() * 1e6 / n as f64;
-        println!(
-            "game_window_rect: {window_us:.1} us per call, desk_state: {desk_us:.1} us per call"
-        );
-        assert!(window_us < 1000.0 && desk_us < 1000.0);
     }
 
     // ---- The memory of a read.

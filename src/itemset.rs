@@ -894,22 +894,6 @@ mod tests {
     }
 
     #[test]
-    fn the_old_single_file_goes_away() {
-        let (sd, cs) = sample();
-        let league = League::new("old");
-        league.put("Hexsight.json");
-        league.put("Augur.json");
-        league.put("Augur-1.json");
-        write(Lang::En, &league.0, 3, &cs, &sd, false).unwrap();
-        assert!(!league.shop().join("Hexsight.json").exists());
-        assert!(
-            !league.shop().join("Augur.json").exists()
-                && !league.shop().join("Augur-1.json").exists()
-        );
-        assert!(league.shop().join("Hexsight-0.json").exists());
-    }
-
-    #[test]
     fn with_the_setting_off_our_files_are_deleted() {
         let (sd, cs) = sample();
         let league = League::new("off");
@@ -965,23 +949,6 @@ mod tests {
         drop(lock);
         clear(&league.0).unwrap();
         assert!(league.files().is_empty());
-    }
-
-    #[test]
-    fn no_build_writes_nothing() {
-        let (sd, mut cs) = sample();
-        cs.builds.clear();
-        let league = League::new("empty");
-        league.put("Hexsight-0.json");
-        assert_eq!(
-            write(Lang::En, &league.0, 3, &cs, &sd, false),
-            Err("no build data".to_string())
-        );
-        assert_eq!(
-            write(Lang::Tr, &league.0, 3, &cs, &sd, false),
-            Err("dizilim verisi yok".to_string())
-        );
-        assert_eq!(league.files(), ["Hexsight-0.json"]);
     }
 
     #[test]

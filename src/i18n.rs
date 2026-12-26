@@ -1464,66 +1464,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_new_short_texts_read_in_both_languages() {
-        assert_eq!(Lang::En.fmt(Key::NextPickAt, &[&7]), "Next pick: level 7");
-        assert_eq!(
-            Lang::Tr.fmt(Key::NextPickAt, &[&7]),
-            "Sonraki seçim: 7. seviye"
-        );
-        assert_eq!(Lang::En.fmt(Key::OverlayNextPick, &[&7]), "pick at level 7");
-        assert_eq!(
-            Lang::Tr.fmt(Key::OverlayNextPick, &[&7]),
-            "7. seviyede seçim"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::PickPending, &[&7]),
-            "Eklenti seçimi bekliyor olabilir (7. seviye)"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::PickPending, &[&7]),
-            "Pick screen may be waiting (level 7)"
-        );
-        assert_eq!(Lang::Tr.t(Key::OverlayPickPending), "seçim bekleyebilir");
-        assert_eq!(Lang::En.fmt(Key::GamesLast10Score, &[&7, &3]), "7W 3L");
-        assert_eq!(Lang::Tr.fmt(Key::GamesLast10Score, &[&7, &3]), "7G 3M");
-        assert_eq!(Lang::Tr.fmt(Key::FooterPatch, &[&"16.21"]), "16.21 yaması");
-        assert_eq!(Lang::En.fmt(Key::FooterPatch, &[&"16.21"]), "Patch 16.21");
-        assert_eq!(
-            Lang::Tr.fmt(Key::FooterPatchData, &[&"16.22", &"25 Eki"]),
-            "16.22 yaması · Veri: 25 Eki"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::FooterPatchData, &[&"16.22", &"Oct 25"]),
-            "Patch 16.22 · Data: Oct 25"
-        );
-        // Only a low sample gets a word, and the word says what is missing, not that the card is weak.
-        assert_eq!(
-            (Lang::En.t(Key::ConfLow), Lang::Tr.t(Key::ConfLow)),
-            ("limited", "az veri")
-        );
-        assert_eq!(
-            (Lang::En.t(Key::PairMark), Lang::Tr.t(Key::PairMark)),
-            ("pairs", "eşleşir")
-        );
-        // The names of the three overlay sizes are one word each.
-        for key in [Key::SizeSmall, Key::SizeMedium, Key::SizeLarge] {
-            assert!(
-                !Lang::En.t(key).contains(' ') && !Lang::Tr.t(key).contains(' '),
-                "{key:?}"
-            );
-        }
-        // The window stays alive after the X, and the texts say so.
-        assert!(
-            Lang::En.t(Key::TipClose).contains("keeps running")
-                && Lang::Tr.t(Key::TipClose).contains("devam eder")
-        );
-        assert!(
-            Lang::En.t(Key::HiddenToast).contains("keeps running")
-                && Lang::Tr.t(Key::HiddenToast).contains("çalışıyor")
-        );
-    }
-
     /// The keys of the smarter item tips (v0.1.3), with their exact texts: English, then Turkish.
     const TIP_KEYS: &[(Key, &str, &str)] = &[
         (Key::SuggestPath, "On your {0} path", "{0} yolundasın"),

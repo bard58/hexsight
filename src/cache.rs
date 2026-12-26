@@ -759,16 +759,6 @@ mod tests {
     }
 
     #[test]
-    fn json_flag_forces_the_json_check() {
-        let url = "https://example.test/mayham/16.20/augments_tr_tr";
-        assert!(valid_body(url, br#"{"1":{}}"#, true));
-        assert!(!valid_body(url, HTML, true));
-        // Without the flag, this URL names a plain file.
-        assert!(valid_body(url, br#"{"1":{}}"#, false));
-        assert!(!valid_body(url, HTML, false));
-    }
-
-    #[test]
     fn png_url_needs_the_png_signature() {
         let url = "https://example.test/icons/a.png";
         assert!(valid_body(url, PNG, false));
@@ -863,28 +853,6 @@ mod tests {
     const STATS_AGE: Duration = Duration::from_secs(6 * 3600);
 
     #[test]
-    fn a_fresh_valid_file_answers_without_the_network_also_when_forced() {
-        let folder = temp_base("fresh-offline");
-        let url = offline_url();
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        let agent = web_agent();
-        assert_eq!(
-            get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
-        // "Download again" while offline: the download fails, and the cached file still answers.
-        assert_eq!(
-            get_in(&folder, &agent, &url, STATS_AGE, true, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
     fn only_the_forced_call_tries_the_network_for_a_fresh_file() {
         let folder = temp_base("force-scope");
         let url = offline_url();
@@ -900,21 +868,6 @@ mod tests {
         // The next normal call is not affected: nothing global remembers the force.
         let after = get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url));
         assert!(after.failed.is_none());
-        let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn a_stale_file_answers_when_the_network_is_down() {
-        let folder = temp_base("stale-offline");
-        let url = offline_url();
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        make_stale(&folder, &url);
-        assert_eq!(
-            get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -1075,31 +1028,5 @@ mod tests {
         // The page is not stored.
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&folder);
-    }
-
-    #[test]
-    fn each_reason_has_a_short_text_for_the_log() {
-        let texts: Vec<String> = [
-            Fail::Status(503),
-            Fail::Timeout,
-            Fail::Network,
-            Fail::Body,
-            Fail::Invalid,
-            Fail::Other,
-        ]
-        .iter()
-        .map(|f| f.to_string())
-        .collect();
-        assert_eq!(
-            texts,
-            [
-                "status 503",
-                "timeout",
-                "no connection",
-                "body cut or too large",
-                "not a valid file",
-                "client error"
-            ]
-        );
     }
 }

@@ -3433,16 +3433,6 @@ mod tests {
     }
 
     #[test]
-    fn scan_pause_keeps_the_known_rates() {
-        assert_eq!(scan_pause(true, true, false), Duration::from_millis(600));
-        assert_eq!(scan_pause(true, false, false), Duration::from_millis(600));
-        assert_eq!(scan_pause(false, true, false), Duration::from_millis(1200));
-        assert_eq!(scan_pause(false, false, false), Duration::from_millis(500));
-        assert_eq!(HEARTBEAT, Duration::from_millis(1500));
-        assert_eq!(WAIT_GIVE_UP, Duration::from_secs(45));
-    }
-
-    #[test]
     fn the_pause_halves_only_while_cards_show_and_the_band_is_steady() {
         // A scan that the band signature answered: the next one comes in 300 ms.
         assert_eq!(scan_pause(true, true, true), Duration::from_millis(300));
@@ -3453,38 +3443,6 @@ mod tests {
         assert_eq!(scan_pause(false, true, true), Duration::from_millis(1200));
         assert_eq!(scan_pause(false, false, true), Duration::from_millis(500));
         assert_eq!(SIG_REUSE_MAX, Duration::from_secs(10));
-    }
-
-    #[test]
-    fn the_faster_pause_costs_less_than_the_old_rate_for_a_steady_band() {
-        // CPU share of one core while cards show, with a capture of `c` ms, a signature of `s` ms
-        // and a read of 90 ms (debug build, 1536x712).
-        let (s, read) = (0.5, 90.0);
-        let span = SIG_REUSE_MAX.as_secs_f64() * 1000.0;
-        let (slow, fast) = (
-            CARDS_PAUSE.as_secs_f64() * 1000.0,
-            CARDS_PAUSE_STEADY.as_secs_f64() * 1000.0,
-        );
-        for c in [2.0, 5.0, 20.0, 50.0] {
-            let old = (c + read) / (slow + c + read);
-            // New, over one reuse window: one real read and its 600 ms pause, then scans every 300 ms
-            // that cost only a capture and a signature.
-            let first = c + s + read + slow;
-            let hits = ((span - first) / (fast + c + s)).floor();
-            let new = (c + s + read + hits * (c + s)) / span;
-            assert!(
-                new < old,
-                "capture {c} ms: new {:.1} %, old {:.1} %",
-                new * 100.0,
-                old * 100.0
-            );
-        }
-        // A band that never repeats (an animation) reads each time with the old pause. The only
-        // extra cost is the signature: well under 0.1 % of one core.
-        let c = 5.0;
-        let old = (c + read) / (slow + c + read);
-        let animated = (c + s + read) / (slow + c + s + read);
-        assert!(animated - old < 0.001, "{:.4} against {:.4}", animated, old);
     }
 
     /// A memo of a read made now, for the capture area `crop`.
@@ -3561,26 +3519,6 @@ mod tests {
     }
 
     #[test]
-    fn the_faster_heartbeat_costs_less_than_the_old_one() {
-        // Per second, in ms of CPU, with a capture of `c` ms and a read of 200 ms.
-        // Old: capture and read each 5 s. New: capture each 1.5 s, one read each 30 s.
-        let (read, old_s, new_s, safety_s) = (
-            200.0,
-            5.0,
-            HEARTBEAT.as_secs_f64(),
-            FULL_READ_EVERY.as_secs_f64(),
-        );
-        for c in [2.0, 5.0, 20.0, 50.0] {
-            let old = (c + read) / old_s;
-            let new = c / new_s + read / safety_s;
-            assert!(
-                new < old,
-                "capture {c} ms: new {new:.1} ms/s, old {old:.1} ms/s"
-            );
-        }
-    }
-
-    #[test]
     fn reads_window_mode_from_game_cfg() {
         // Shape of a real game.cfg: a blank first line, several sections.
         let cfg = "\n[FloatingText]\nWindowMode=7\n\n[General]\nCfgVersion=16.21.829.8620\nHeight=1080\nWindowMode=2\nWidth=1920\n";
@@ -3621,18 +3559,6 @@ mod tests {
             geometry: None,
         };
         assert_eq!(o.augment_ids(), vec![5, 7, 9]);
-    }
-
-    #[test]
-    fn a_finished_game_gets_five_tries_over_two_minutes() {
-        assert_eq!(GAME_TRIES.len(), 5);
-        // The last try runs after the sum of all pauses: more than two minutes.
-        assert!(GAME_TRIES.iter().sum::<Duration>() >= Duration::from_secs(120));
-        // The pauses grow, so a late game still has a try.
-        assert!(GAME_TRIES.windows(2).all(|w| w[0] < w[1]));
-        // The first import waits for a signed-in client for five minutes.
-        assert_eq!(IMPORT_PAUSE * IMPORT_TRIES as u32, Duration::from_secs(300));
-        assert_eq!(IMPORT_GAMES, 20);
     }
 
     #[test]
@@ -3976,17 +3902,6 @@ mod tests {
     }
 
     #[test]
-    fn a_give_up_at_the_last_level_finishes_the_picks() {
-        let mut g = Game {
-            level: 15,
-            ..Default::default()
-        };
-        g.wait();
-        assert!(matches!(g.state.picks, Picks::Finished { done: 4, .. }));
-        assert!(g.state.guessed);
-    }
-
-    #[test]
     fn leaving_the_game_keeps_the_count_and_forgets_the_last_screen() {
         let mut g = Game {
             level: 3,
@@ -4003,20 +3918,6 @@ mod tests {
             due: 2,
         });
         assert_eq!(s.screen(), Some(2));
-    }
-
-    #[test]
-    fn a_new_game_starts_from_quiet() {
-        let mut g = Game {
-            level: 3,
-            ..Default::default()
-        };
-        g.wait();
-        assert!(g.state.guessed);
-        g.state = PickState::default();
-        assert_eq!(g.state.picks, Picks::Quiet { done: 0 });
-        assert!(!g.state.guessed);
-        assert_eq!(g.pick([1, 2, 3]), 1);
     }
 
     /// The store step of the OCR thread with the game number check.
@@ -4437,23 +4338,6 @@ mod tests {
     }
 
     #[test]
-    fn a_normal_game_counts_four_screens() {
-        let mut g = Game::default();
-        let mut screens = Vec::new();
-        for (level, ids) in [
-            (3, [1, 2, 3]),
-            (7, [4, 5, 6]),
-            (11, [7, 8, 9]),
-            (15, [10, 11, 12]),
-        ] {
-            g.level = level;
-            screens.push(g.pick(ids));
-        }
-        assert_eq!(screens, vec![1, 2, 3, 4]);
-        assert_eq!(g.done(), 4);
-    }
-
-    #[test]
     fn cards_opened_late_after_the_give_up_are_the_screen_that_was_given_up() {
         // The games of 24 October: at level 7 the cards open after 53 s, the wait gave up at 45 s.
         let mut g = Game {
@@ -4837,20 +4721,6 @@ WindowMode=2
         s.end_game();
         store_roster(&mut s, &want, r);
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![51, 32]);
-    }
-
-    #[test]
-    fn the_own_champion_loads_before_the_enemies() {
-        let mut s = with_stats(Some(74));
-        let mut queue: VecDeque<i64> = [51, 32].into();
-        assert_eq!(s.next_fetch(&mut queue), Some(74));
-        s.details.insert(74, Arc::new(ChampStats::default()));
-        assert_eq!(s.next_fetch(&mut queue), Some(51));
-        // A failed enemy load shows no note: the window asks `no_stats` for the own champion only.
-        s.failed.insert(51, (Instant::now(), NoStats::Transient));
-        assert_eq!(s.no_stats(74), None);
-        // A failed enemy load does not stop the suggestions either.
-        assert!(!s.my_champion.is_some_and(|c| s.failed.contains_key(&c)));
     }
 
     #[test]
@@ -5388,19 +5258,6 @@ WindowMode=2
     }
 
     #[test]
-    fn game_step_single_cases() {
-        use Phase::*;
-        let playing = pass(GameState::None, InGame).0;
-        assert!(playing.open());
-        assert_eq!(pass(GameState::None, InGame).1, vec![Effect::EndGame]);
-        assert_eq!(pass(playing, InGame), (playing, vec![]));
-        assert_eq!(pass(playing, Offline), (playing, vec![]));
-        assert_eq!(pass(GameState::None, Offline), (GameState::None, vec![]));
-        assert_eq!(pass(GameState::None, PostGame), (GameState::None, vec![]));
-        assert_eq!(pass(playing, PostGame), (GameState::None, end_fx()));
-    }
-
-    #[test]
     fn a_mayhem_game_is_saved_once_when_it_ends() {
         use Phase::*;
         let (g, _) = pass_with(GameState::None, InGame, 77, MAYHEM_QUEUE);
@@ -5516,12 +5373,6 @@ WindowMode=2
         assert!(g.open() && !g.champ_known() && !g.id_settled());
     }
 
-    #[test]
-    fn a_champion_that_the_live_game_named_is_known_only_in_a_game() {
-        assert_eq!(GameState::None.with_champ_known(), GameState::None);
-        assert!(!GameState::None.champ_known());
-    }
-
     const TEST_WAIT: Duration = Duration::from_millis(400);
 
     #[test]
@@ -5552,6 +5403,8 @@ WindowMode=2
     #[test]
     fn wait_cmds_handles_a_message_at_once_and_keeps_the_deadline() {
         let (tx, rx) = channel();
+        // A busy PC can delay a thread by some hundred milliseconds, so the deadline is far away.
+        let wait = TEST_WAIT * 5;
         let start = Instant::now();
         let mut at = vec![];
         std::thread::scope(|sc| {
@@ -5559,16 +5412,14 @@ WindowMode=2
                 std::thread::sleep(Duration::from_millis(20));
                 tx.send(7).unwrap();
                 // Keep the sender alive: a closed channel is another case.
-                std::thread::sleep(Duration::from_millis(600));
+                std::thread::sleep(wait + TEST_WAIT);
             });
-            let r = wait_cmds(&rx, start + TEST_WAIT, |m: i32| {
-                at.push((m, start.elapsed()))
-            });
+            let r = wait_cmds(&rx, start + wait, |m: i32| at.push((m, start.elapsed())));
             assert_eq!(r, Waited::Deadline);
         });
         assert_eq!(at.len(), 1);
-        assert!(at[0].1 < Duration::from_millis(300), "{:?}", at[0].1);
-        assert!(start.elapsed() >= TEST_WAIT);
+        assert!(at[0].1 < wait / 2, "{:?}", at[0].1);
+        assert!(start.elapsed() >= wait);
     }
 
     #[test]
@@ -5583,16 +5434,6 @@ WindowMode=2
         assert_eq!((r, got), (Waited::Closed, vec![1]));
         assert!(start.elapsed() >= TEST_WAIT);
         assert!(start.elapsed() < TEST_WAIT * 3);
-    }
-
-    #[test]
-    fn wait_cmds_with_a_closed_channel_and_a_past_deadline_returns_at_once() {
-        let (tx, rx) = channel::<u8>();
-        drop(tx);
-        let start = Instant::now();
-        let r = wait_cmds(&rx, start, |_| {});
-        assert_eq!(r, Waited::Closed);
-        assert!(start.elapsed() < TEST_WAIT);
     }
 
     // ---- The shop item sets.

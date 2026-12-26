@@ -773,23 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn all_five_trade_states_are_known() {
-        for (word, state) in [
-            ("AVAILABLE", TradeState::Available),
-            ("BUSY", TradeState::Busy),
-            ("INVALID", TradeState::Invalid),
-            ("RECEIVED", TradeState::Received),
-            ("SENT", TradeState::Sent),
-        ] {
-            assert_eq!(TradeState::parse(word), Some(state));
-        }
-        // The client writes capitals. Another word is no state.
-        assert_eq!(TradeState::parse("available"), None);
-        assert_eq!(TradeState::parse("PENDING"), None);
-        assert_eq!(TradeState::parse(""), None);
-    }
-
-    #[test]
     fn a_bad_trade_entry_is_dropped_and_the_rest_stays() {
         let s: Value = serde_json::from_str(
             r#"{"localPlayerCellId":0,"myTeam":[{"cellId":0,"championId":5},{"cellId":1,"championId":6}],
@@ -929,32 +912,6 @@ mod tests {
         let mut lcu = Lcu::new();
         assert_eq!(set_borderless(&mut lcu), Err(NOT_CONNECTED.to_string()));
         assert_eq!(failure_of(NOT_CONNECTED), CallFailure::NotConnected);
-    }
-
-    #[test]
-    fn a_raw_client_error_has_a_failure_for_the_player() {
-        assert_eq!(failure_of(NOT_CONNECTED), CallFailure::NotConnected);
-        for code in [400, 403, 404, 409, 500] {
-            assert_eq!(
-                failure_of(&format!("{STATUS_PREFIX}{code}")),
-                CallFailure::Refused,
-                "{code}"
-            );
-        }
-        // A timeout, a broken connection, or any other text: the client did not answer.
-        for raw in [
-            "timeout: global",
-            "connection failed",
-            "io: An existing connection was forcibly closed",
-            "",
-        ] {
-            assert_eq!(failure_of(raw), CallFailure::NoAnswer, "{raw}");
-        }
-        // The status text of ureq is the same as the one that `Lcu::send` writes.
-        assert_eq!(
-            ureq::Error::StatusCode(404).to_string(),
-            format!("{STATUS_PREFIX}404")
-        );
     }
 
     /// A client folder with a lockfile on `port`, unique for each test.

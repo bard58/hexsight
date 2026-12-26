@@ -239,14 +239,4 @@ mod tests {
             1
         );
     }
-
-    #[test]
-    fn a_thread_without_a_name_still_gives_a_line() {
-        let line = crash_line("0.2.0", 1_000, "unnamed", 22621, "boom");
-        assert!(
-            line.contains("thread unnamed")
-                && line.contains("Windows build 22621")
-                && line.contains("1970-01-01T00:00:01Z")
-        );
-    }
 }

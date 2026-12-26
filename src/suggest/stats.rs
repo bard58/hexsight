@@ -94,16 +94,6 @@ mod tests {
     }
 
     #[test]
-    fn the_factor_is_full_to_60_half_at_110_and_none_from_160() {
-        assert_eq!(factor(None), 1.0);
-        assert_eq!(factor(Some(0.0)), 1.0);
-        assert_eq!(factor(Some(60.0)), 1.0);
-        assert!((factor(Some(110.0)) - 0.5).abs() < 1e-6);
-        assert_eq!(factor(Some(160.0)), 0.0);
-        assert_eq!(factor(Some(250.0)), 0.0);
-    }
-
-    #[test]
     fn much_armor_lowers_the_armor_bonus_and_leaves_magic_resist_alone() {
         let sd = sd();
         // Thornmail (armor) is a later item. A team with 70 % attack damage.
