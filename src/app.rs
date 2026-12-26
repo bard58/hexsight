@@ -11681,8 +11681,13 @@ mod tests {
     const MONITORS: [(f32, f32); 2] = [(760.0, 680.0), (600.0, 520.0)];
 
     /// Lay out the full main window for some frames on a monitor of height `monitor_h`.
-    /// Returns the content height that `window_ui` measures, and the tallest window.
-    fn window_height(app: &mut App, v: &View, monitor_h: f32) -> (f32, f32) {
+    /// Returns the content height that `window_ui` measures, the tallest window, and the shapes of the
+    /// last frame.
+    fn window_height(
+        app: &mut App,
+        v: &View,
+        monitor_h: f32,
+    ) -> (f32, f32, Vec<egui::epaint::ClippedShape>) {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let monitor = egui::ViewportInfo {
@@ -11690,6 +11695,7 @@ mod tests {
             ..Default::default()
         };
         let (mut used, mut max) = (0.0, 0.0);
+        let mut shapes = Vec::new();
         // Several frames: the scroll area and the fades settle after the first one.
         for i in 0..10 {
             let input = egui::RawInput {
@@ -11701,13 +11707,14 @@ mod tests {
                 viewports: std::iter::once((egui::ViewportId::ROOT, monitor.clone())).collect(),
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| {
+            let mut out = ctx.run_ui(input, |ui| {
                 used = app.window_ui(ui, v);
                 max = App::max_height(ui.ctx());
-            })
-            .drop_without_applying_deltas();
+            });
+            shapes = std::mem::take(&mut out.shapes);
+            out.drop_without_applying_deltas();
         }
-        (used, max)
+        (used, max, shapes)
     }
 
     /// Static data with `n` champions (ids 1 to n), three augments with long names, and some items.
@@ -11771,7 +11778,7 @@ mod tests {
                 for (monitor_h, max) in MONITORS {
                     let mut app = test_app(Settings::default(), lang);
                     app.page = page;
-                    let (used, measured) = window_height(&mut app, &v, monitor_h);
+                    let (used, measured, _) = window_height(&mut app, &v, monitor_h);
                     assert_eq!(measured, max, "the test input sets the monitor size");
                     assert!(
                         used <= max,
@@ -12013,7 +12020,7 @@ mod tests {
                         lang,
                     );
                     app.debug_first_run = true;
-                    let (used, measured) = window_height(&mut app, v, monitor_h);
+                    let (used, measured, _) = window_height(&mut app, v, monitor_h);
                     assert_eq!(measured, max, "the test input sets the monitor size");
                     if used > max {
                         cut.push(format!(
@@ -12033,14 +12040,14 @@ mod tests {
         assert!(cut.is_empty(), "the window cuts the footer: {cut:#?}");
         // The fullest champ select needs the scroll area on the small screen, and the shortest one does not.
         let mut app = test_app(Settings::default(), Lang::Tr);
-        let (used, max) = window_height(&mut app, &select(10, 2), 600.0);
+        let (used, max, _) = window_height(&mut app, &select(10, 2), 600.0);
         assert!(
             app.main_h.is_some_and(|h| h > room_of(max)) && used <= max && used >= max - 2.0,
             "{used:.1} of {max}, page {:?}",
             app.main_h
         );
         let mut app = test_app(Settings::default(), Lang::Tr);
-        let (used, max) = window_height(&mut app, &select(1, 0), 760.0);
+        let (used, max, _) = window_height(&mut app, &select(1, 0), 760.0);
         assert!(
             app.main_h.is_some_and(|h| h <= room_of(max)) && used < max - 20.0,
             "{used:.1} of {max}, page {:?}",
@@ -13605,15 +13612,7 @@ mod tests {
             details: Some(spell_stats(&[([4, 6], 1, 9_000)])),
             ..pick_view()
         };
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 900.0))),
-            ..Default::default()
-        };
-        let out = ctx.run_ui(input, |ui| app.spells_card(ui, &v));
-        let texts = painted_text(&out.shapes);
-        out.drop_without_applying_deltas();
+        let texts = part_texts(&app, |app, ui| app.spells_card(ui, &v));
         assert!(
             texts.contains(&Lang::Tr.t(Key::SpellsLabel).to_string()),
             "{texts:?}"
@@ -13782,7 +13781,8 @@ mod tests {
         }
     }
 
-    /// The shapes of the last of `n` frames, 0.1 seconds apart, on a screen of `size` points.
+    /// The shapes of the last of `n` frames on a screen of this size. A frame is 0.1 seconds after
+    /// the one before.
     fn paint_frames(
         size: Vec2,
         n: usize,
@@ -13806,39 +13806,15 @@ mod tests {
 
     /// The texts that a part of the window paints, after some frames.
     fn part_texts(app: &App, paint: impl Fn(&App, &mut Ui)) -> Vec<String> {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut texts = Vec::new();
-        for i in 0..6 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 900.0))),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| paint(app, ui));
-            texts = painted_text(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        texts
+        painted_text(&paint_frames(vec2(MAIN_W, 900.0), 6, |ui| paint(app, ui)))
     }
 
     /// The texts of the whole main page (no scroll), for one setting and one language.
     fn page_texts(settings: Settings, lang: Lang, v: &View) -> Vec<String> {
         let mut app = test_app(settings, lang);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut texts = Vec::new();
-        for i in 0..4 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 1600.0))),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.main_page(ui, v));
-            texts = painted_text(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        texts
+        painted_text(&paint_frames(vec2(MAIN_W, 1600.0), 4, |ui| {
+            app.main_page(ui, v)
+        }))
     }
 
     #[test]
@@ -14037,7 +14013,7 @@ mod tests {
             // The page fits both heights: it scrolls above the room, and the footer stays.
             for (monitor_h, max) in MONITORS {
                 let mut app = test_app(Settings::default(), lang);
-                let (used, measured) = window_height(&mut app, &v, monitor_h);
+                let (used, measured, _) = window_height(&mut app, &v, monitor_h);
                 assert_eq!(measured, max);
                 assert!(
                     used <= max,
@@ -14786,33 +14762,20 @@ mod tests {
             for m in app.ready_at.values_mut() {
                 m.since -= std::time::Duration::from_secs(2);
             }
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let mut strokes = 0;
-            for i in 0..3 {
-                let input = egui::RawInput {
-                    time: Some(i as f64 / 10.0),
-                    screen_rect: Some(Rect::from_min_size(
-                        pos2(0.0, 0.0),
-                        vec2(OVERLAY_WINDOW_W, 400.0),
-                    )),
-                    ..Default::default()
-                };
-                let out = ctx.run_ui(input, |ui| app.overlay_ui(ui, &v));
-                strokes = shapes_in_order(&out.shapes)
-                    .iter()
-                    .filter(|s| match s {
-                        egui::Shape::Rect(r) => {
-                            r.stroke.width == 1.5
-                                && r.stroke.color.g() > r.stroke.color.r()
-                                && r.stroke.color.a() > 0
-                        }
-                        _ => false,
-                    })
-                    .count();
-                out.drop_without_applying_deltas();
-            }
-            strokes
+            let shapes = paint_frames(vec2(OVERLAY_WINDOW_W, 400.0), 3, |ui| {
+                app.overlay_ui(ui, &v)
+            });
+            shapes_in_order(&shapes)
+                .iter()
+                .filter(|s| match s {
+                    egui::Shape::Rect(r) => {
+                        r.stroke.width == 1.5
+                            && r.stroke.color.g() > r.stroke.color.r()
+                            && r.stroke.color.a() > 0
+                    }
+                    _ => false,
+                })
+                .count()
         };
         // One ready pick (6653): one green outline while dead, none while alive.
         assert_eq!(outlines(true), 1);
@@ -15637,23 +15600,8 @@ mod tests {
     /// Like `overlay_texts`, with the rect and the color of each text.
     fn overlay_boxes(lang: Lang, v: &View) -> (Vec<(String, Rect, Color32)>, Option<Vec2>) {
         let mut app = test_app(Settings::default(), lang);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut boxes = Vec::new();
-        for i in 0..4 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(
-                    pos2(0.0, 0.0),
-                    vec2(OVERLAY_WINDOW_W, 400.0),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |ui| app.overlay_ui(ui, v));
-            boxes = painted_boxes(&out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        (boxes, app.overlay_size)
+        let shapes = paint_frames(vec2(OVERLAY_WINDOW_W, 400.0), 4, |ui| app.overlay_ui(ui, v));
+        (painted_boxes(&shapes), app.overlay_size)
     }
 
     #[test]
@@ -16197,23 +16145,10 @@ mod tests {
         v: &View,
         scroll: Option<f32>,
     ) -> Vec<egui::epaint::ClippedShape> {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
         app.debug_scroll = scroll;
-        let mut shapes = Vec::new();
-        for i in 0..6 {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, v);
-            });
-            shapes = std::mem::take(&mut out.shapes);
-            out.drop_without_applying_deltas();
-        }
-        shapes
+        paint_frames(vec2(MAIN_W, 680.0), 6, |ui| {
+            app.window_ui(ui, v);
+        })
     }
 
     /// Every text of a shape list with the rect it covers and its color.
@@ -16247,34 +16182,24 @@ mod tests {
         shapes: &[egui::epaint::ClippedShape],
         pick: impl Fn(&egui::epaint::CircleShape) -> bool,
     ) -> Vec<egui::epaint::CircleShape> {
-        fn walk(
-            shape: &egui::Shape,
-            pick: &dyn Fn(&egui::epaint::CircleShape) -> bool,
-            out: &mut Vec<egui::epaint::CircleShape>,
-        ) {
-            match shape {
-                egui::Shape::Circle(c) if pick(c) => out.push(*c),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, pick, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &pick, &mut out));
-        out
+        shapes_in_order(shapes)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Circle(c) if pick(&c) => Some(c),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The meshes of a shape list.
     fn meshes(shapes: &[egui::epaint::ClippedShape]) -> Vec<std::sync::Arc<egui::epaint::Mesh>> {
-        fn walk(shape: &egui::Shape, out: &mut Vec<std::sync::Arc<egui::epaint::Mesh>>) {
-            match shape {
-                egui::Shape::Mesh(m) => out.push(m.clone()),
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                _ => {}
-            }
-        }
-        let mut out = Vec::new();
-        shapes.iter().for_each(|c| walk(&c.shape, &mut out));
-        out
+        shapes_in_order(shapes)
+            .into_iter()
+            .filter_map(|s| match s {
+                egui::Shape::Mesh(m) => Some(m),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -16857,58 +16782,9 @@ mod tests {
             error: Some(LoadError::Download(Key::LoadingData)),
             ..pick_view()
         };
-        let (mut app, sent) = test_app_rx(Settings::default(), Lang::En);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut frame = |i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, &v);
-            });
-            let boxes = painted_boxes(&out.shapes);
-            out.shapes.clear();
-            out.drop_without_applying_deltas();
-            boxes
-        };
-        let boxes = frame(0, vec![]);
-        let at = boxes
-            .iter()
-            .find(|(t, ..)| t == "Try again")
-            .expect("the button")
-            .1
-            .center();
-        frame(1, vec![egui::Event::PointerMoved(at)]);
-        frame(2, vec![]);
-        assert!(
-            sent.try_recv().is_err(),
-            "a frame sent a call without a click"
-        );
-        let button = egui::PointerButton::Primary;
-        frame(
-            3,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        frame(
-            4,
-            vec![egui::Event::PointerButton {
-                pos: at,
-                button,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-        );
-        assert!(matches!(sent.try_recv(), Ok(Cmd::Reload)));
-        assert!(sent.try_recv().is_err());
+        let mut app = test_app(Settings::default(), Lang::En);
+        let sent = click_text(&mut app, &v, "Try again", None);
+        assert!(matches!(sent.as_slice(), [Cmd::Reload]));
     }
 
     #[test]
@@ -17336,13 +17212,13 @@ mod tests {
         ))
     }
 
-    /// The My games page on one egui context, so that a click can run over several frames.
-    struct GamesFrames {
+    /// The window on one egui context, so that a click can run over several frames.
+    struct WindowFrames {
         ctx: egui::Context,
         n: usize,
     }
 
-    impl GamesFrames {
+    impl WindowFrames {
         fn new() -> Self {
             let ctx = egui::Context::default();
             theme::setup(&ctx);
@@ -17414,26 +17290,11 @@ mod tests {
     /// The scroll of the My games page in the tests that look at rows under the header.
     const GAMES_SCROLL: f32 = 420.0;
 
-    /// The scroll offset that puts a text that sits at `y` in the window (it is `y` at offset 250) at `want`.
-    fn scroll_to(y: f32, want: f32) -> f32 {
-        GAMES_SCROLL + y - want
-    }
-
     #[test]
     fn my_games_lists_the_newest_ten_games_with_the_result_the_score_the_length_the_date_and_the_augments()
      {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: dated_games(120),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
-            app.debug_clock = games_clock();
+            let (mut app, v) = stats_app(lang, dated_games(120));
             let shapes = window_frame(&mut app, &v, None);
             let boxes = painted_boxes(&shapes);
             let rows = row_boxes(&boxes);
@@ -17614,20 +17475,9 @@ mod tests {
 
     #[test]
     fn show_all_lists_up_to_a_hundred_rows_and_show_fewer_takes_them_back() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: dated_games(120),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
-            app.debug_clock = games_clock();
-            app.debug_scroll = Some(GAMES_SCROLL);
-            let mut page = GamesFrames::new();
+            let (mut app, v) = stats_app(lang, dated_games(120));
+            let mut page = WindowFrames::new();
             let shapes = page.settle(&mut app, &v);
             let boxes = painted_boxes(&shapes);
             assert_eq!(row_boxes(&boxes).len(), 10, "{lang:?}");
@@ -17672,14 +17522,15 @@ mod tests {
                 "{lang:?}: {} champion icons",
                 discs.len()
             );
-            // "Show fewer" is under the hundredth row. Scroll there, click it, and the list is short again.
+            // "Show fewer" is under the hundredth row. Scroll it to 300 points from the top of the
+            // window, click it, and the list is short again.
             let button = boxes
                 .iter()
                 .find(|(t, ..)| t == lang.t(Key::GamesShowLess))
                 .unwrap()
                 .1;
             assert!(button.center().y > rows[99].1.center().y, "{lang:?}");
-            app.debug_scroll = Some(scroll_to(button.center().y, 300.0));
+            app.debug_scroll = Some(GAMES_SCROLL + button.center().y - 300.0);
             let shapes = page.settle(&mut app, &v);
             let button = painted_boxes(&shapes)
                 .into_iter()
@@ -17709,19 +17560,9 @@ mod tests {
 
     #[test]
     fn ten_games_or_fewer_have_no_show_all_button_and_no_games_still_lists_nothing() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
             for n in [1, 7, 10] {
-                let v = View {
-                    phase: Phase::Idle,
-                    offer: None,
-                    sd: Some(sd.clone()),
-                    history: dated_games(n),
-                    ..pick_view()
-                };
-                let mut app = test_app(Settings::default(), lang);
-                app.page = Page::Games;
-                app.debug_clock = games_clock();
+                let (mut app, v) = stats_app(lang, dated_games(n));
                 let boxes = painted_boxes(&window_frame(&mut app, &v, None));
                 assert_eq!(row_boxes(&boxes).len(), n as usize, "{lang:?} {n} games");
                 assert!(
@@ -17733,15 +17574,7 @@ mod tests {
                 );
             }
             // The first read of the history shows the empty page, not an empty list.
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: Arc::new(Vec::new()),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
+            let (mut app, v) = stats_app(lang, Arc::new(Vec::new()));
             let boxes = painted_boxes(&window_frame(&mut app, &v, None));
             assert!(
                 row_boxes(&boxes).is_empty()
@@ -17758,18 +17591,9 @@ mod tests {
     fn games_of_six_champions() -> Arc<Vec<Game>> {
         let champions = [6, 1, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 5, 5];
         let game = |i: usize| Game {
-            id: (100 - i) as i64,
-            date: String::new(),
-            queue: 2400,
-            champion: champions[i],
-            augments: vec![1, 2],
             // All wins, so the order of the champions is the number of games, then the id.
-            win: true,
             kills: i as u32,
-            deaths: 4,
-            assists: 9,
-            secs: 1200,
-            report: None,
+            ..stat_game(i, champions[i], true, &[1, 2])
         };
         Arc::new((0..champions.len()).map(game).collect())
     }
@@ -17795,21 +17619,10 @@ mod tests {
 
     #[test]
     fn the_champion_list_keeps_five_and_the_switch_all_champions_lists_every_one() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: games_of_six_champions(),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
+            let (mut app, v) = stats_app(lang, games_of_six_champions());
             app.stats_tab = StatsTab::Champions;
-            app.debug_clock = games_clock();
-            app.debug_scroll = Some(GAMES_SCROLL);
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let shapes = page.settle(&mut app, &v);
             // The five most played, the most games first. Champion 6 played once and is not among them.
             let five: Vec<String> = [1, 2, 3, 4, 5]
@@ -17857,17 +17670,8 @@ mod tests {
             assert!(!app.champions_all);
         }
         // Forty champions, three games each: the switch lists all forty.
-        let v = View {
-            phase: Phase::Idle,
-            offer: None,
-            sd: Some(sd.clone()),
-            history: dated_games(120),
-            ..pick_view()
-        };
-        let mut app = test_app(Settings::default(), Lang::En);
-        app.page = Page::Games;
+        let (mut app, v) = stats_app(Lang::En, dated_games(120));
         app.stats_tab = StatsTab::Champions;
-        app.debug_clock = games_clock();
         // A row out of view does not paint, so look at a few scroll positions. The short list
         // is whole in the frame with the most rows. The long list is the union of all frames
         // (the names of the quick rows are among its names).
@@ -17891,15 +17695,7 @@ mod tests {
         assert_eq!(union.len(), 40);
         // Five champions or fewer: there is nothing more to list, so there is no switch.
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: many_games(30, MY_CHAMPIONS as i64),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
+            let (mut app, v) = stats_app(lang, many_games(30, MY_CHAMPIONS as i64));
             app.stats_tab = StatsTab::Champions;
             let boxes = painted_boxes(&window_frame(&mut app, &v, None));
             assert!(
@@ -17986,7 +17782,7 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             let (mut app, v) = stats_app(lang, dated_games(30));
             app.debug_scroll = Some(0.0);
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             let today = boxes
                 .iter()
@@ -18143,7 +17939,7 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             let (mut app, v) = stats_app(lang, dated_games(30));
             app.stats_tab = StatsTab::Augments;
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             let row = boxes
                 .iter()
@@ -18203,7 +17999,7 @@ mod tests {
         for lang in [Lang::En, Lang::Tr] {
             let (mut app, v) = stats_app(lang, Arc::new(games.clone()));
             app.stats_tab = StatsTab::Champions;
-            let mut page = GamesFrames::new();
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             let label = |key| {
                 boxes
@@ -18379,20 +18175,9 @@ mod tests {
 
     #[test]
     fn a_hover_on_a_row_names_the_champion_and_the_augments_in_pick_order() {
-        let sd = window_data(40);
         for lang in [Lang::En, Lang::Tr] {
-            let v = View {
-                phase: Phase::Idle,
-                offer: None,
-                sd: Some(sd.clone()),
-                history: dated_games(30),
-                ..pick_view()
-            };
-            let mut app = test_app(Settings::default(), lang);
-            app.page = Page::Games;
-            app.debug_clock = games_clock();
-            app.debug_scroll = Some(GAMES_SCROLL);
-            let mut page = GamesFrames::new();
+            let (mut app, v) = stats_app(lang, dated_games(30));
+            let mut page = WindowFrames::new();
             let boxes = painted_boxes(&page.settle(&mut app, &v));
             // Row 4 is a win with champion 5 and six augments: 1, 2, 3, 7, 1, 2 (the data names 1, 2, 3 and 7).
             let row = row_boxes(&boxes)[4].1;
@@ -18577,70 +18362,26 @@ mod tests {
         let v = idle_view();
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let frame = |app: &mut App, i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, &v);
-            });
-            let shapes = std::mem::take(&mut out.shapes);
-            out.drop_without_applying_deltas();
-            shapes
-        };
-        let mut shapes = Vec::new();
-        for i in 0..6 {
-            shapes = frame(&mut app, i, vec![]);
-        }
+        let mut page = WindowFrames::new();
+        let shapes = page.settle(&mut app, &v);
         // The keycap of the overlay key shows "F8".
         let cap = painted_boxes(&shapes)
             .into_iter()
             .find(|(t, _, _)| t == "F8")
             .expect("the keycap F8")
             .1;
-        let click = |at: egui::Pos2, pressed: bool| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        let at = cap.center();
-        let mut i = 6;
-        for events in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![click(at, true)],
-            vec![click(at, false)],
-            vec![],
-        ] {
-            frame(&mut app, i, events);
-            i += 1;
-        }
+        let shapes = page.click(&mut app, &v, cap.center());
         assert!(
             app.rebinding.is_some_and(|(w, _)| w == Hotkey::Overlay),
             "the click waits for a key"
         );
         // The keycap now says "Press a key" and it is as wide as it needs. A second click cancels.
-        let shapes = frame(&mut app, i, vec![]);
         let cap = painted_boxes(&shapes)
             .into_iter()
             .find(|(t, _, _)| t == Lang::En.t(Key::HotPress))
             .expect("the keycap says to press a key")
             .1;
-        let at = cap.center();
-        for events in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![click(at, true)],
-            vec![click(at, false)],
-            vec![],
-        ] {
-            i += 1;
-            frame(&mut app, i, events);
-        }
+        page.click(&mut app, &v, cap.center());
         assert!(app.rebinding.is_none(), "the second click cancels");
         // The tip of the keycap says what a click does.
         let tip = hover_texts(&mut app, &v, "F8").expect("the keycap shows");
@@ -18656,49 +18397,14 @@ mod tests {
         let mut app = test_app(Settings::default(), Lang::En);
         app.page = Page::Settings;
         app.settings.overlay_pos = Some([100.0, 100.0]);
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let frame = |app: &mut App, i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, &v);
-            });
-            let shapes = std::mem::take(&mut out.shapes);
-            out.drop_without_applying_deltas();
-            shapes
-        };
-        let mut shapes = Vec::new();
-        for i in 0..6 {
-            shapes = frame(&mut app, i, vec![]);
-        }
+        let mut page = WindowFrames::new();
+        let shapes = page.settle(&mut app, &v);
         let reset = painted_boxes(&shapes)
             .into_iter()
             .find(|(t, _, _)| t == Lang::En.t(Key::SetResetOverlay))
             .expect("the button Reset")
             .1;
-        let at = reset.center();
-        let click = |pressed: bool| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        for (i, events) in [
-            vec![egui::Event::PointerMoved(at)],
-            vec![click(true)],
-            vec![click(false)],
-            vec![],
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            frame(&mut app, 6 + i, events);
-        }
+        page.click(&mut app, &v, reset.center());
         assert_eq!(app.settings.overlay_pos, None);
     }
 
@@ -18728,31 +18434,9 @@ mod tests {
         };
         let frame_meshes = |v: &View, monitor_h: f32| {
             let mut app = test_app(Settings::default(), Lang::En);
-            let ctx = egui::Context::default();
-            theme::setup(&ctx);
-            let monitor = egui::ViewportInfo {
-                monitor_size: Some(vec2(1920.0, monitor_h)),
-                ..Default::default()
-            };
-            let mut found = Vec::new();
-            for i in 0..10 {
-                let input = egui::RawInput {
-                    time: Some(i as f64 / 10.0),
-                    screen_rect: Some(Rect::from_min_size(
-                        pos2(0.0, 0.0),
-                        vec2(MAIN_W, max_height_on(Some(monitor_h))),
-                    )),
-                    viewports: std::iter::once((egui::ViewportId::ROOT, monitor.clone())).collect(),
-                    ..Default::default()
-                };
-                let mut out = ctx.run_ui(input, |ui| {
-                    app.window_ui(ui, v);
-                });
-                found = meshes(&out.shapes);
-                found.retain(|m| m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color == BG));
-                out.shapes.clear();
-                out.drop_without_applying_deltas();
-            }
+            let (_, _, shapes) = window_height(&mut app, v, monitor_h);
+            let mut found = meshes(&shapes);
+            found.retain(|m| m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color == BG));
             (found, app.main_h)
         };
         // The fullest champ select on a small screen scrolls: one fade, four vertices, clear at the top and BG at the bottom.
@@ -18981,27 +18665,8 @@ mod tests {
         let (cmd, sent) = std::sync::mpsc::channel();
         app.h.cmd = cmd;
         app.debug_scroll = scroll;
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        let mut frame = |i: usize, events: Vec<egui::Event>| {
-            let input = egui::RawInput {
-                time: Some(i as f64 / 10.0),
-                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(MAIN_W, 680.0))),
-                events,
-                ..Default::default()
-            };
-            let mut out = ctx.run_ui(input, |ui| {
-                app.window_ui(ui, v);
-            });
-            let boxes = painted_boxes(&out.shapes);
-            out.shapes.clear();
-            out.drop_without_applying_deltas();
-            boxes
-        };
-        let mut boxes = Vec::new();
-        for i in 0..4 {
-            boxes = frame(i, vec![]);
-        }
+        let mut page = WindowFrames::new();
+        let boxes = painted_boxes(&page.settle(app, v));
         let Some(at) = boxes
             .iter()
             .filter(|(t, ..)| t == label)
@@ -19010,17 +18675,7 @@ mod tests {
         else {
             panic!("no text {label:?}: {boxes:?}");
         };
-        let press = |pressed| egui::Event::PointerButton {
-            pos: at,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: egui::Modifiers::NONE,
-        };
-        frame(4, vec![egui::Event::PointerMoved(at)]);
-        frame(5, vec![]);
-        frame(6, vec![press(true)]);
-        frame(7, vec![press(false)]);
-        frame(8, vec![]);
+        page.click(app, v, at);
         sent.try_iter().collect()
     }
 
@@ -19102,24 +18757,7 @@ mod tests {
                 update_error_text(lang, &update::UpdateError::Swap),
                 update_error_text(lang, &update::UpdateError::Restart),
             ] {
-                let mut rows = 0;
-                let input = egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-                    ..Default::default()
-                };
-                ctx.run_ui(input, |ui| {
-                    rows = ui
-                        .painter()
-                        .layout(
-                            text.clone(),
-                            FontId::proportional(11.5),
-                            LABEL_2,
-                            CARD_INNER,
-                        )
-                        .rows
-                        .len()
-                })
-                .drop_without_applying_deltas();
+                let rows = label_rows(&ctx, &text, FontId::proportional(11.5), CARD_INNER);
                 assert!(rows <= 3, "{lang:?} {text:?}: {rows} rows");
             }
             // Each button of a failure fits in the card, so a wrap cuts neither.
