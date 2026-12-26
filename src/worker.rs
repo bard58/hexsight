@@ -4953,6 +4953,26 @@ WindowMode=2
         assert_eq!(config.timeout_per_read(), Some(Duration::from_secs(30)));
     }
 
+    #[test]
+    fn an_address_outside_the_allow_list_gets_no_connection() {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        server.set_nonblocking(true).unwrap();
+        let url = format!(
+            "http://{}/bard58/hexsight/releases/download/v1/a.exe",
+            server.local_addr().unwrap()
+        );
+        // A short limit, so the test ends soon if a request goes out.
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(1)))
+            .build()
+            .into();
+        assert!(matches!(
+            get_checked(&agent, &url),
+            Err(update::UpdateError::Net)
+        ));
+        assert!(server.accept().is_err(), "a request went out");
+    }
+
     /// One pass of the lifecycle with only a phase: no session answer, no queue.
     fn pass(game: GameState, phase: Phase) -> (GameState, Vec<Effect>) {
         game.step(&PollInput {

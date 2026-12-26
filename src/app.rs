@@ -11435,6 +11435,12 @@ mod tests {
             serde_json::from_str(r#"{"min_games": 800, "overlay_scale": 2, "glass": false}"#)
                 .unwrap();
         assert_eq!((s.min_games, s.overlay_scale), (800, 2));
+        // A size that does not exist becomes the largest one.
+        let s = Settings {
+            overlay_scale: 9,
+            ..Settings::default()
+        };
+        assert_eq!(s.sanitized().overlay_scale, 2);
     }
 
     #[test]
@@ -11657,6 +11663,14 @@ mod tests {
                     top_highlight,
                     "{lang:?}: {strip:?}"
                 );
+                // In the pick card, the row of the S card has a green dot.
+                let card = paint_frames(vec2(400.0, 900.0), 10, |ui| {
+                    app.pick_card(ui, &v);
+                });
+                let dot = card.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == GREEN && c.radius == 3.5),
+                );
+                assert_eq!(dot, top_highlight, "{lang:?}");
             }
             // With the pair hints on, the mark and the line show.
             let on = Settings {
