@@ -2202,7 +2202,6 @@ fn suggest_pass(shared: &Mutex<Shared>, ctx: &egui::Context, phase: Phase, queue
         let (sd, details, shares, roster, gold, stats, offered, killer, recap, prev) = work;
         let summary = suggest::context(&roster, &sd, &shares);
         let no_stats = ChampStats::default();
-        // The Live Client does not give the augments that the player took, so none is known.
         let input = suggest::Input {
             me: roster.me(),
             gold,
@@ -2210,7 +2209,6 @@ fn suggest_pass(shared: &Mutex<Shared>, ctx: &egui::Context, phase: Phase, queue
             details: details.as_deref().unwrap_or(&no_stats),
             sd: &sd,
             offered: &offered,
-            known: &[],
             stats,
             killer,
             recap: recap.as_ref(),

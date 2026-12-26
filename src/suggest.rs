@@ -59,9 +59,8 @@ const SLOT_STEP: i32 = 3;
 /// An item from the other builds of the same champion.
 const OTHER_BASE: i32 = 30;
 const OTHER_STEP: i32 = 2;
-/// The base of an item that the data ties to a known or an offered augment, and
+/// The base of an item that the data ties to an offered augment, and
 /// the base of the anti-heal item and of the resist item that a rule adds.
-const LINK_KNOWN_BASE: i32 = 60;
 const LINK_OFFERED_BASE: i32 = 30;
 const ANTI_HEAL_BASE: i32 = 50;
 const RESIST_BASE: i32 = 50;
@@ -73,9 +72,8 @@ const RESIST_CARRY: i32 = 16;
 /// The bonus of the anti-heal rule and of the penetration rule.
 const ANTI_HEAL_BONUS: i32 = 30;
 const PEN_BONUS: i32 = 20;
-/// An offered augment adds a little. A known augment adds more. Neither reads a win rate.
+/// An offered augment adds a little. The bonus reads no win rate.
 const OFFERED_BONUS: i32 = 14;
-const KNOWN_BONUS: i32 = 35;
 /// An item under this score is not suggested.
 const MIN_SCORE: i32 = 40;
 /// The third pick goes to an item that a rule raised, if it has at least this score.
@@ -591,11 +589,9 @@ pub enum Reason {
     AntiHeal(u8),
     /// Against this many tanky enemies.
     VsTanks(u8),
-    /// The data ties the item to this augment. `known` is true when Hexsight knows that you took it,
-    /// and false when the augment was only offered.
+    /// The data ties the item to this augment, which was offered.
     Pairs {
         augment: i64,
-        known: bool,
     },
     /// Against the fed enemy: its champion and its kills and deaths.
     VsFed {
@@ -717,8 +713,6 @@ pub struct Input<'a> {
     pub sd: &'a StaticData,
     /// The augments that the card reader saw offered in this game. Hexsight cannot know which one you took.
     pub offered: &'a [i64],
-    /// The augments that Hexsight knows you took. The Live Client does not give them, so this is empty.
-    pub known: &'a [i64],
     /// Your own armor, magic resist and health, from `activeplayer`.
     pub stats: Option<MyStats>,
     /// The enemy that killed you (now, or as the nemesis), for the killer rule.
@@ -1179,25 +1173,12 @@ fn rank(input: &Input) -> Ranking {
     }
     // Items that the data ties to an augment come in even when the build lacks them.
     for l in details.aug_links.iter().filter(|l| l.strong()) {
-        if input.known.contains(&l.augment) {
-            put(
-                &mut cands,
-                l.item,
-                LINK_KNOWN_BASE,
-                Reason::Pairs {
-                    augment: l.augment,
-                    known: true,
-                },
-            );
-        } else if input.offered.contains(&l.augment) {
+        if input.offered.contains(&l.augment) {
             put(
                 &mut cands,
                 l.item,
                 LINK_OFFERED_BASE,
-                Reason::Pairs {
-                    augment: l.augment,
-                    known: false,
-                },
+                Reason::Pairs { augment: l.augment },
             );
         }
     }
@@ -1330,36 +1311,23 @@ fn rank(input: &Input) -> Ranking {
             rule = rule.min(CORE_BASE - 1 - score);
         }
         score += rule;
-        // Augment links: a known augment adds more than an offered one. A link is the share of the players
+        // Augment links: an offered augment adds a little. A link is the share of the players
         // with the augment who buy the item. The win rate of the pair is not read.
-        let (mut known_pair, mut offered_pair) = (None, None);
+        let mut offered_pair = None;
         for l in details.aug_links.iter().filter(|l| l.item == c.id) {
-            if input.known.contains(&l.augment) {
-                if l.strong() && known_pair.is_none() {
-                    known_pair = Some(l.augment);
-                    score += KNOWN_BONUS;
-                }
-            } else if l.strong() && input.offered.contains(&l.augment) && offered_pair.is_none() {
+            if l.strong() && input.offered.contains(&l.augment) && offered_pair.is_none() {
                 offered_pair = Some(l.augment);
                 score += OFFERED_BONUS;
             }
         }
-        // The reason to show: a known pair, then a rule (the largest, and a tie goes to the lower
+        // The reason to show: a rule (the largest, and a tie goes to the lower
         // priority: killer, fed, anti-heal, penetration, resist), then an offered pair, then the data reason.
         let rule_reason = hits
             .iter()
             .max_by_key(|h| (h.points, std::cmp::Reverse(h.priority)))
             .map(|h| h.reason);
-        let reason = known_pair
-            .map(|augment| Reason::Pairs {
-                augment,
-                known: true,
-            })
-            .or(rule_reason)
-            .or(offered_pair.map(|augment| Reason::Pairs {
-                augment,
-                known: false,
-            }))
+        let reason = rule_reason
+            .or(offered_pair.map(|augment| Reason::Pairs { augment }))
             .unwrap_or(c.reason);
         scored.push(Scored {
             id: c.id,
@@ -2452,7 +2420,7 @@ mod tests {
     }
 
     #[test]
-    fn an_offered_augment_adds_a_little_and_a_known_one_adds_more() {
+    fn an_offered_augment_adds_a_little() {
         let sd = sd();
         let d = heimer();
         // The data ties Stormsurge (4646) to the augment 3150. The build does not list the item.
@@ -2467,35 +2435,16 @@ mod tests {
         );
         assert_eq!(
             offered.scored.iter().find(|s| s.id == 4646).unwrap().reason,
-            Reason::Pairs {
-                augment: 3150,
-                known: false
-            }
+            Reason::Pairs { augment: 3150 }
         );
         // An offered augment alone does not lift it into the three: the core items score higher.
         assert_eq!(ids(&advise(&i)), vec![2503, 6653, 3116]);
-        // A known augment: 60 + 35 points. The item comes second, and the reason says that you took it.
-        let mut k = input_of(&[], &d, &sd);
-        k.known = &[3150];
-        let a = advise(&k);
-        assert_eq!(ids(&a), vec![2503, 4646, 6653]);
-        assert_eq!(
-            a.items[1].reason,
-            Reason::Pairs {
-                augment: 3150,
-                known: true
-            }
-        );
-        assert_eq!(
-            score_of(&rank(&k), 4646),
-            Some(LINK_KNOWN_BASE + KNOWN_BONUS)
-        );
         // A weak link (Lich Bane and its augment: few players buy it) brings nothing in.
         let mut weak = input_of(&[], &d, &sd);
-        weak.known = &[2018, 1205];
+        weak.offered = &[2018, 1205];
         let r = rank(&weak);
         assert!(score_of(&r, 3100).is_none() && score_of(&r, 3004).is_none());
-        // An item of the build that the augment ties gets the points on top: a known link on a core item.
+        // An item of the build that the augment ties gets the points on top: an offered link on a core item.
         let core = ChampStats {
             aug_links: vec![AugLink {
                 item: 3089,
@@ -2505,10 +2454,10 @@ mod tests {
             ..with_build("ap", &[2503, 6653, 3089], &[])
         };
         let mut k = input_of(&[], &core, &sd);
-        k.known = &[77];
+        k.offered = &[77];
         assert_eq!(
             score_of(&rank(&k), 3089),
-            Some(CORE_BASE - 2 * CORE_STEP + KNOWN_BONUS)
+            Some(CORE_BASE - 2 * CORE_STEP + OFFERED_BONUS)
         );
     }
 
@@ -2521,7 +2470,7 @@ mod tests {
         };
         // Blade of The Ruined King has a weak link to the augment 1029: few players buy it. The source
         // also has a win rate change for the pair, and Hexsight does not read it, so the item scores
-        // the same with the augment known, offered, or neither.
+        // the same with the augment offered or not.
         assert!(
             d.aug_links
                 .iter()
@@ -2529,9 +2478,6 @@ mod tests {
         );
         let base = score_of(&rank(&input_of(&[], &d, &sd)), 3153);
         assert_eq!(base, Some(LATER_BASE));
-        let mut known = input_of(&[], &d, &sd);
-        known.known = &[1029];
-        assert_eq!(score_of(&rank(&known), 3153), base);
         let mut offered = input_of(&[], &d, &sd);
         offered.offered = &[1029];
         assert_eq!(score_of(&rank(&offered), 3153), base);

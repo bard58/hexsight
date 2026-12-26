@@ -3008,7 +3008,7 @@ fn reason_text(lang: Lang, sd: &StaticData, r: Reason) -> String {
         Reason::AntiHeal(n) => lang.fmt(Key::ReasonAntiHeal, &[&n]),
         Reason::VsTanks(1) => lang.t(Key::ReasonVsTank1).to_string(),
         Reason::VsTanks(n) => lang.fmt(Key::ReasonVsTanks, &[&n]),
-        Reason::Pairs { augment, .. } => sd.augments.get(&augment).map_or_else(
+        Reason::Pairs { augment } => sd.augments.get(&augment).map_or_else(
             || lang.t(Key::ReasonPairsEarlier).to_string(),
             |a| lang.fmt(Key::ReasonPairs, &[&a.name]),
         ),
@@ -3076,7 +3076,7 @@ fn cell_short(a: &Advice, p: &ItemPick, gold: Option<u32>) -> Option<String> {
 fn reason_tip(lang: Lang, r: Reason) -> &'static str {
     match r {
         r if r.is_rule() => lang.t(Key::TipReasonRule),
-        Reason::Pairs { known: false, .. } => lang.t(Key::TipPairsOffered),
+        Reason::Pairs { .. } => lang.t(Key::TipPairsOffered),
         _ => lang.t(Key::TipReasonData),
     }
 }
@@ -16214,10 +16214,7 @@ mod tests {
             Reason::VsAd(80),
             Reason::AntiHeal(2),
             Reason::VsTanks(3),
-            Reason::Pairs {
-                augment: 3150,
-                known: false,
-            },
+            Reason::Pairs { augment: 3150 },
         ];
         let en: Vec<String> = all.iter().map(|r| reason_text(Lang::En, &sd, *r)).collect();
         assert_eq!(
@@ -16253,14 +16250,7 @@ mod tests {
         );
         // An augment that Hexsight cannot name reads as "an earlier pick".
         assert_eq!(
-            reason_text(
-                Lang::En,
-                &sd,
-                Reason::Pairs {
-                    augment: 99,
-                    known: true
-                }
-            ),
+            reason_text(Lang::En, &sd, Reason::Pairs { augment: 99 }),
             "pairs with an earlier pick"
         );
         // The tooltip says where a reason comes from: a rule, an offered augment, or build data.
@@ -16287,24 +16277,8 @@ mod tests {
                 assert_eq!(reason_tip(lang, r), lang.t(Key::TipReasonRule));
             }
             assert_eq!(
-                reason_tip(
-                    lang,
-                    Reason::Pairs {
-                        augment: 1,
-                        known: false
-                    }
-                ),
+                reason_tip(lang, Reason::Pairs { augment: 1 }),
                 lang.t(Key::TipPairsOffered)
-            );
-            assert_eq!(
-                reason_tip(
-                    lang,
-                    Reason::Pairs {
-                        augment: 1,
-                        known: true
-                    }
-                ),
-                lang.t(Key::TipReasonData)
             );
             assert_eq!(
                 reason_tip(lang, Reason::Core(1)),
@@ -16472,10 +16446,7 @@ mod tests {
         ];
         for lang in [Lang::En, Lang::Tr] {
             // A pair has the short text in a cell, also with a long augment name.
-            let pair = Reason::Pairs {
-                augment: 3150,
-                known: false,
-            };
+            let pair = Reason::Pairs { augment: 3150 };
             assert_eq!(
                 cell_reason_text(lang, &sd, pair, None),
                 lang.t(Key::ReasonPairsShort)
@@ -16892,10 +16863,7 @@ mod tests {
             Reason::Later,
             Reason::Slot(3),
             Reason::OtherBuild,
-            Reason::Pairs {
-                augment: 3150,
-                known: true,
-            },
+            Reason::Pairs { augment: 3150 },
         ] {
             assert!(reason_faces(r, &c).is_empty(), "{r:?}");
             for lang in [Lang::En, Lang::Tr] {

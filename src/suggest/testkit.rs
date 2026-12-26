@@ -134,7 +134,6 @@ pub(crate) fn input<'a>(me: &'a Player, details: &'a ChampStats, sd: &'a StaticD
         details,
         sd,
         offered: &[],
-        known: &[],
         stats: None,
         killer: None,
         recap: None,
