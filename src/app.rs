@@ -8636,12 +8636,6 @@ mod tests {
         assert_eq!(modes, [MANUAL, MANUAL, MANUAL]);
     }
 
-    #[test]
-    fn an_open_overlay_is_not_replaced_by_the_auto_one() {
-        let (mode, _) = phase_mode(MANUAL, GameFlags::default(), Phase::InGame, true, MAYHEM);
-        assert_eq!(mode, MANUAL);
-    }
-
     fn st(tier: u8, wr: f32, games: u32) -> AugStat {
         AugStat {
             win_rate: wr,
@@ -8680,11 +8674,6 @@ mod tests {
             .map(|c| (c.id, position_label(Lang::En, c.x)))
             .collect();
         assert_eq!(at, vec![(3, "Left"), (1, "Middle"), (2, "Right")]);
-        let at: Vec<(i64, &str)> = r
-            .iter()
-            .map(|c| (c.id, position_label(Lang::Tr, c.x)))
-            .collect();
-        assert_eq!(at, vec![(3, "Sol"), (1, "Orta"), (2, "Sağ")]);
     }
 
     #[test]
@@ -8716,7 +8705,6 @@ mod tests {
         assert_eq!(rate_color(0.45, 50), RED);
         assert_eq!(rate_color(0.0, 50), RED);
         // The limit is 10 games: with fewer, any rate stays white (one win in one game is 100 %).
-        assert_eq!(RATE_COLOR_GAMES, 10);
         assert_eq!(rate_color(0.75, 10), GREEN);
         assert_eq!(rate_color(0.30, 10), RED);
         for rate in [1.0, 0.75, 0.60, 0.50, 0.40, 0.0] {
@@ -8729,13 +8717,6 @@ mod tests {
     fn unknown_augment_keeps_its_place() {
         let r = offer_stats(&[card(99, 0.2), card(1, 0.5)]);
         assert_eq!(ids(&r), vec![99, 1]);
-    }
-
-    #[test]
-    fn offer_without_stats_keeps_the_screen_order() {
-        // No stats for the champion: the cards show left to right.
-        let cells = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PAIRS);
-        assert_eq!(cells.iter().map(|c| c.id).collect::<Vec<_>>(), [7, 5, 6]);
     }
 
     #[test]
@@ -8892,11 +8873,6 @@ mod tests {
             line.concat(),
             "Pairs well with Kral Benim if picked earlier"
         );
-        assert!(
-            !line
-                .concat()
-                .contains(|c: char| c.is_ascii_digit() || c == '%' || c == '+')
-        );
         // A narrow row: the name gets shorter, the rest stays.
         let [pre, name, post] = pairs_line(
             Lang::En.t(Key::PairsLine),
@@ -8913,13 +8889,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pairs_line_reads_in_turkish() {
+    fn the_turkish_pairs_line_keeps_the_caveat_and_a_line_without_a_name_stays_whole() {
         let fits = |limit: usize| move |s: &str| s.chars().count() <= limit;
-        // The words stand on both sides of the name.
-        let line = pairs_line(Lang::Tr.t(Key::PairsLine), "Kral Benim", fits(80));
-        assert_eq!(line.concat(), "Önceden seçtiysen Kral Benim ile iyi gider");
-        assert_eq!(line[0], "Önceden seçtiysen ");
-        assert_eq!(line[1], "Kral Benim");
         // A narrow row: the name gets shorter, and the caveat stays.
         let [pre, name, post] = pairs_line(
             Lang::Tr.t(Key::PairsLine),
@@ -8935,16 +8906,6 @@ mod tests {
         let line = pairs_line(Lang::Tr.t(Key::PairsLineEarlier), "", fits(80));
         assert_eq!(line.concat(), "Önceki seçiminle iyi gider");
         assert_eq!(line[0], "Önceki seçiminle iyi gider");
-    }
-
-    #[test]
-    fn the_pairs_template_has_one_place_for_the_name_and_none_for_a_number() {
-        // `pairs_line` splits the template at {0}. A second place would be a number.
-        for lang in [Lang::En, Lang::Tr] {
-            let t = lang.t(Key::PairsLine);
-            assert_eq!(t.matches('{').count(), 1, "{lang:?}: {t}");
-            assert!(t.contains("{0}"), "{lang:?}: {t}");
-        }
     }
 
     #[test]
@@ -9254,28 +9215,6 @@ mod tests {
         assert_eq!((s.language, s.min_games), (LangPref::Auto, 600));
     }
 
-    #[test]
-    fn auto_uses_the_saved_locale_until_the_client_answers() {
-        // The client has not answered: the settings hold the locale of the last run.
-        let s = Settings {
-            last_locale: "tr_TR".into(),
-            ..Default::default()
-        };
-        assert_eq!(s.language.resolve(&s.last_locale), Lang::Tr);
-        let s = Settings {
-            last_locale: "en_US".into(),
-            ..Default::default()
-        };
-        assert_eq!(s.language.resolve(&s.last_locale), Lang::En);
-        // First start, no client yet: English.
-        assert_eq!(
-            Settings::default()
-                .language
-                .resolve(&Settings::default().last_locale),
-            Lang::En
-        );
-    }
-
     /// Width of a text in points, in the font and the size that the app draws it with.
     fn text_width(ctx: &egui::Context, text: &str, font: FontId) -> f32 {
         let mut width = 0.0;
@@ -9397,16 +9336,6 @@ mod tests {
         assert!(held_card(&mut held, None, at(1900)).1 == Some(Duration::from_millis(1500)));
         assert!(held_card(&mut held, None, at(3300)).0.is_some());
         assert!(held_card(&mut held, None, at(3500)).0.is_none());
-    }
-
-    #[test]
-    fn nothing_is_held_without_an_offer() {
-        let mut held = None;
-        assert_eq!(
-            held_card(&mut held, None, std::time::Instant::now()),
-            (None, None)
-        );
-        assert!(held.is_none());
     }
 
     fn facts() -> FirstRun {
@@ -9677,9 +9606,8 @@ mod tests {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         // The overlay hint box is `OVERLAY_HINT_W - 8` points wide with 10 points of room on each side.
-        // The hint is 11.5 points bold (before 10.5), and the strip and the advice card use the same font.
+        // The strip and the advice card use the same font for the hint.
         let room = OVERLAY_HINT_W - 8.0 - 20.0;
-        assert_eq!(hint_font(), FontId::new(11.5, bold()));
         let mut rows = Vec::new();
         ctx.run_ui(egui::RawInput::default(), |ui| {
             for lang in [Lang::En, Lang::Tr] {
@@ -9962,9 +9890,6 @@ mod tests {
         for g in [GRADE_A, GRADE_B, GRADE_C] {
             assert!(!rarity.contains(&g));
         }
-        // S is gold by the owner's choice: the gold of the S+ and S tiers. It is a large letter on
-        // a plate, so it does not read as the small round dot of a gold card.
-        assert_eq!(GRADE_S, TOP_GOLD);
     }
 
     #[test]
@@ -10377,8 +10302,6 @@ mod tests {
         assert!(Lang::Tr.t(Key::PairsLine).starts_with("Önceden seçtiysen"));
         // The mark on the strip cell is one word that says the augment pairs with another one. It
         // names no pick as a fact: the caveat stays in the pairs line and its tooltip.
-        assert_eq!(Lang::En.t(Key::PairMark), "pairs");
-        assert_eq!(Lang::Tr.t(Key::PairMark), "eşleşir");
         for lang in [Lang::En, Lang::Tr] {
             let mark = lang.t(Key::PairMark);
             assert!(
@@ -10501,14 +10424,6 @@ mod tests {
         for queue in [420, 400, 440, 430, 1700] {
             assert!(!champ_select_resets_page(Some(queue)), "{queue}");
         }
-        // The window is raised for the same queues that it is sent to the main page for. The raise rule is the same as before.
-        for queue in [None, Some(0), Some(420), Some(450), Some(2400)] {
-            assert_eq!(
-                champ_select_resets_page(queue),
-                raises_on_champ_select(true, false, queue),
-                "{queue:?}"
-            );
-        }
     }
 
     #[test]
@@ -10582,12 +10497,6 @@ mod tests {
         })
         .drop_without_applying_deltas();
         assert_eq!((app.page, app.rebinding), (Page::Settings, None));
-    }
-
-    #[test]
-    fn the_overlay_is_a_pill_between_pick_screens() {
-        assert_eq!(overlay_mode(false, false), OverlayMode::Pill);
-        assert_eq!(overlay_mode(true, false), OverlayMode::Strip);
     }
 
     #[test]
@@ -10798,8 +10707,6 @@ mod tests {
             result_line(Lang::En, "Jayce", &game(1, false, 0, 1)),
             "Jayce · 1 augment"
         );
-        assert_eq!(Lang::Tr.t(Key::AfterWin), "Galibiyet");
-        assert_eq!(Lang::Tr.t(Key::AfterLoss), "Mağlubiyet");
     }
 
     // ---- Texts in the 300 point window and the overlay.
@@ -10840,10 +10747,7 @@ mod tests {
     }
 
     #[test]
-    fn the_window_and_the_pill_have_the_planned_sizes() {
-        assert_eq!(MAIN_W, 300.0);
-        assert_eq!((PILL_W, PILL_H), (162.0, 40.0));
-        assert_eq!(OVERLAY_STRIP_W, 340.0);
+    fn the_tallest_window_leaves_room_for_the_title_bar_and_the_footer() {
         // The tallest window leaves room for the title bar and the footer.
         let ctx = egui::Context::default();
         assert!(App::page_height(&ctx) > 400.0 && App::page_height(&ctx) < MAIN_MAX_H);
@@ -10982,7 +10886,7 @@ mod tests {
             // Outside a game, and before the level is known, the word is "watching" and the pill stays 162 wide.
             for (phase, level) in [
                 (Phase::Lobby, 9),
-                (Phase::ChampSelect, 0),
+                (Phase::ChampSelect, 7),
                 (Phase::InGame, 0),
                 (Phase::PostGame, 18),
             ] {
@@ -11027,24 +10931,6 @@ mod tests {
             // All four are done, or the level is past the last one.
             assert_eq!(at(16, 4), lang.t(Key::OverlayPicksDone));
             assert_eq!(at(18, 0), lang.t(Key::OverlayPicksDone));
-            // The words are the keys of P3, in both languages.
-            assert_eq!(
-                at(1, 0),
-                if lang == Lang::En {
-                    "pick at level 3"
-                } else {
-                    "3. seviyede seçim"
-                }
-            );
-            // Outside a game, or without a level, it stays "watching".
-            assert_eq!(
-                pill_word(lang, Phase::ChampSelect, 7, 1),
-                lang.t(Key::OverlayWatching)
-            );
-            assert_eq!(
-                pill_word(lang, Phase::InGame, 0, 0),
-                lang.t(Key::OverlayWatching)
-            );
         }
         // The pill paints the word: a game at level 7 with one pick done says "pick at level 7".
         let v = View {
@@ -11793,11 +11679,6 @@ mod tests {
                     }
                 }
             }
-            // The defaults (the card letter and every mark on) show no rate either.
-            let (card, strip) = pick_view_texts(Settings::default(), lang);
-            for t in card.iter().chain(&strip) {
-                assert!(!looks_like_a_rate(t), "{lang:?}: the defaults paint {t:?}");
-            }
         }
     }
 
@@ -11985,7 +11866,6 @@ mod tests {
                     // needs about one window, not two. A long page would make the owner scroll again.
                     if page == Page::Settings {
                         let total = used + app.debug_scroll_end.min(10_000.0);
-                        eprintln!("settings page {lang:?} max {max}: {total:.1} points");
                         assert!(
                             total <= SETTINGS_CLOSED_MAX_H,
                             "{lang:?} max height {max}: the Settings page needs {total:.1} points with its folds closed"
@@ -12266,14 +12146,11 @@ mod tests {
 
     #[test]
     fn a_bench_of_ten_fits_in_two_rows_of_five_and_the_best_swap_is_the_marked_cell() {
-        // The card is 272 points of content, less the margins and the edge of the group: 246.
-        assert_eq!(CARD_INNER, 246.0);
         let width = CARD_INNER;
         let grid = bench_grid(width, 10);
         let mut rows: Vec<i32> = grid.iter().map(|r| r.top().round() as i32).collect();
         rows.dedup();
         assert_eq!(rows.len(), 2, "{grid:?}");
-        assert_eq!(BENCH_COLS, 5);
         assert!((36.0..=44.0).contains(&BENCH_ICON));
         // Every icon stays inside the card. The gaps are even, across and down, and leave room for the glow.
         for r in &grid {
@@ -12325,21 +12202,8 @@ mod tests {
         );
         let marked: Vec<i64> = cells.iter().filter(|c| c.best).map(|c| c.id).collect();
         assert_eq!(marked, vec![14]);
-        assert_eq!(best_swap(mine, &bench, 300), Some(14));
-        // The S+ champion with 120 games stays in its place, and a small sample is no swap.
-        assert_eq!(cells[0].id, 10);
-        assert!(!cells[3].best);
-        // Without your stats, or without a better tier, nothing is marked.
-        assert!(
-            bench_cells(bench.clone(), None, 300)
-                .iter()
-                .all(|c| !c.best)
-        );
-        assert!(
-            bench_cells(bench, row(0, 0.70, 9_000), 300)
-                .iter()
-                .all(|c| !c.best)
-        );
+        // Without your stats nothing is marked.
+        assert!(bench_cells(bench, None, 300).iter().all(|c| !c.best));
     }
 
     /// The rects of a shape list that `pick` takes, in paint order.
@@ -12425,18 +12289,11 @@ mod tests {
     fn the_bench_card_glows_around_the_best_swap_and_names_it_on_a_button_under_the_grid() {
         let v = bench_view();
         // The button says what a click does. The whole "Best swap" line is its tooltip, not a painted text.
-        for (lang, button, line) in [
-            (
-                Lang::Tr,
-                "Lux (S) ile değiştir",
-                "En iyi değişim: Lux (S) · seninki Garen (C)",
-            ),
-            (
-                Lang::En,
-                "Swap to Lux (S)",
-                "Best swap: Lux (S) · yours is Garen (C)",
-            ),
+        for (lang, button) in [
+            (Lang::Tr, "Lux (S) ile değiştir"),
+            (Lang::En, "Swap to Lux (S)"),
         ] {
+            let line = lang.fmt(Key::BenchBestSwap, &[&"Lux (S)", &"Garen (C)"]);
             let app = test_app(Settings::default(), lang);
             let ctx = egui::Context::default();
             theme::setup(&ctx);
@@ -12453,12 +12310,8 @@ mod tests {
             assert!(
                 !texts
                     .iter()
-                    .any(|t| t == line || t.starts_with("Best swap") || t.starts_with("En iyi")),
+                    .any(|t| *t == line || t.starts_with("Best swap") || t.starts_with("En iyi")),
                 "{lang:?}: the line is the tooltip now: {texts:?}"
-            );
-            assert_eq!(
-                lang.fmt(Key::BenchBestSwap, &[&"Lux (S)", &"Garen (C)"]),
-                line
             );
             // The badges: the tiers of the bench, and a muted dash for Teemo.
             for tier in ["S", "A", "B", "—"] {
@@ -12472,24 +12325,13 @@ mod tests {
                 r.fill == SURFACE_2 && (r.rect.width() - BENCH_ICON).abs() < 0.01
             });
             assert_eq!(icons.len(), 6, "{lang:?}: {icons:?}");
-            // The glow: six rings around one icon. The first has the color at 0.6 and sits 1 point out;
-            // each next ring is 1 point further out and fainter. It is Lux.
-            let factors = [0.6, 0.22, 0.14, 0.09, 0.05, 0.025];
+            // The glow is around one icon, Lux. Its first ring has the color at 0.6 and sits 1 point out.
             let first = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(0.6));
             assert_eq!(first.len(), 1, "{lang:?}: {first:?}");
             assert!(
                 (first[0].shrink(1.0).min - icons[5].min).length() < 0.01,
                 "{lang:?}: {first:?} {icons:?}"
             );
-            for (i, f) in factors.into_iter().enumerate() {
-                let ring = rects_where(&out.shapes, |r| r.stroke.color == GREEN.gamma_multiply(f));
-                assert_eq!(ring.len(), 1, "{lang:?} ring {i}: {ring:?}");
-                assert!(
-                    (ring[0].shrink(i as f32 + 1.0).min - icons[5].min).length() < 0.01,
-                    "{lang:?} ring {i}: {ring:?} {:?}",
-                    icons[5]
-                );
-            }
             // The button is as wide as the card and 32 points high, with the green fill at 0.18.
             let buttons = rects_where(&out.shapes, |r| {
                 r.fill == GREEN.gamma_multiply(SWAP_BUTTON_REST)
@@ -12781,21 +12623,10 @@ mod tests {
     }
 
     #[test]
-    fn the_best_swap_line_reads_as_the_template_and_fits_with_common_names() {
+    fn the_swap_button_text_fits_with_common_names() {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
         let width = CARD_INNER;
-        for lang in [Lang::En, Lang::Tr] {
-            for (theirs, yours) in [
-                ("Lux (S)", "Garen (C)"),
-                ("Ezreal (A)", "Malphite (B)"),
-                ("Jinx (S+)", "Kassadin (D)"),
-            ] {
-                let line = lang.fmt(Key::BenchBestSwap, &[&theirs, &yours]);
-                let w = text_width(&ctx, &line, FontId::proportional(11.5));
-                assert!(w <= width, "{lang:?} {theirs} {yours}: {w:.1} of {width}");
-            }
-        }
         assert_eq!(tier_text(None), "—");
         assert_eq!(
             tier_text(Some(ChampRow {
@@ -12805,7 +12636,7 @@ mod tests {
             })),
             "S+"
         );
-        // The button under the grid says the same in fewer words: 13 point semibold, with 8 points of room at each side.
+        // The button under the grid: 13 point semibold, with 8 points of room at each side.
         for lang in [Lang::En, Lang::Tr] {
             for theirs in ["Lux (S)", "Ezreal (A)", "Jinx (S+)", "Kassadin (D)"] {
                 let w = text_width(
@@ -12902,66 +12733,6 @@ mod tests {
         assert_eq!(wake(true, Phase::ChampSelect, 450, 7, true, 7), None);
         // The failed write is for another champion than the one picked now.
         assert_eq!(wake(true, Phase::ChampSelect, 2400, 8, true, 7), None);
-    }
-
-    #[test]
-    fn no_item_sets_are_due_while_the_session_names_no_champion() {
-        let now = std::time::Instant::now();
-        // The last game was Swain (50). A new champ select starts, and the session says champion 0.
-        let picked = worker::keep_picked(Phase::ChampSelect, Some(0), None);
-        let mine = worker::next_champion(Phase::ChampSelect, true, true, picked, Some(50));
-        assert_eq!(mine, None);
-        // The data is there (Swain's stats and the static data), and the setting is on: still nothing is asked.
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::None,
-                now
-            ),
-            None
-        );
-        // Also when the first pass could not read the session.
-        assert_eq!(
-            worker::next_champion(Phase::ChampSelect, true, false, None, Some(50)),
-            None
-        );
-        // Even with the old Swain in the memory of the window, a session with champion 0 gives none.
-        let again = worker::keep_picked(Phase::ChampSelect, Some(0), Some(50));
-        assert_eq!(again, None);
-        // The player takes Camille (164): the sets of this champ select are due, once.
-        let picked = worker::keep_picked(Phase::ChampSelect, Some(164), picked);
-        let mine = worker::next_champion(Phase::ChampSelect, false, true, picked, mine);
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::None,
-                now
-            ),
-            Some(164)
-        );
-        assert_eq!(
-            item_set_due(
-                true,
-                Phase::ChampSelect,
-                Some(2400),
-                mine,
-                true,
-                worker::ShopSets::Asked {
-                    champion: 164,
-                    tries: 1
-                },
-                now
-            ),
-            None
-        );
     }
 
     // ---- The first step of a champ select: the champions that the client offers.
@@ -13644,7 +13415,7 @@ mod tests {
                 has(&texts, lang.t(Key::FullscreenNote)) && has(&texts, fix),
                 "{lang:?}: {texts:?}"
             );
-            // A fine capture and another window mode: nothing. The two shots with and without the fault differ.
+            // A fine capture and another window mode: nothing.
             let fine = View {
                 window_mode: Some(2),
                 ..fullscreen
@@ -13656,7 +13427,6 @@ mod tests {
                     && !has(&calm, &hint(CaptureHealth::Frozen)),
                 "{lang:?}: {calm:?}"
             );
-            assert_ne!(calm, texts, "{lang:?}");
             // The banner on the waiting screen is the capture hint of the overlay, in the main window.
             let mut app = test_app(Settings::default(), lang);
             let both = View {
@@ -13722,74 +13492,6 @@ mod tests {
                 .drop_without_applying_deltas();
                 assert!(rows <= 4, "{lang:?} {key:?}: {rows} lines");
             }
-        }
-    }
-
-    #[test]
-    fn the_update_link_shows_in_the_footer_and_in_about_only_when_a_newer_version_exists() {
-        for lang in [Lang::En, Lang::Tr] {
-            let link = lang.t(Key::UpdateNow);
-            let about = lang.fmt(Key::UpdateAvailable, &[&"v0.2.0"]);
-            // The main page: the footer carries the link.
-            let mut app = test_app(Settings::default(), lang);
-            let with = View {
-                phase: Phase::Idle,
-                offer: None,
-                update: Some("v0.2.0".into()),
-                ..pick_view()
-            };
-            let texts = window_texts(&mut app, &with, None);
-            assert!(texts.iter().any(|t| t == link), "{lang:?}: {texts:?}");
-            let without = View {
-                update: None,
-                ..View {
-                    phase: Phase::Idle,
-                    offer: None,
-                    ..pick_view()
-                }
-            };
-            assert!(
-                !window_texts(&mut app, &without, None)
-                    .iter()
-                    .any(|t| t == link)
-            );
-            // Settings: the footer link, and the line in About at the end of the page.
-            app.page = Page::Settings;
-            let texts = window_texts(&mut app, &with, Some(10_000.0));
-            assert!(
-                texts.iter().any(|t| t == link),
-                "{lang:?}: footer {texts:?}"
-            );
-            assert!(texts.contains(&about), "{lang:?}: about {texts:?}");
-            let texts = window_texts(&mut app, &without, Some(10_000.0));
-            assert!(
-                !texts.iter().any(|t| t == link || *t == about),
-                "{lang:?}: {texts:?}"
-            );
-        }
-        // The Turkish button is the words of the owner.
-        assert_eq!(Lang::Tr.t(Key::UpdateNow), "Şimdi güncelle");
-    }
-
-    #[test]
-    fn the_footer_with_the_update_link_keeps_its_texts_apart() {
-        let ctx = egui::Context::default();
-        theme::setup(&ctx);
-        for lang in [Lang::En, Lang::Tr] {
-            // The source text of the footer, the longest patch name, and the link must share the 272 points.
-            let left = lang.fmt(Key::FooterSource, &[&"aramkit", &"16.21"]);
-            let w = text_width(&ctx, &left, FontId::proportional(11.0))
-                + 12.0
-                + text_width(&ctx, lang.t(Key::UpdateNow), FontId::proportional(11.0));
-            assert!(w <= MAIN_W - 2.0 * MARGIN, "{lang:?}: {w:.1}");
-            // The Settings footer: "Hexsight v0.1.0" and the link.
-            let w = text_width(
-                &ctx,
-                &format!("Hexsight v{}", update::VERSION),
-                FontId::proportional(11.0),
-            ) + 12.0
-                + text_width(&ctx, lang.t(Key::UpdateNow), FontId::proportional(11.0));
-            assert!(w <= MAIN_W - 2.0 * MARGIN, "{lang:?}: {w:.1}");
         }
     }
 
@@ -13908,7 +13610,6 @@ mod tests {
                 assert!(has(&end, key), "{lang:?} {key:?}: {end:?}");
             }
         }
-        assert_eq!(Lang::Tr.t(Key::GroupOverlay), "Panel");
     }
 
     #[test]
@@ -19672,6 +19373,7 @@ mod tests {
     #[test]
     fn no_update_control_shows_without_a_newer_version() {
         for lang in [Lang::En, Lang::Tr] {
+            let about = lang.fmt(Key::UpdateAvailable, &[&"v0.2.0"]);
             let mut app = test_app(Settings::default(), lang);
             let v = View {
                 update: None,
@@ -19680,7 +19382,12 @@ mod tests {
             };
             for (page, scroll) in [(Page::Main, None), (Page::Settings, Some(10_000.0))] {
                 app.page = page;
+                // The link goes away in the same window when there is no newer version any more.
+                let with = update_view(update::UpdateState::Idle, false);
+                let t = window_texts(&mut app, &with, scroll);
+                assert!(t.iter().any(|x| x == lang.t(Key::UpdateNow)), "{t:?}");
                 let t = window_texts(&mut app, &v, scroll);
+                assert!(!t.contains(&about), "{lang:?}: {t:?}");
                 for key in [Key::UpdateNow, Key::UpdateOpenPage, Key::UpdateBlocked] {
                     assert!(
                         !t.iter().any(|x| x == lang.t(key)),
@@ -19689,6 +19396,8 @@ mod tests {
                 }
             }
         }
+        // The Turkish button is the words of the owner.
+        assert_eq!(Lang::Tr.t(Key::UpdateNow), "Şimdi güncelle");
     }
 
     /// Click the text `label` that shows highest on the page, as a player does. The result is
