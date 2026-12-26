@@ -33,5 +33,14 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# Fast test runs. The tests lay out many egui screens, and egui is slow without
+# optimization. Our own crate stays unoptimized, so a small edit compiles fast.
+# For a debugger, start Cargo with CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 1
+
 [build-dependencies]
 winresource = "0.1.34"

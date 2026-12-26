@@ -4,6 +4,9 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+### Changed
+- Developer build: `cargo test` optimizes the dependencies and writes no debug data, so the test suite runs about 4 to 6 times faster. The first build after a clean takes longer. The release build does not change.
+
 ## [0.1.8] - 2026-12-21
 
 ### Changed
