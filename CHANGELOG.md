@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Changed
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
+- Reading the cards uses less processor time when much text is on the screen: the card matcher compares names with a bit-parallel method. It finds the same cards with the same scores as before.
 
 - The verdict line on the pick card now describes the cards and gives no command: "X: clear best" in place of "Take X: clear best", and "X: the only good card" in place of "Keep X, reroll the others".
 
