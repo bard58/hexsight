@@ -1,6 +1,6 @@
 # Packaging drafts
 
-These files are drafts. They are not submitted anywhere. Do not submit them before the first signed or hashed GitHub release exists.
+These files are drafts. They are not submitted anywhere.
 
 Placeholders to replace in every file:
 

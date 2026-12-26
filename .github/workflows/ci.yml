@@ -32,8 +32,5 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # Some OCR tests need a Windows OCR engine (en-US). Nobody has checked
-      # yet that the GitHub runner image has one. If a test fails here but
-      # passes on your PC, mark it with #[ignore] and say why.
       - name: Run tests
         run: cargo test --locked
