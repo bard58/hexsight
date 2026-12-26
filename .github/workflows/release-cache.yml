@@ -1,0 +1,50 @@
+name: Release cache
+
+# Builds the dependencies of the release exe on main and saves them. A tag can read a cache of
+# main, but it cannot read the cache of another tag. Without this workflow each release builds
+# all dependencies again.
+on:
+  push:
+    branches: [main]
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - .github/workflows/release-cache.yml
+  # GitHub deletes a cache that nobody reads for 7 days. This run reads it.
+  schedule:
+    - cron: "17 4 * * 1,4"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Keep it the same as in release.yml. The cache key holds the version.
+  RUST_VERSION: "1.100.1"
+
+jobs:
+  warm:
+    name: Build the release dependencies
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the Rust toolchain
+        shell: bash
+        run: |
+          if [[ "$(rustc --version)" != "rustc $RUST_VERSION "* ]]; then
+            rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+            rustup default "$RUST_VERSION"
+          fi
+          rustc --version
+
+      - name: Cache Cargo files
+        id: cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+
+      - name: Build the release exe
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo build --release --locked
