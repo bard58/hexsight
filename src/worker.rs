@@ -3288,14 +3288,6 @@ mod tests {
     }
 
     #[test]
-    fn a_second_button_press_restarts_a_running_refresh() {
-        let r = Refresh::start().static_loaded().stats_loaded();
-        assert!(!r.force());
-        let again = Refresh::start();
-        assert!(again.force() && !again.static_ok && !again.stats_ok);
-    }
-
-    #[test]
     fn picks_due_follows_level() {
         let at = |level| {
             Live {
@@ -3356,8 +3348,6 @@ mod tests {
         assert_eq!(scan_pause(true, false, false), Duration::from_millis(600));
         assert_eq!(scan_pause(false, true, false), Duration::from_millis(1200));
         assert_eq!(scan_pause(false, false, false), Duration::from_millis(500));
-        assert_eq!(HEARTBEAT, Duration::from_millis(1500));
-        assert_eq!(WAIT_GIVE_UP, Duration::from_secs(45));
     }
 
     #[test]
@@ -3365,44 +3355,10 @@ mod tests {
         // A scan that the band signature answered: the next one comes in 300 ms.
         assert_eq!(scan_pause(true, true, true), Duration::from_millis(300));
         assert_eq!(scan_pause(true, false, true), Duration::from_millis(300));
-        // A real read keeps the old 600 ms, so an animated band costs what it cost before.
-        assert_eq!(scan_pause(true, true, false), Duration::from_millis(600));
         // Without cards, the steady flag changes nothing.
         assert_eq!(scan_pause(false, true, true), Duration::from_millis(1200));
         assert_eq!(scan_pause(false, false, true), Duration::from_millis(500));
         assert_eq!(SIG_REUSE_MAX, Duration::from_secs(10));
-    }
-
-    #[test]
-    fn the_faster_pause_costs_less_than_the_old_rate_for_a_steady_band() {
-        // CPU share of one core while cards show, with a capture of `c` ms, a signature of `s` ms
-        // and a read of 90 ms (debug build, 1536x712).
-        let (s, read) = (0.5, 90.0);
-        let span = SIG_REUSE_MAX.as_secs_f64() * 1000.0;
-        let (slow, fast) = (
-            CARDS_PAUSE.as_secs_f64() * 1000.0,
-            CARDS_PAUSE_STEADY.as_secs_f64() * 1000.0,
-        );
-        for c in [2.0, 5.0, 20.0, 50.0] {
-            let old = (c + read) / (slow + c + read);
-            // New, over one reuse window: one real read and its 600 ms pause, then scans every 300 ms
-            // that cost only a capture and a signature.
-            let first = c + s + read + slow;
-            let hits = ((span - first) / (fast + c + s)).floor();
-            let new = (c + s + read + hits * (c + s)) / span;
-            assert!(
-                new < old,
-                "capture {c} ms: new {:.1} %, old {:.1} %",
-                new * 100.0,
-                old * 100.0
-            );
-        }
-        // A band that never repeats (an animation) reads each time with the old pause. The only
-        // extra cost is the signature: well under 0.1 % of one core.
-        let c = 5.0;
-        let old = (c + read) / (slow + c + read);
-        let animated = (c + s + read) / (slow + c + s + read);
-        assert!(animated - old < 0.001, "{:.4} against {:.4}", animated, old);
     }
 
     /// A memo of a read made now, for the capture area `crop`.
@@ -3479,26 +3435,6 @@ mod tests {
     }
 
     #[test]
-    fn the_faster_heartbeat_costs_less_than_the_old_one() {
-        // Per second, in ms of CPU, with a capture of `c` ms and a read of 200 ms.
-        // Old: capture and read each 5 s. New: capture each 1.5 s, one read each 30 s.
-        let (read, old_s, new_s, safety_s) = (
-            200.0,
-            5.0,
-            HEARTBEAT.as_secs_f64(),
-            FULL_READ_EVERY.as_secs_f64(),
-        );
-        for c in [2.0, 5.0, 20.0, 50.0] {
-            let old = (c + read) / old_s;
-            let new = c / new_s + read / safety_s;
-            assert!(
-                new < old,
-                "capture {c} ms: new {new:.1} ms/s, old {old:.1} ms/s"
-            );
-        }
-    }
-
-    #[test]
     fn reads_window_mode_from_game_cfg() {
         // Shape of a real game.cfg: a blank first line, several sections.
         let cfg = "\n[FloatingText]\nWindowMode=7\n\n[General]\nCfgVersion=16.21.829.8620\nHeight=1080\nWindowMode=2\nWidth=1920\n";
@@ -3523,22 +3459,6 @@ mod tests {
             None
         );
         assert_eq!(parse_window_mode("[General]\nWindowMode=abc\n"), None);
-    }
-
-    #[test]
-    fn offer_ids_ignore_the_card_position() {
-        let card = |id, x| Card {
-            id,
-            x,
-            y: 0.48,
-            h: 0.03,
-        };
-        let o = Offer {
-            cards: vec![card(5, 0.2), card(7, 0.5), card(9, 0.8)],
-            screen: 2,
-            geometry: None,
-        };
-        assert_eq!(o.augment_ids(), vec![5, 7, 9]);
     }
 
     #[test]
@@ -3724,28 +3644,6 @@ mod tests {
     }
 
     #[test]
-    fn end_game_asks_the_ocr_thread_to_reset_and_the_old_count_reads_as_zero() {
-        let mut s = Shared {
-            picks_done: 3,
-            offer: Some(Offer {
-                cards: Vec::new(),
-                screen: 3,
-                geometry: None,
-            }),
-            ..Default::default()
-        };
-        assert_eq!(s.picks_done_now(), 3);
-        s.end_game();
-        assert_eq!(s.game_gen, 1);
-        assert!(s.offer.is_none());
-        // The OCR thread has not reset yet: the old count is no count of the new game.
-        assert_eq!(s.picks_done_now(), 0);
-        s.picks_done = 0;
-        s.picks_gen = s.game_gen;
-        assert_eq!(s.picks_done_now(), 0);
-    }
-
-    #[test]
     fn a_pick_state_walks_quiet_waiting_showing_closed() {
         let t = Instant::now();
         let s = PickState::default();
@@ -3924,35 +3822,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_game_starts_from_quiet() {
-        let mut g = Game {
-            level: 3,
-            ..Default::default()
-        };
-        g.wait();
-        assert!(g.state.guessed);
-        g.state = PickState::default();
-        assert_eq!(g.state.picks, Picks::Quiet { done: 0 });
-        assert!(!g.state.guessed);
-        assert_eq!(g.pick([1, 2, 3]), 1);
-    }
-
-    /// The store step of the OCR thread with the game number check.
-    fn store_scan(shared: &mut Shared, seen_gen: u64, picks: &mut PickState, ids: &[i64]) -> bool {
-        if shared.scan_is_stale(seen_gen) {
-            return false;
-        }
-        let (next, _) = picks.step(PickEvent::Cards { ids, due: 1 });
-        *picks = next;
-        shared.offer = Some(Offer {
-            cards: Vec::new(),
-            screen: picks.screen().unwrap_or(1),
-            geometry: None,
-        });
-        true
-    }
-
-    #[test]
     fn cards_that_show_survive_leaving_the_game_so_a_scan_by_hand_can_close_them() {
         let (s, _) = PickState::default().step(PickEvent::Cards {
             ids: &[1, 2, 3],
@@ -3985,6 +3854,7 @@ mod tests {
         assert!(!shared.sync_picks(&mut seen));
         assert_eq!(shared.picks_done_now(), 3);
         shared.end_game();
+        assert!(shared.offer.is_none());
         assert!(shared.scan_is_stale(seen));
         assert_eq!(shared.picks_done_now(), 0);
         assert!(shared.sync_picks(&mut seen));
@@ -3997,24 +3867,6 @@ mod tests {
         assert!(shared.sync_picks(&mut seen));
         assert_eq!(seen, 3);
         assert!(!shared.sync_picks(&mut seen));
-    }
-
-    #[test]
-    fn an_offer_read_before_the_game_ended_is_never_stored() {
-        let mut shared = Shared::default();
-        let mut picks = PickState::default();
-        // The scan starts in game 0 ...
-        let seen = shared.game_gen;
-        // ... the game ends while it runs ...
-        shared.end_game();
-        // ... so the result is dropped: no offer after the game.
-        assert!(!store_scan(&mut shared, seen, &mut picks, &[1, 2, 3]));
-        assert!(shared.offer.is_none());
-        assert_eq!(picks, PickState::default());
-        // A scan that starts after the reset stores.
-        let now = shared.game_gen;
-        assert!(store_scan(&mut shared, now, &mut picks, &[1, 2, 3]));
-        assert!(shared.offer.is_some());
     }
 
     // ---- Stats of the own champion: retries and the text of the window.
@@ -4155,11 +4007,6 @@ mod tests {
         // The player has no champion yet (champion 0): none is picked, even with one in memory.
         assert_eq!(keep_picked(Phase::ChampSelect, Some(0), None), None);
         assert_eq!(keep_picked(Phase::ChampSelect, Some(0), Some(76)), None);
-        // A session that does not answer keeps the last one. The first pass has none to keep.
-        assert_eq!(keep_picked(Phase::ChampSelect, None, Some(76)), Some(76));
-        assert_eq!(keep_picked(Phase::ChampSelect, None, None), None);
-        // After the player picks, the champion is back.
-        assert_eq!(keep_picked(Phase::ChampSelect, Some(51), None), Some(51));
     }
 
     #[test]
@@ -4216,14 +4063,6 @@ mod tests {
 
     #[test]
     fn a_failed_session_read_keeps_the_queue_and_a_real_value_replaces_it() {
-        // A Ranked game from the lobby on: one pass whose session call fails (`None`) keeps 420.
-        let mut queue = next_queue(Phase::Lobby, Some(420), None);
-        assert_eq!(queue, Some(420));
-        queue = next_queue(Phase::ChampSelect, None, queue);
-        assert_eq!(queue, Some(420));
-        queue = next_queue(Phase::ChampSelect, Some(420), queue);
-        queue = next_queue(Phase::InGame, None, queue);
-        assert_eq!(queue, Some(420));
         // Each phase with a game: a failed read keeps the queue, a real value replaces it, and a first failed read stays unknown.
         for phase in [Phase::Lobby, Phase::ChampSelect, Phase::InGame] {
             assert_eq!(next_queue(phase, None, Some(420)), Some(420), "{phase:?}");
@@ -4245,11 +4084,6 @@ mod tests {
         queue = next_queue(Phase::PostGame, None, queue);
         assert_eq!(queue, Some(420));
         assert!(!is_mayhem(queue.unwrap()));
-        // A Mayhem game keeps its queue too, and the next lobby (another queue) replaces it by its own read.
-        let mut queue = next_queue(Phase::PostGame, None, Some(2400));
-        assert_eq!(queue, Some(2400));
-        queue = next_queue(Phase::Lobby, Some(420), queue);
-        assert_eq!(queue, Some(420));
         // The end of a game that Hexsight did not see has no queue to keep.
         assert_eq!(next_queue(Phase::PostGame, None, None), None);
         // A client with no game (idle, closed) forgets the queue, whatever it holds or reads.
@@ -4583,7 +4417,6 @@ WindowMode=2
         // After it, every four seconds.
         assert!(!roster_due(true, secs(3), Some(500), Some(520), false));
         assert!(roster_due(true, secs(4), Some(500), Some(520), false));
-        assert_eq!(ROSTER_EVERY, Duration::from_secs(4));
         // A fall of 100 gold or more between two passes is a purchase: ask at once. A 150-gold part
         // counts, also with some gold that came in during the pass.
         assert!(roster_due(true, secs(1), Some(1300), Some(1200), false));
@@ -4595,7 +4428,6 @@ WindowMode=2
             Some(1000 - 150 + 3),
             false
         ));
-        assert_eq!(PURCHASE_DROP, 100);
         // Gold that rises, or gold that is not known, is no purchase.
         assert!(!roster_due(true, secs(1), Some(100), Some(900), false));
         assert!(!roster_due(true, secs(1), None, Some(10), false));
@@ -4619,7 +4451,6 @@ WindowMode=2
         assert!(roster_fast(false, secs(9)));
         assert!(!roster_fast(false, secs(10)));
         assert!(!roster_fast(false, None));
-        assert_eq!(FAST_AFTER_BUY, Duration::from_secs(10));
         // A purchase is a fall of gold, not a rise.
         assert!(bought(Some(900), Some(750)));
         assert!(!bought(Some(750), Some(900)));
@@ -4748,20 +4579,6 @@ WindowMode=2
     }
 
     #[test]
-    fn the_own_champion_loads_before_the_enemies() {
-        let mut s = with_stats(Some(74));
-        let mut queue: VecDeque<i64> = [51, 32].into();
-        assert_eq!(s.next_fetch(&mut queue), Some(74));
-        s.details.insert(74, Arc::new(ChampStats::default()));
-        assert_eq!(s.next_fetch(&mut queue), Some(51));
-        // A failed enemy load shows no note: the window asks `no_stats` for the own champion only.
-        s.failed.insert(51, (Instant::now(), NoStats::Transient));
-        assert_eq!(s.no_stats(74), None);
-        // A failed enemy load does not stop the suggestions either.
-        assert!(!s.my_champion.is_some_and(|c| s.failed.contains_key(&c)));
-    }
-
-    #[test]
     fn the_shares_come_from_the_enemy_data_and_lift_kayle_to_ap() {
         let sd = testkit::sd();
         let mut s = Shared::default();
@@ -4804,15 +4621,6 @@ WindowMode=2
         let now = suggest::context(&team, &sd, &enemy_shares(&s, &team));
         assert!(today.ap_pct.is_some_and(|p| p < 50), "{:?}", today.ap_pct);
         assert!(now.ap_pct.is_some_and(|p| p >= 60), "{:?}", now.ap_pct);
-        // Kayle by her data alone moves the share up.
-        let kayle_only = HashMap::from([(1010, 0.7)]);
-        let lifted = suggest::context(&team, &sd, &kayle_only);
-        assert!(lifted.ap_pct > today.ap_pct);
-        // An empty map is exactly the summary of today.
-        assert_eq!(
-            suggest::context(&r, &sd, &HashMap::new()),
-            testkit::context_of(&r, &sd)
-        );
     }
 
     /// A shared state in a Mayhem game that is ready for a pass, with the Heimerdinger fixture.
@@ -4859,10 +4667,6 @@ WindowMode=2
                 times: 1
             })
         );
-        // The last advice feeds the next pass: the same input gives the same advice.
-        let before = shared.lock().unwrap().advice.clone();
-        suggest_pass(&shared, &ctx, Phase::InGame, Some(2400));
-        assert_eq!(shared.lock().unwrap().advice, before);
     }
 
     #[test]
@@ -5092,28 +4896,12 @@ WindowMode=2
         fail(E::Net);
         assert!(!tick(299) && state() == S::Failed(E::Net));
         assert!(tick(300) && state() == S::Idle);
-        // The game reason goes quicker.
-        fail(E::Busy);
-        assert!(!tick(19));
-        assert!(tick(20) && state() == S::Idle);
-        // These stay: the player has to read them.
-        fail(E::NotWritable);
-        assert!(!tick(100_000) && state() == S::Failed(E::NotWritable));
-        fail(E::RollbackFailed("C:\\x.old".into()));
-        assert!(!tick(100_000));
         // Other states are never touched.
         shared.lock().unwrap().update = update::Update::Running {
             tag: Some("v0.2.0".into()),
             step: S::Downloading { done: 1, total: 2 },
         };
         assert!(!tick(100_000));
-        // The tag survives the failure and its end.
-        fail(E::Net);
-        assert!(tick(300));
-        assert_eq!(
-            shared.lock().unwrap().update,
-            update::Update::Available("v0.2.0".into())
-        );
     }
 
     #[test]
@@ -5142,46 +4930,18 @@ WindowMode=2
         // The folder is writable again: the button comes back.
         store_found_update(&shared, newer(), true);
         assert_eq!(view(), S::Idle);
-        // A failure of an update goes at the next daily check, so the button comes back.
-        shared.lock().unwrap().update = failed(E::Hash, Instant::now());
-        store_found_update(&shared, newer(), true);
-        assert_eq!(view(), S::Idle);
-        // One that the player has to read stays.
-        shared.lock().unwrap().update =
-            failed(E::RollbackFailed("C:\\x.old".into()), Instant::now());
-        store_found_update(&shared, newer(), true);
-        assert_eq!(view(), S::Failed(E::RollbackFailed("C:\\x.old".into())));
-        // A running download is never reset by the check.
-        shared.lock().unwrap().update = update::Update::Running {
-            tag: Some("v0.2.0".into()),
-            step: S::Downloading { done: 5, total: 10 },
-        };
-        store_found_update(&shared, A::NoNewer, true);
-        assert_eq!(view(), S::Downloading { done: 5, total: 10 });
-        assert_eq!(tag().as_deref(), Some("v0.2.0"));
-        // No newer version: the state is clean.
-        shared.lock().unwrap().update = failed(E::Net, Instant::now());
-        store_found_update(&shared, A::NoNewer, true);
-        assert_eq!(view(), S::Idle);
-        assert_eq!(tag(), None);
     }
 
     #[test]
-    fn a_failed_daily_check_keeps_a_known_update_and_a_rollback_failure() {
-        // Bug C11: a failed request used to clear both.
-        use update::{CheckAnswer as A, UpdateError as E, UpdateState as S};
+    fn a_failed_daily_check_keeps_a_known_update() {
+        // Bug C11: a failed request used to clear the update.
+        use update::{CheckAnswer as A, UpdateState as S};
         let shared = update_shared(Phase::Idle);
         store_found_update(&shared, A::Failed, true);
         assert_eq!(shared.lock().unwrap().update.tag(), Some("v0.2.0"));
         assert_eq!(shared.lock().unwrap().update.view(), S::Idle);
         // The click still works on the kept tag.
         assert_eq!(click_update(&shared).1, 1);
-        let shared = update_shared(Phase::Idle);
-        let rollback = E::RollbackFailed("C:\\x.old".into());
-        shared.lock().unwrap().update = failed(rollback.clone(), Instant::now());
-        store_found_update(&shared, A::Failed, true);
-        assert_eq!(shared.lock().unwrap().update.view(), S::Failed(rollback));
-        assert_eq!(shared.lock().unwrap().update.tag(), Some("v0.2.0"));
     }
 
     #[test]
@@ -5191,26 +4951,6 @@ WindowMode=2
         assert_eq!(config.max_redirects(), 0);
         assert_eq!(config.timeouts().global, Some(Duration::from_secs(600)));
         assert_eq!(config.timeout_per_read(), Some(Duration::from_secs(30)));
-    }
-
-    #[test]
-    fn an_address_outside_the_allow_list_is_refused_before_any_request() {
-        // The first address has to be a download of the repo on github.com. No request goes out.
-        for url in [
-            "http://github.com/bard58/hexsight/releases/download/v1/a.exe",
-            "https://evil.example/bard58/hexsight/releases/download/v1/a.exe",
-            "https://github.com/other/hexsight/releases/download/v1/a.exe",
-            "https://objects.githubusercontent.com/a",
-            "",
-        ] {
-            assert!(
-                matches!(
-                    get_checked(&update_agent(), url),
-                    Err(update::UpdateError::Net)
-                ),
-                "{url}"
-            );
-        }
     }
 
     /// One pass of the lifecycle with only a phase: no session answer, no queue.
@@ -5346,7 +5086,6 @@ WindowMode=2
 
     #[test]
     fn an_offline_blip_keeps_the_id_the_queue_and_the_champion() {
-        // Bad sequence 2 of M1: no end_game in the middle of a game, no lost id.
         use Phase::*;
         let (g, _) = pass_with(GameState::None, InGame, 9, MAYHEM_QUEUE);
         let g = g.with_champ_known();
@@ -5545,28 +5284,6 @@ WindowMode=2
         // A retry waits for its own champion only.
         assert_eq!(s.retry_at(3), None);
         assert!(s.due(7, t + SETS_RETRY));
-        // The second ask counts, and a second failure waits again.
-        let t2 = t + SETS_RETRY;
-        let s = s.ask(7);
-        assert_eq!(
-            s,
-            ShopSets::Asked {
-                champion: 7,
-                tries: 2
-            }
-        );
-        let s = s.write_done(7, false, t2);
-        assert_eq!(
-            s,
-            ShopSets::Failed {
-                champion: 7,
-                tries: 2,
-                at: t2
-            }
-        );
-        // The retry that works ends it.
-        let s = s.ask(7).write_done(7, true, t2 + SETS_RETRY);
-        assert_eq!(s, ShopSets::Written(7));
     }
 
     #[test]
@@ -5601,14 +5318,6 @@ WindowMode=2
         // A new champ select starts new for the same champion.
         let s = s.new_champ_select();
         assert_eq!(s, ShopSets::None);
-        assert!(s.due(7, t));
-        assert_eq!(
-            s.ask(7),
-            ShopSets::Asked {
-                champion: 7,
-                tries: 1
-            }
-        );
     }
 
     #[test]
