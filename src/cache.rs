@@ -282,15 +282,14 @@ fn valid_body(url: &str, body: &[u8], json: bool) -> bool {
 }
 
 /// Write to a temp file next to `path`, then rename it over `path`.
-/// A cut write never leaves a broken file. Ignore errors.
-pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) {
+/// A cut write never leaves a broken file. A failure deletes the temp file.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, bytes)
+    std::fs::write(&tmp, bytes)
         .and_then(|()| std::fs::rename(&tmp, path))
-        .is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
-    }
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 /// Why a download gave no usable file.
@@ -439,7 +438,7 @@ fn get_in(
     }
     let failed = match download(agent, url) {
         Ok(bytes) if valid(&bytes) => {
-            write_atomic(&path, &bytes);
+            let _ = write_atomic(&path, &bytes);
             return Fetched {
                 bytes: Some(bytes),
                 failed: None,

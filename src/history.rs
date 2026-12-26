@@ -467,13 +467,7 @@ pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
         text.push_str(&serde_json::to_string(g).map_err(|e| e.to_string())?);
     }
     text.push_str("\n]}\n");
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)
-        .and_then(|()| std::fs::rename(&tmp, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            e.to_string()
-        })
+    crate::cache::write_atomic(path, text.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

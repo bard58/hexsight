@@ -141,7 +141,7 @@ impl Settings {
     }
     fn save(&self) {
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            crate::cache::write_atomic(&Self::path(), &b);
+            let _ = crate::cache::write_atomic(&Self::path(), &b);
         }
     }
 }
