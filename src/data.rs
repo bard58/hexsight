@@ -265,23 +265,9 @@ pub fn parse_rarity(word: &str) -> Rarity {
     }
 }
 
-/// The kinds of a card from its `augmentDisplayTags`. Unknown words are ignored.
-/// `kQuestline` counts as `QUEST`.
-pub fn parse_kinds(tags: &Value) -> Kinds {
-    let mut kinds = Kinds::default();
-    for tag in arr(tags).filter_map(|t| t.as_str()) {
-        kinds.0 |= match tag {
-            "kDamage" => Kinds::DAMAGE,
-            "kResilience" => Kinds::RESILIENCE,
-            "kUtility" => Kinds::UTILITY,
-            "kSpeed" => Kinds::SPEED,
-            "kAlly" => Kinds::ALLY,
-            "kQuest" | "kQuestline" => Kinds::QUEST,
-            "kGeneral" => Kinds::GENERAL,
-            _ => 0,
-        };
-    }
-    kinds
+/// True for a quest card: its `augmentDisplayTags` hold `kQuest` or `kQuestline`.
+fn is_quest(tags: &Value) -> bool {
+    arr(tags).any(|t| matches!(t.as_str(), Some("kQuest" | "kQuestline")))
 }
 
 /// The Mayhem cards: the English list joined with the names of the client language by id.
@@ -313,7 +299,7 @@ pub(crate) fn parse_augments(
                 icon: asset_url(a["augmentSmallIconPath"].as_str().unwrap_or("")),
                 api: api.to_string(),
                 rarity: parse_rarity(a["rarity"].as_str().unwrap_or("")),
-                kinds: parse_kinds(&a["augmentDisplayTags"]),
+                quest: is_quest(&a["augmentDisplayTags"]),
             },
         );
     }
@@ -895,21 +881,15 @@ mod tests {
 
     #[test]
     fn kinds_ignore_unknown_tags_and_questline_is_quest() {
-        let k = parse_kinds(&serde_json::json!(["kDamage", "kNew", "kQuestline", 5]));
-        assert!(k.has(Kinds::DAMAGE) && k.has(Kinds::QUEST));
-        assert!(!k.has(Kinds::UTILITY) && !k.has(Kinds::GENERAL));
-        assert_eq!(parse_kinds(&serde_json::json!(["kNew"])), Kinds::default());
-        assert_eq!(parse_kinds(&Value::Null), Kinds::default());
-        let all = parse_kinds(&serde_json::json!([
+        assert!(is_quest(&serde_json::json!([
             "kDamage",
-            "kResilience",
-            "kUtility",
-            "kSpeed",
-            "kAlly",
-            "kQuest",
-            "kGeneral"
-        ]));
-        assert_eq!(all.0.count_ones(), 7);
+            "kNew",
+            "kQuestline",
+            5
+        ])));
+        assert!(is_quest(&serde_json::json!(["kQuest"])));
+        assert!(!is_quest(&serde_json::json!(["kDamage", "kNew", 5])));
+        assert!(!is_quest(&Value::Null));
     }
 
     #[test]
@@ -927,13 +907,13 @@ mod tests {
         let multishot = &augs[&2055];
         assert_eq!(multishot.api, "ARAM_Multishot");
         assert_eq!(multishot.rarity, Rarity::Prismatic);
-        assert!(multishot.kinds.has(Kinds::QUEST) && multishot.kinds.has(Kinds::DAMAGE));
+        assert!(multishot.quest);
         let rarities: Vec<Rarity> = augs.values().map(|a| a.rarity).collect();
         for r in [Rarity::Silver, Rarity::Gold, Rarity::Prismatic] {
             assert!(rarities.contains(&r));
         }
         assert!(!rarities.contains(&Rarity::Unknown));
-        assert_eq!(augs[&1205].kinds, Kinds(Kinds::GENERAL));
+        assert!(!augs[&1205].quest);
     }
 
     #[test]

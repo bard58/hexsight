@@ -132,7 +132,7 @@ pub struct Live {
     pub level: i64,
     /// Your gold (`currentGold` of the Live Client). `None` when the answer lacks it.
     pub gold: Option<u32>,
-    /// Your own armor, magic resist and health (`championStats` of the same answer).
+    /// Your own armor and magic resist (`championStats` of the same answer).
     pub stats: Option<MyStats>,
 }
 
@@ -4917,7 +4917,6 @@ WindowMode=2
         shared.lock().unwrap().live.stats = Some(MyStats {
             armor: Some(171.6),
             mr: Some(48.2),
-            max_health: None,
         });
         suggest_pass(&shared, &ctx, Phase::InGame, Some(2400));
         let a = shared.lock().unwrap().advice.clone().expect("advice");
@@ -4936,7 +4935,7 @@ WindowMode=2
         }
         suggest_pass(&shared, &ctx, Phase::InGame, Some(2400));
         let a = shared.lock().unwrap().advice.clone().expect("advice");
-        assert_eq!(a.recap.as_ref().map(|r| r.killers.clone()), Some(vec![51]));
+        assert_eq!(a.recap.as_ref().map(|r| r.killer), Some(51));
         assert_eq!(
             shared.lock().unwrap().recap.killer(),
             Some(suggest::Killer {

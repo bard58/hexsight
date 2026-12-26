@@ -174,7 +174,6 @@ pub(crate) fn ctx(ap_pct: Option<u8>, healers: usize, tanks: usize) -> GameConte
         ap_pct,
         healers: (0..healers as i64).map(|i| 100 + i).collect(),
         tanks: (0..tanks as i64).map(|i| 200 + i).collect(),
-        enemies: 5,
         ..Default::default()
     }
 }

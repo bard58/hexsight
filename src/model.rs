@@ -13,7 +13,8 @@ pub struct Augment {
     #[allow(dead_code)]
     pub api: String,
     pub rarity: Rarity,
-    pub kinds: Kinds,
+    /// A quest card.
+    pub quest: bool,
 }
 
 /// The rarity of a card, from the static data. It is no rate.
@@ -24,25 +25,6 @@ pub enum Rarity {
     Prismatic,
     #[default]
     Unknown,
-}
-
-/// The kinds of a card (`augmentDisplayTags`) as a bit set.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Kinds(pub u8);
-
-impl Kinds {
-    pub const DAMAGE: u8 = 1 << 0;
-    pub const RESILIENCE: u8 = 1 << 1;
-    pub const UTILITY: u8 = 1 << 2;
-    pub const SPEED: u8 = 1 << 3;
-    pub const ALLY: u8 = 1 << 4;
-    /// A quest card. `kQuestline` maps here too.
-    pub const QUEST: u8 = 1 << 5;
-    pub const GENERAL: u8 = 1 << 6;
-
-    pub fn has(self, bit: u8) -> bool {
-        self.0 & bit != 0
-    }
 }
 
 #[derive(Clone, Debug)]

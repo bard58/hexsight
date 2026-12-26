@@ -3120,54 +3120,45 @@ fn killer_times(a: &Advice, champion: i64) -> u8 {
 
 /// The recap line while you are dead (F5), the fullest first: "Killed by Zed · 9/2/4 · 85% AD", then
 /// without the share, then without the score. A repeat killer: "Zed killed you 3 times · 9/2/4". Empty
-/// while alive, without a recap, with more than one killer (one of them killed a teammate), and when
-/// Hexsight does not know the name.
+/// while alive, without a recap, and when Hexsight does not know the name.
 fn recap_texts(lang: Lang, sd: &StaticData, a: &Advice) -> Vec<String> {
-    let Some(r) = a
-        .recap
+    let Some(champion) = a.recap.as_ref().filter(|_| a.me_dead).map(|r| r.killer) else {
+        return Vec::new();
+    };
+    let Some(name) = sd.champions.get(&champion).map(|c| c.name.as_str()) else {
+        return Vec::new();
+    };
+    let foe = a
+        .ctx
         .as_ref()
-        .filter(|r| a.me_dead && !r.killers.is_empty())
-    else {
-        return Vec::new();
-    };
-    let Some(names) = names_of(sd, &r.killers) else {
-        return Vec::new();
-    };
-    if let [name] = names[..] {
-        let champion = r.killers[0];
-        let foe = a
-            .ctx
-            .as_ref()
-            .and_then(|c| c.foes.iter().find(|f| f.champion == champion));
-        let score = foe.map(|f| score_line(f.kills, f.deaths, f.assists));
-        let times = killer_times(a, champion);
-        let mut out = Vec::new();
-        if times >= 2 {
-            let base = lang.fmt(Key::RecapRepeat, &[&name, &times]);
-            if let Some(s) = &score {
-                out.push(format!("{base} · {s}"));
-            }
-            out.push(base);
-            return out;
-        }
-        let base = lang.fmt(Key::RecapKilledBy, &[&name]);
-        if let (Some(s), Some(f)) = (&score, foe) {
-            let ap = suggest::foe_share(f, true);
-            if let Some(ap) = ap {
-                let (side, label) = if ap >= 0.5 {
-                    (ap, "AP")
-                } else {
-                    (1.0 - ap, "AD")
-                };
-                let pct = ((side * 20.0).round() * 5.0).min(100.0);
-                out.push(format!("{base} · {s} · {} {label}", lang.pct(pct, 0)));
-            }
+        .and_then(|c| c.foes.iter().find(|f| f.champion == champion));
+    let score = foe.map(|f| score_line(f.kills, f.deaths, f.assists));
+    let times = killer_times(a, champion);
+    let mut out = Vec::new();
+    if times >= 2 {
+        let base = lang.fmt(Key::RecapRepeat, &[&name, &times]);
+        if let Some(s) = &score {
             out.push(format!("{base} · {s}"));
         }
         out.push(base);
         return out;
     }
-    Vec::new()
+    let base = lang.fmt(Key::RecapKilledBy, &[&name]);
+    if let (Some(s), Some(f)) = (&score, foe) {
+        let ap = suggest::foe_share(f, true);
+        if let Some(ap) = ap {
+            let (side, label) = if ap >= 0.5 {
+                (ap, "AP")
+            } else {
+                (1.0 - ap, "AD")
+            };
+            let pct = ((side * 20.0).round() * 5.0).min(100.0);
+            out.push(format!("{base} · {s} · {} {label}", lang.pct(pct, 0)));
+        }
+        out.push(format!("{base} · {s}"));
+    }
+    out.push(base);
+    out
 }
 
 /// The style note of the "Next items" header, the best first: the path ("On your Malignance path")
@@ -5829,7 +5820,7 @@ impl App {
         );
         // A quest card gets a small chip after the name, when it fits in the row.
         let mut after = name.right();
-        if aug.kinds.has(Kinds::QUEST) {
+        if aug.quest {
             let g = ui.painter().layout_no_wrap(
                 lang.t(Key::ChipQuest).to_string(),
                 FontId::new(10.5, semibold()),
@@ -10059,7 +10050,7 @@ mod tests {
                     icon: String::new(),
                     api: api.into(),
                     rarity: Rarity::Silver,
-                    kinds: Kinds::default(),
+                    quest: false,
                 },
             );
         }
@@ -14635,7 +14626,6 @@ mod tests {
                 fed: Some(fed),
                 healers: vec![6, 8],
                 tanks: vec![5, 3, 10],
-                enemies: 5,
                 foes: Vec::new(),
                 team_gold: None,
                 anti_heal: 0,
@@ -15224,7 +15214,6 @@ mod tests {
         let few = GameContext {
             healers: vec![6],
             tanks: vec![5],
-            enemies: 5,
             ..Default::default()
         };
         assert_eq!(context_line(Lang::En, &sd, &few), None);
@@ -15579,7 +15568,6 @@ mod tests {
             ap_pct: Some(70),
             healers,
             tanks,
-            enemies: 5,
             foes,
             ..Default::default()
         }
@@ -16194,7 +16182,6 @@ mod tests {
                 level: 18,
             }),
             healers: vec![6, 8, 223],
-            enemies: 5,
             foes: vec![suggest::Foe {
                 kind: suggest::FoeKind::Tank(4),
                 heals: true,
@@ -16257,10 +16244,10 @@ mod tests {
     }
 
     /// The advice of a death: Zed killed you, and he is 9/2/4 with 85% of his damage gold on AD.
-    fn dead_advice(killers: Vec<i64>) -> Advice {
+    fn dead_advice(killer: i64) -> Advice {
         let mut a = game_advice();
         a.me_dead = true;
-        a.recap = Some(suggest::Recap { killers });
+        a.recap = Some(suggest::Recap { killer });
         if let Some(c) = a.ctx.as_mut() {
             c.foes = vec![
                 foe(4, (9, 2, 4), 450, 2550),
@@ -16276,7 +16263,7 @@ mod tests {
     fn the_repeat_count_comes_from_the_killer_of_the_advice_when_no_item_has_the_killer_rule() {
         let sd = tip_data();
         // Zed killed you 3 times, and no pick carries `VsKiller` (a mixed killer, or no resist room).
-        let mut a = dead_advice(vec![4]);
+        let mut a = dead_advice(4);
         a.killer = Some(suggest::Killer {
             champion: 4,
             times: 3,
@@ -16318,7 +16305,7 @@ mod tests {
     #[test]
     fn the_recap_names_the_killer_with_the_score_and_the_share() {
         let sd = tip_data();
-        let one = dead_advice(vec![4]);
+        let one = dead_advice(4);
         assert_eq!(
             recap_texts(Lang::En, &sd, &one),
             [
@@ -16332,13 +16319,13 @@ mod tests {
             "Seni Zed öldürdü · 9/2/4 · %85 AD"
         );
         // An AP killer reads as AP.
-        let ap = dead_advice(vec![6]);
+        let ap = dead_advice(6);
         assert_eq!(
             recap_texts(Lang::En, &sd, &ap)[0],
             "Killed by Soraka · 1/3/9 · 100% AP"
         );
         // A repeat killer: the count from the killer rule, the score, and no share.
-        let mut repeat = dead_advice(vec![4]);
+        let mut repeat = dead_advice(4);
         repeat.items[0].reason = Reason::VsKiller {
             champion: 4,
             times: 3,
@@ -16351,12 +16338,7 @@ mod tests {
             recap_texts(Lang::Tr, &sd, &repeat)[0],
             "Zed seni 3 kez öldürdü · 9/2/4"
         );
-        // Several killers: one of them killed a teammate, so no line names them.
-        for lang in [Lang::En, Lang::Tr] {
-            assert!(recap_texts(lang, &sd, &dead_advice(vec![4, 6])).is_empty());
-            assert!(recap_texts(lang, &sd, &dead_advice(vec![4, 6, 82])).is_empty());
-        }
-        // Alive, no recap, no killer, or a name that Hexsight does not know: no line.
+        // Alive, no recap, or a name that Hexsight does not know: no line.
         let alive = Advice {
             me_dead: false,
             ..one.clone()
@@ -16367,13 +16349,12 @@ mod tests {
                 recap: None,
                 ..one.clone()
             },
-            dead_advice(vec![]),
-            dead_advice(vec![777]),
+            dead_advice(777),
         ] {
             assert!(recap_texts(Lang::En, &sd, &a).is_empty());
         }
         // A killer without a foe entry: the name only.
-        let mut bare = dead_advice(vec![4]);
+        let mut bare = dead_advice(4);
         bare.ctx = None;
         assert_eq!(recap_texts(Lang::En, &sd, &bare), ["Killed by Zed"]);
         // No recap text holds a rate word.
@@ -16394,15 +16375,15 @@ mod tests {
         let fits = |t: &str| text_width(&ctx, t, line_font.clone()) <= 312.0;
         let main_fits = |t: &str| text_width(&ctx, t, recap_font()) <= MAIN_W - 2.0 * MARGIN;
         for lang in [Lang::En, Lang::Tr] {
-            for killers in [vec![82], vec![223]] {
-                let mut a = dead_advice(killers.clone());
+            for killer in [82, 223] {
+                let mut a = dead_advice(killer);
                 let texts = recap_texts(lang, &sd, &a);
                 let shown = fit_or_last(texts.clone(), fits).unwrap();
                 let main = fit_or_last(texts, main_fits).unwrap();
                 assert!(fits(&shown), "{lang:?} {shown}");
                 assert!(main_fits(&main), "{lang:?} {main}");
                 a.items[0].reason = Reason::VsKiller {
-                    champion: killers[0],
+                    champion: killer,
                     times: 12,
                 };
                 let texts = recap_texts(lang, &sd, &a);
@@ -16416,7 +16397,7 @@ mod tests {
     fn the_recap_takes_the_place_of_the_context_line_while_dead() {
         let sd = tip_data();
         for lang in [Lang::En, Lang::Tr] {
-            let a = dead_advice(vec![4]);
+            let a = dead_advice(4);
             let line = recap_texts(lang, &sd, &a)[0].clone();
             let context = context_line(lang, &sd, a.ctx.as_ref().unwrap()).unwrap();
             let v = View {

@@ -7,16 +7,15 @@
 use serde_json::Value;
 
 /// Your own stats, from `activeplayer.championStats`. Every field is optional: the Live Client can
-/// leave one out. Only the maximum values count, never `currentHealth`.
+/// leave one out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MyStats {
     pub armor: Option<f32>,
     pub mr: Option<f32>,
-    pub max_health: Option<f32>,
 }
 
-/// Your stats from the answer of `activeplayer`: `championStats.armor`, `.magicResist` and
-/// `.maxHealth`. `None` without `championStats`. A missing field, or a value that is not a finite
+/// Your stats from the answer of `activeplayer`: `championStats.armor` and
+/// `.magicResist`. `None` without `championStats`. A missing field, or a value that is not a finite
 /// number of 0 or more, is `None` in the result.
 pub fn parse_my_stats(activeplayer: &Value) -> Option<MyStats> {
     let s = activeplayer.get("championStats")?.as_object()?;
@@ -29,7 +28,6 @@ pub fn parse_my_stats(activeplayer: &Value) -> Option<MyStats> {
     Some(MyStats {
         armor: field("armor"),
         mr: field("magicResist"),
-        max_health: field("maxHealth"),
     })
 }
 
@@ -57,7 +55,6 @@ mod tests {
             Some(MyStats {
                 armor: Some(72.5),
                 mr: Some(48.25),
-                max_health: Some(1688.0),
             })
         );
     }
@@ -73,16 +70,15 @@ mod tests {
     }
 
     #[test]
-    fn partial_fields_give_partial_stats_and_never_the_current_health() {
+    fn partial_fields_give_partial_stats() {
         let v = serde_json::json!({
-            "championStats": { "armor": 40, "currentHealth": 100.0, "magicResist": "x" }
+            "championStats": { "armor": 40, "magicResist": "x" }
         });
         assert_eq!(
             parse_my_stats(&v),
             Some(MyStats {
                 armor: Some(40.0),
                 mr: None,
-                max_health: None,
             })
         );
         // An empty object still is stats, with no field.

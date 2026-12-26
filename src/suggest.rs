@@ -343,8 +343,6 @@ pub struct GameContext {
     pub healers: Vec<i64>,
     /// The champions of the enemies that have a lot of armor or magic resist.
     pub tanks: Vec<i64>,
-    /// How many enemies the roster has.
-    pub enemies: u8,
     /// One entry for each known enemy (champion id above 0), by champion id.
     pub foes: Vec<Foe>,
     /// The gold of the owned items: your team first, then the enemy team. `None` when the side of
@@ -474,10 +472,7 @@ fn owned_gold(sd: &StaticData, items: &[i64]) -> u32 {
 /// and an empty map uses the role of each champion.
 pub fn context(roster: &Roster, sd: &StaticData, shares: &HashMap<i64, f32>) -> GameContext {
     let enemies: Vec<&Player> = roster.enemies().collect();
-    let mut out = GameContext {
-        enemies: enemies.len().min(255) as u8,
-        ..Default::default()
-    };
+    let mut out = GameContext::default();
 
     // The damage mix: each known enemy champion gives a share of ability power, weighted by the gold
     // of its damage items (the prior gold at least). A fed enemy counts more.
@@ -697,7 +692,7 @@ pub struct Advice {
 }
 
 impl Advice {
-    /// A number that changes when the list of items or the killers of the recap change. The overlay
+    /// A number that changes when the list of items or the killer of the recap changes. The overlay
     /// pops up for a while after such a change. It ignores `ready`: that flag flips when the gold
     /// reaches a price, which often happens after a kill in a fight, and the card must not grow then.
     /// It ignores the path and the plan too, because the overlay shows neither.
@@ -707,7 +702,7 @@ impl Advice {
             p.id.hash(&mut h);
         }
         if let Some(r) = &self.recap {
-            r.killers.hash(&mut h);
+            r.killer.hash(&mut h);
         }
         h.finish()
     }
@@ -723,7 +718,7 @@ pub struct Input<'a> {
     pub sd: &'a StaticData,
     /// The augments that the card reader saw offered in this game. Hexsight cannot know which one you took.
     pub offered: &'a [i64],
-    /// Your own armor, magic resist and health, from `activeplayer`.
+    /// Your own armor and magic resist, from `activeplayer`.
     pub stats: Option<MyStats>,
     /// The enemy that killed you (now, or as the nemesis), for the killer rule.
     pub killer: Option<Killer>,
@@ -1629,9 +1624,8 @@ mod tests {
         );
         // A potion has no flag in this list, so it stays among the items (it holds a slot in the game).
         assert_eq!(r.players[3].items, vec![3118, 2031, 3020]);
-        // The summary and the roster work on it with no data of items: no panic, three enemies known at least.
-        let c = context_of(&r, &StaticData::default());
-        assert_eq!(c.enemies, 5);
+        // The summary and the roster work on it with no data of items: no panic.
+        context_of(&r, &StaticData::default());
     }
 
     #[test]
@@ -1935,18 +1929,6 @@ mod tests {
             .ap_pct
             .is_some()
         );
-        // The count of enemies includes the unknown one.
-        assert_eq!(
-            context_of(&roster(vec![enemy(1, &[]), enemy(0, &[])]), &sd).enemies,
-            2
-        );
-        // Your team is no enemy.
-        let mut r = roster(vec![enemy(1, &[]), enemy(2, &[]), enemy(3, &[])]);
-        r.players.push(Player {
-            side: Side::Order,
-            ..enemy(7, &[])
-        });
-        assert_eq!(context_of(&r, &sd).enemies, 3);
     }
 
     #[test]
@@ -3104,7 +3086,6 @@ mod tests {
             fed: _,
             healers: _,
             tanks: _,
-            enemies: _,
             foes: _,
             team_gold: _,
             anti_heal: _,
@@ -3122,7 +3103,7 @@ mod tests {
             kind: _,
             heals: _,
         } = Foe::default();
-        let Recap { killers: _ } = Recap::default();
+        let Recap { killer: _ } = Recap::default();
         let RuleState {
             vs_ap: _,
             vs_ad: _,
@@ -3327,7 +3308,6 @@ mod tests {
         i.stats = Some(MyStats {
             armor: Some(171.6),
             mr: Some(48.2),
-            max_health: Some(2000.0),
         });
         assert_eq!(advise(&i).my_stats, Some((172, 48)));
         i.stats = Some(MyStats {
@@ -3341,8 +3321,8 @@ mod tests {
     fn the_signature_changes_with_the_killers_of_the_recap_only() {
         let (sd, d) = (sd(), heimer());
         let base = advise(&input_of(&[], &d, &sd));
-        let zed = Recap { killers: vec![4] };
-        let lux = Recap { killers: vec![7] };
+        let zed = Recap { killer: 4 };
+        let lux = Recap { killer: 7 };
         let mut i = input_of(&[], &d, &sd);
         i.recap = Some(&zed);
         let a = advise(&i);
@@ -3495,7 +3475,7 @@ mod integration {
         assert_eq!(
             a.recap,
             Some(Recap {
-                killers: vec![E2E_CAITLYN]
+                killer: E2E_CAITLYN
             })
         );
         assert_eq!(a.killer, Some(caitlyn));
@@ -3514,9 +3494,7 @@ mod integration {
         assert!(has_bit(&sd, pick.id, cat::ARMOR), "{pick:?}");
         // A new killer in the recap changes the signature, so the overlay pops up.
         let other = Advice {
-            recap: Some(Recap {
-                killers: vec![E2E_SYNDRA],
-            }),
+            recap: Some(Recap { killer: E2E_SYNDRA }),
             ..a.clone()
         };
         assert_ne!(a.signature(), other.signature());

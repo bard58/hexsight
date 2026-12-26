@@ -2,7 +2,7 @@
 //! carries yet, and an ignored baseline over the real data.
 
 use super::*;
-use crate::model::{Augment, Champion, Kinds, Rarity};
+use crate::model::{Augment, Champion, Rarity};
 use crate::suggest::{Fed, Foe};
 
 /// Static data with these cards (ids 1, 2, 3 ... in order) and these champions (their table ids).
@@ -20,7 +20,7 @@ fn sd_with(cards: &[&str], champions: &[&str]) -> StaticData {
                 icon: String::new(),
                 api: api.to_string(),
                 rarity: Rarity::Silver,
-                kinds: Kinds::default(),
+                quest: false,
             },
         );
     }
