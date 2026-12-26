@@ -1,5 +1,5 @@
 //! Small custom widgets in the app style: segmented control, toggle switch,
-//! tier badge, grouped list, confidence bars, icon button, app mark.
+//! tier badge, grouped list, icon button, app mark.
 
 use crate::i18n::Lang;
 use crate::suggest::kiwi_coach::Grade;
@@ -232,28 +232,16 @@ fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     )
 }
 
-/// Rounded tier badge: "S+", "S", "A" ... in a tinted square. `dim` marks a
-/// sample with few games. The badge keeps the tier color and gets a dashed edge,
-/// the same rule as `tier_ink` for the marks over the game. Before, `dim` painted
-/// the whole badge in `LABEL_3`, a grey as light as the B tier, so a thin S looked
-/// like a B or a C.
-pub fn tier_badge(ui: &mut Ui, tier: u8, size: f32, dim: bool) -> Response {
+/// Rounded tier badge: "S+", "S", "A" ... in a tinted square.
+pub fn tier_badge(ui: &mut Ui, tier: u8, size: f32) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     paint_badge(
         ui.painter(),
         rect,
         crate::model::TIER_NAMES[tier.min(5) as usize],
         theme::tier_color(tier),
-        dim,
         top_tier_letter(Some(tier)),
     );
-    resp
-}
-
-/// Dim badge with a question mark. The augment has no stats.
-pub fn unknown_badge(ui: &mut Ui, size: f32) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
-    paint_badge(ui.painter(), rect, "?", LABEL_3, false, false);
     resp
 }
 
@@ -262,9 +250,8 @@ pub fn top_tier_letter(tier: Option<u8>) -> bool {
     tier.is_some_and(|t| t <= 1)
 }
 
-/// The ink of a tier mark over the game: the full tier color, never dimmed. A
-/// sample with few games is shown by a dashed outline (`paint_dashed`), not by
-/// fading. Without stats the mark is a "?" in a light grey.
+/// The ink of a tier mark over the game: the full tier color, never dimmed.
+/// Without stats the mark is a "?" in a light grey.
 pub fn tier_ink(tier: Option<u8>) -> Color32 {
     tier.map_or(LABEL_2, theme::tier_color)
 }
@@ -273,12 +260,12 @@ pub fn tier_ink(tier: Option<u8>) -> Color32 {
 /// and the bench icons use it. `tier` is a tier index, or `None` for the "?".
 pub fn paint_tier(p: &egui::Painter, rect: Rect, tier: Option<u8>) {
     let text = tier.map_or("?", |t| crate::model::TIER_NAMES[t.min(5) as usize]);
-    paint_badge(p, rect, text, tier_ink(tier), false, top_tier_letter(tier));
+    paint_badge(p, rect, text, tier_ink(tier), top_tier_letter(tier));
 }
 
 /// Paint the muted badge of a champion without stats: a dash, not a tier.
 pub fn paint_no_stats(p: &egui::Painter, rect: Rect) {
-    paint_badge(p, rect, "—", LABEL_2, false, false);
+    paint_badge(p, rect, "—", LABEL_2, false);
 }
 
 /// The letter of a Hexsight card grade in a rounded square. A card without a grade gets a dash.
@@ -297,7 +284,6 @@ pub fn paint_grade(p: &egui::Painter, rect: Rect, grade: Option<Grade>) {
             rect,
             grade_letter(g),
             theme::grade_color(g),
-            false,
             g == Grade::S,
         ),
         None => paint_no_stats(p, rect),
@@ -314,19 +300,12 @@ pub fn grade_letter(g: Grade) -> &'static str {
     }
 }
 
-/// The length of a dash on the edge of a badge, as a part of its size.
-const BADGE_DASH: f32 = 0.18;
-
-/// The length of a gap on the edge of a badge, as a part of its size.
-const BADGE_GAP: f32 = 0.12;
-
 /// A badge: an opaque plate tinted with the color, a full-strength edge, and the
 /// text in the same color with a dark shadow. Before, the fill had 18 % of the
-/// color on a see-through plate, the edge 45 %, and the text no shadow. With
-/// `dashed`, the edge is a dashed line (`paint_dashed_rounded`) in the same color.
+/// color on a see-through plate, the edge 45 %, and the text no shadow.
 /// With `top` (S+ and S), the letter is larger (`TOP_LETTER` of the size, not half),
 /// and the edge is a little wider.
-fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, dashed: bool, top: bool) {
+fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, top: bool) {
     let size = rect.width();
     let radius = (size * 0.28) as u8;
     // The plate keeps 26 % of the color for every letter, so the gold letter keeps about 6.9:1
@@ -334,18 +313,7 @@ fn paint_badge(p: &egui::Painter, rect: Rect, text: &str, c: Color32, dashed: bo
     let edge = if top { 0.065 } else { 0.05 };
     let stroke = Stroke::new((size * edge).max(1.25), c);
     p.rect_filled(rect, CornerRadius::same(radius), lerp_color(PLATE, c, 0.26));
-    if dashed {
-        paint_dashed_rounded(
-            p,
-            rect,
-            f32::from(radius),
-            stroke,
-            size * BADGE_DASH,
-            size * BADGE_GAP,
-        );
-    } else {
-        p.rect_stroke(rect, CornerRadius::same(radius), stroke, StrokeKind::Inside);
-    }
+    p.rect_stroke(rect, CornerRadius::same(radius), stroke, StrokeKind::Inside);
     shadow_text(
         p,
         rect.center(),
@@ -413,71 +381,6 @@ pub fn shadow_text(
     let galley = p.layout_no_wrap(text.to_string(), font, color);
     let at = anchor.anchor_size(pos, galley.size()).min;
     shadow_galley(p, at, galley, color, off);
-}
-
-/// The outline of a capsule (a rect with fully round ends) as a closed path of
-/// points, clockwise from the top left. `arc` is the number of steps in each end.
-pub fn capsule_path(rect: Rect, arc: usize) -> Vec<egui::Pos2> {
-    let r = rect.height() / 2.0;
-    let (left, right) = (
-        pos2(rect.left() + r, rect.center().y),
-        pos2(rect.right() - r, rect.center().y),
-    );
-    let mut path = Vec::with_capacity(arc * 2 + 4);
-    for (c, from) in [(right, -90.0f32), (left, 90.0)] {
-        for i in 0..=arc {
-            let a = (from + 180.0 * i as f32 / arc as f32).to_radians();
-            path.push(pos2(c.x + r * a.cos(), c.y + r * a.sin()));
-        }
-    }
-    path.push(path[0]);
-    path
-}
-
-/// A dashed outline around a capsule: the sign of a sample with few games, in
-/// place of fading the mark. The outline runs inside the rect.
-pub fn paint_dashed(p: &egui::Painter, rect: Rect, stroke: Stroke, dash: f32, gap: f32) {
-    let path = capsule_path(rect.shrink(stroke.width / 2.0), 10);
-    p.extend(egui::Shape::dashed_line(&path, stroke, dash, gap));
-}
-
-/// The outline of a rect with round corners of `radius` as a closed path of
-/// points, clockwise from the top left. `arc` is the number of steps in each corner.
-pub fn rounded_path(rect: Rect, radius: f32, arc: usize) -> Vec<egui::Pos2> {
-    let r = radius.clamp(0.0, rect.width().min(rect.height()) / 2.0);
-    let steps = arc.max(1);
-    let mut path = Vec::with_capacity(steps * 4 + 5);
-    let corners = [
-        (pos2(rect.right() - r, rect.top() + r), -90.0f32),
-        (pos2(rect.right() - r, rect.bottom() - r), 0.0),
-        (pos2(rect.left() + r, rect.bottom() - r), 90.0),
-        (pos2(rect.left() + r, rect.top() + r), 180.0),
-    ];
-    for (c, from) in corners {
-        for i in 0..=steps {
-            let a = (from + 90.0 * i as f32 / steps as f32).to_radians();
-            path.push(pos2(c.x + r * a.cos(), c.y + r * a.sin()));
-        }
-    }
-    path.push(path[0]);
-    path
-}
-
-/// A dashed outline around a rect with round corners: the edge of a badge with
-/// few games. `radius` is the corner radius of the plate. The outline runs inside
-/// the rect, as the solid edge of a badge does. `paint_dashed` draws a capsule,
-/// which would be a circle on a square badge and leave the plate corners bare.
-pub fn paint_dashed_rounded(
-    p: &egui::Painter,
-    rect: Rect,
-    radius: f32,
-    stroke: Stroke,
-    dash: f32,
-    gap: f32,
-) {
-    let inset = stroke.width / 2.0;
-    let path = rounded_path(rect.shrink(inset), (radius - inset).max(0.0), 6);
-    p.extend(egui::Shape::dashed_line(&path, stroke, dash, gap));
 }
 
 /// The font of a pill.
@@ -552,36 +455,6 @@ pub fn paint_top(p: &egui::Painter, rect: Rect, radius: u8) {
         Stroke::new(1.5, GREEN.gamma_multiply(0.9)),
         StrokeKind::Inside,
     );
-}
-
-/// The width of the three confidence bars, in points.
-pub const BARS_W: f32 = 34.0;
-
-/// The height of a confidence bar (before: 4 points).
-pub const BAR_H: f32 = 6.0;
-
-/// Alpha of an unlit bar (before: 41 of 255).
-pub const BAR_OFF_A: u8 = 90;
-
-/// Three small bars that show how much data stands behind a number. `on` of
-/// them (0 to 3) are lit. `at` is the top left corner of a 4 point bar: the
-/// taller bar grows one point up and one down, so the middle stays.
-pub fn paint_bars(p: &egui::Painter, at: egui::Pos2, on: u8) {
-    for i in 0..3u8 {
-        let bar = Rect::from_min_size(
-            pos2(at.x + f32::from(i) * 12.0, at.y - (BAR_H - 4.0) / 2.0),
-            vec2(10.0, BAR_H),
-        );
-        p.rect_filled(
-            bar,
-            CornerRadius::same(3),
-            if i < on {
-                Color32::WHITE
-            } else {
-                Color32::from_white_alpha(BAR_OFF_A)
-            },
-        );
-    }
 }
 
 /// Section header above a group. The caller gives the text in capitals
@@ -828,46 +701,6 @@ mod tests {
         assert_eq!(tier_ink(None), LABEL_2);
     }
 
-    #[test]
-    fn a_capsule_path_closes_and_hugs_the_rect() {
-        let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(100.0, 30.0));
-        let path = capsule_path(r, 10);
-        assert_eq!(path.first(), path.last());
-        for q in &path {
-            assert!(r.expand(0.01).contains(*q), "{q:?}");
-        }
-        // The path touches the top, the bottom, and both ends.
-        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
-        assert!(
-            path.iter().any(|q| near(q.y, r.top())) && path.iter().any(|q| near(q.y, r.bottom()))
-        );
-        assert!(
-            path.iter().any(|q| near(q.x, r.left())) && path.iter().any(|q| near(q.x, r.right()))
-        );
-        // Its length is two straight lines and a circle: 2 * (100 - 30) + pi * 30 (about 234.2).
-        let len: f32 = path.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-        assert!(
-            (len - (140.0 + std::f32::consts::PI * 30.0)).abs() < 1.0,
-            "{len}"
-        );
-    }
-
-    #[test]
-    fn a_dashed_outline_paints_many_short_pieces() {
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
-            ..Default::default()
-        };
-        let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(120.0, 39.0));
-        let out = ctx.run_ui(input, |ui| {
-            paint_dashed(ui.painter(), r, Stroke::new(1.5, Color32::WHITE), 5.0, 3.5)
-        });
-        // About 270 points of path in steps of 8.5: more than 20 dashes.
-        assert!(out.shapes.len() > 20, "{}", out.shapes.len());
-        out.drop_without_applying_deltas();
-    }
-
     /// The shapes that one frame paints, with the nested `Shape::Vec` flattened.
     fn shapes_of(mut add: impl FnMut(&mut Ui)) -> Vec<egui::Shape> {
         let ctx = egui::Context::default();
@@ -912,20 +745,6 @@ mod tests {
             .collect()
     }
 
-    /// The colors of the dashes (`Shape::dashed_line` makes one line segment for each piece).
-    fn dashes(shapes: &[egui::Shape]) -> Vec<Color32> {
-        shapes
-            .iter()
-            .filter_map(|s| {
-                if let egui::Shape::LineSegment { stroke, .. } = s {
-                    Some(stroke.color)
-                } else {
-                    None
-                }
-            })
-            .collect()
-    }
-
     /// The colors of the filled rects (an edge is a rect with a see-through fill).
     fn fills(shapes: &[egui::Shape]) -> Vec<Color32> {
         shapes
@@ -957,36 +776,20 @@ mod tests {
     }
 
     #[test]
-    fn a_dimmed_tier_badge_keeps_the_tier_color_and_draws_a_dashed_edge() {
+    fn a_tier_badge_has_a_solid_edge_and_a_letter_in_the_tier_color() {
         for tier in 0..6u8 {
             let c = theme::tier_color(tier);
-            // The grey of the old dim badge is the color of no tier.
+            // No tier has the caption grey.
             assert_ne!(c, LABEL_3, "tier {tier}");
             let solid = shapes_of(|ui| {
-                tier_badge(ui, tier, 30.0, false);
+                tier_badge(ui, tier, 30.0);
             });
-            let dim = shapes_of(|ui| {
-                tier_badge(ui, tier, 30.0, true);
-            });
-            // A full sample: one solid edge in the tier color.
             assert_eq!(
                 edges(&solid).iter().map(|e| e.1).collect::<Vec<_>>(),
                 vec![c],
                 "tier {tier}"
             );
-            assert!(dashes(&solid).is_empty(), "tier {tier}");
-            // A thin sample: no solid edge, many dashes, all in the tier color.
-            assert!(edges(&dim).is_empty(), "tier {tier}");
-            let pieces = dashes(&dim);
-            assert!(pieces.len() >= 8, "tier {tier}: {} dashes", pieces.len());
-            assert!(pieces.iter().all(|p| *p == c), "tier {tier}: {pieces:?}");
-            // The plate and the letter are the same in both, and none of them is grey.
-            assert_eq!(fills(&dim), fills(&solid), "tier {tier}");
-            assert_eq!(inks(&dim), inks(&solid), "tier {tier}");
-            assert!(
-                inks(&dim).contains(&c) && !inks(&dim).contains(&LABEL_3),
-                "tier {tier}"
-            );
+            assert_eq!(inks(&solid), vec![c], "tier {tier}");
         }
     }
 
@@ -1020,7 +823,7 @@ mod tests {
                 (l[0], fills(&shapes))
             };
             let ((a, a_ink, _), a_plate) = one(&mut |ui| {
-                tier_badge(ui, 2, size, false);
+                tier_badge(ui, 2, size);
             });
             assert_eq!(a, size * 0.5, "A keeps half the size");
             let grade_a = one(&mut |ui| {
@@ -1029,10 +832,10 @@ mod tests {
             assert_eq!(grade_a.0.0, size * 0.5);
             let tops = [
                 one(&mut |ui| {
-                    tier_badge(ui, 0, size, false);
+                    tier_badge(ui, 0, size);
                 }),
                 one(&mut |ui| {
-                    tier_badge(ui, 1, size, false);
+                    tier_badge(ui, 1, size);
                 }),
                 one(&mut |ui| {
                     grade_badge(ui, Some(Grade::S), size);
@@ -1061,47 +864,13 @@ mod tests {
             assert_eq!(tops[2].0.0, size * TOP_LETTER);
         }
         let s = shapes_of(|ui| {
-            tier_badge(ui, 1, 30.0, false);
+            tier_badge(ui, 1, 30.0);
         });
         let bold_face = s.iter().any(|x| {
             matches!(x, egui::Shape::Text(t)
                 if t.galley.job.sections[0].format.font_id.family == bold())
         });
         assert!(bold_face);
-    }
-
-    #[test]
-    fn a_rounded_path_closes_and_hugs_the_rect() {
-        let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(30.0, 30.0));
-        let path = rounded_path(r, 8.0, 6);
-        assert_eq!(path.first(), path.last());
-        for q in &path {
-            assert!(r.expand(0.01).contains(*q), "{q:?}");
-        }
-        // The path touches the middle of all four sides.
-        let near = |a: f32, b: f32| (a - b).abs() < 0.01;
-        assert!(path.iter().any(|q| near(q.y, r.top()) && near(q.x, 18.0)));
-        assert!(
-            path.iter()
-                .any(|q| near(q.y, r.bottom()) && near(q.x, 18.0))
-        );
-        assert!(
-            path.iter().any(|q| near(q.x, r.left())) && path.iter().any(|q| near(q.x, r.right()))
-        );
-        // The corners are round: no point sits near the corner of the rect (the arc comes within 4.7 of it, a sharp corner within 0).
-        assert!(
-            path.iter()
-                .all(|q| (q.x - r.left()).abs() + (q.y - r.top()).abs() > 4.0)
-        );
-        // Its length is four straight sides and a circle: 4 * (30 - 16) + 2 * pi * 8 (about 106.3).
-        let len: f32 = path.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-        assert!(
-            (len - (56.0 + 2.0 * std::f32::consts::PI * 8.0)).abs() < 1.0,
-            "{len}"
-        );
-        // A radius larger than the rect shrinks to a half of the short side.
-        let big = rounded_path(r, 99.0, 6);
-        assert!(big.iter().all(|q| r.expand(0.01).contains(*q)));
     }
 
     #[test]
@@ -1319,16 +1088,5 @@ mod tests {
         }
         assert_eq!(rings[0].0, card.expand(1.0));
         assert_eq!(rings[0].1, GREEN.gamma_multiply(0.6));
-    }
-
-    #[test]
-    fn the_confidence_bars_are_taller_and_the_unlit_ones_show() {
-        const { assert!(BAR_H > 4.0 && BAR_OFF_A > 41) };
-    }
-
-    #[test]
-    fn the_confidence_bars_fill_the_width_that_the_layout_counts_on() {
-        // Three bars of 10 points with two gaps of 2.
-        assert_eq!(BARS_W, 3.0 * 10.0 + 2.0 * 2.0);
     }
 }

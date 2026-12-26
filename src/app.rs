@@ -19,16 +19,6 @@ use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Ui, Vec2, pos2, v
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Which letter the pick views show on a card. Only one shows at a time.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum CardGradeMode {
-    /// S, A, B or C from Hexsight's own coach (`suggest::kiwi_coach`). No rate goes in.
-    #[default]
-    Rules,
-    /// The data tier of the card, with its games and the confidence bars (the view of 0.1.6).
-    Stats,
-}
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
@@ -49,14 +39,13 @@ pub struct Settings {
     /// Panel sets it (the switch is on when this is false).
     pub overlay_in_captures: bool,
     /// Badges on the game cards (beta): a second window over the game draws a
-    /// tier badge and the game count above each offered card. With `top_highlight`
-    /// on, every top-tier card also gets a green edge.
+    /// badge with the card letter above each offered card. With `top_highlight` on, a
+    /// card with the letter S also gets a green edge.
     pub card_badges: bool,
     /// "Highlight top-tier cards". On by default, by the owner's decision. Riot's list of
     /// unapproved use cases names apps that dictate player decisions, so it keeps its own
-    /// switch. It turns on the green frame, the "top" label and the top-tier line in the
-    /// pick header (overlay strip, pick card and badges). With the card letter (`Rules`),
-    /// the frame follows the letter S and the header line does not show.
+    /// switch. It turns on the green frame and the "top" label (overlay strip, pick card and
+    /// badges) of a card with the letter S.
     pub top_highlight: bool,
     /// "Show pair hints". On by default, for the same reason and with its own switch. It
     /// turns on the pairs line of the pick card and the pairs mark of the overlay strip.
@@ -67,17 +56,14 @@ pub struct Settings {
     pub fit_marks: bool,
     /// "Show my past picks on the cards". On by default: it is your own history, with counts only.
     pub own_counts: bool,
-    /// "Card letter": the letter on a card is Hexsight's own grade (`Rules`, the default in this
-    /// copy) or the data tier (`Stats`). A settings file without the field loads as `Rules`.
-    pub card_grade: CardGradeMode,
     /// "Suggest the next items": the card "Next items" in the main window and the item cells of
     /// the overlay card. The tips come from build data and Hexsight's own rules.
     pub suggest_items: bool,
     /// "Show the game summary": the damage mix of the enemy team, the fed enemy, the healers and
     /// the tanks. Hexsight's own estimate.
     pub suggest_context: bool,
-    /// Rows with fewer games show dim, and a card needs this many games to count
-    /// for the top tier. Only the settings file changes it.
+    /// A swap, a spell pair and an augment pair need this many games to count. Only the
+    /// settings file changes it.
     pub min_games: u32,
     /// Show the overlay when a game starts, hide it after.
     pub auto_overlay: bool,
@@ -116,7 +102,6 @@ impl Default for Settings {
             pair_hints: true,
             fit_marks: true,
             own_counts: true,
-            card_grade: CardGradeMode::Rules,
             suggest_items: true,
             suggest_context: true,
             min_games: 300,
@@ -152,8 +137,6 @@ impl Settings {
     fn sanitized(mut self) -> Self {
         // A hand-edited size must stay one of S, M and L.
         self.overlay_scale = self.overlay_scale.min(2);
-        // The data tier comes from rate data. No setting brings it back (only a test sets it).
-        self.card_grade = CardGradeMode::Rules;
         self
     }
     fn save(&self) {
@@ -522,16 +505,6 @@ const SPELL_ICON: f32 = 26.0;
 /// The levels of the pick screens in ARAM Mayhem.
 const PICK_LEVELS: [i64; 4] = worker::PICK_LEVELS;
 
-/// Games behind a stat for a high confidence (three bars). A placeholder: tune
-/// it on the real spread of the game counts. The count is the one the cell
-/// shows: the stats of the pick screen when it has them, else the stats of all
-/// picks. The first is a part of the second, so the same augment can show fewer
-/// bars on a later screen.
-const CONF_HIGH: u32 = 8000;
-
-/// Games behind a stat for a medium confidence (two bars). A placeholder, as `CONF_HIGH`.
-const CONF_MID: u32 = 3000;
-
 /// The pages of the main window. The title bar has a way back from the others.
 #[derive(PartialEq, Clone, Copy, Debug)]
 enum Page {
@@ -671,139 +644,35 @@ pub struct App {
     debug_clock: Option<(i64, i64)>,
 }
 
-/// One offered card with its stats.
+/// One offered card and where it sits.
 pub struct OfferStat {
     pub id: i64,
     /// Center of the card on the screen: 0 is the left edge, 1 the right edge.
     pub x: f32,
     /// Center of the title line, as a fraction of the capture.
     pub y: f32,
-    pub stat: Option<AugStat>,
 }
 
-/// The offered cards with the stats of this pick screen when present, in screen
-/// order, left to right. A card without stats has `stat: None`.
-pub fn offer_stats(
-    cs: &ChampStats,
-    offer: &[Card],
-    screen: usize,
-    min_games: u32,
-) -> Vec<OfferStat> {
-    let stage = cs
-        .stages
-        .get(screen.saturating_sub(1))
-        .filter(|s| !s.is_empty());
+/// The offered cards in screen order, left to right.
+pub fn offer_stats(offer: &[Card]) -> Vec<OfferStat> {
     let mut v: Vec<OfferStat> = offer
         .iter()
-        .map(|c| {
-            let staged = stage
-                .and_then(|s| s.iter().find(|a| a.augment_id == c.id))
-                .filter(|a| a.games >= min_games);
-            OfferStat {
-                id: c.id,
-                x: c.x,
-                y: c.y,
-                stat: staged.or(cs.get(c.id)).cloned(),
-            }
+        .map(|c| OfferStat {
+            id: c.id,
+            x: c.x,
+            y: c.y,
         })
         .collect();
     v.sort_by(|a, b| a.x.total_cmp(&b.x));
     v
 }
 
-/// The cards that Hexsight highlights on a pick screen.
-#[derive(Debug, Default, PartialEq)]
-pub struct TopTier {
-    /// Every eligible card of the best tier. Empty when no eligible card has a worse tier.
-    pub ids: Vec<i64>,
-    /// Two or more eligible cards, and all have the same tier.
-    pub equal: bool,
-}
-
-/// The rule for the highlight, for the pick views and for the badges. A card is
-/// eligible when it has stats and at least `min_games` games (the stats of this
-/// pick screen, else the stats of all picks, as in `offer_stats`). Hexsight
-/// highlights every eligible card of the best tier, but only when another
-/// eligible card has a worse tier. When all eligible cards have the same tier,
-/// nothing is highlighted and `equal` says so.
-pub fn top_tier(cs: &ChampStats, offer: &[Card], screen: usize, min_games: u32) -> TopTier {
-    let eligible: Vec<(i64, u8)> = offer_stats(cs, offer, screen, min_games)
-        .into_iter()
-        .filter_map(|r| {
-            r.stat
-                .filter(|a| a.games >= min_games)
-                .map(|a| (r.id, a.tier))
-        })
-        .collect();
-    let (Some(best), Some(worst)) = (
-        eligible.iter().map(|e| e.1).min(),
-        eligible.iter().map(|e| e.1).max(),
-    ) else {
-        return TopTier::default();
-    };
-    if best == worst {
-        return TopTier {
-            ids: Vec::new(),
-            equal: eligible.len() >= 2,
-        };
-    }
-    TopTier {
-        ids: eligible
-            .iter()
-            .filter(|e| e.1 == best)
-            .map(|e| e.0)
-            .collect(),
-        equal: false,
-    }
-}
-
-/// How much data stands behind the numbers of a card. The pick views show it as
-/// three bars and a word.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Confidence {
-    Low,
-    Mid,
-    High,
-}
-
-impl Confidence {
-    /// The confidence for a count of games (`CONF_MID` and `CONF_HIGH` are the limits).
-    fn of(games: u32) -> Self {
-        if games >= CONF_HIGH {
-            Confidence::High
-        } else if games >= CONF_MID {
-            Confidence::Mid
-        } else {
-            Confidence::Low
-        }
-    }
-
-    /// Bars that light up, 1 to 3.
-    fn bars(self) -> u8 {
-        match self {
-            Confidence::Low => 1,
-            Confidence::Mid => 2,
-            Confidence::High => 3,
-        }
-    }
-
-    fn key(self) -> Key {
-        match self {
-            Confidence::Low => Key::ConfLow,
-            Confidence::Mid => Key::ConfMid,
-            Confidence::High => Key::ConfHigh,
-        }
-    }
-}
-
 /// Which marks the pick views draw. All are on by default, by the owner's decision, as in
 /// `Settings::default`. Riot's list of unapproved use cases names apps that dictate player
-/// decisions, so the player can turn each one off in Settings. No mark shows a number. Tier
-/// badges, game counts and the confidence bars do not depend on them.
+/// decisions, so the player can turn each one off in Settings. No mark shows a number. The
+/// highlight of a card with the letter S has its own setting (`Settings::top_highlight`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Marks {
-    /// The green frame, the "top" label and the top-tier line in the header.
-    pub top: bool,
     /// The pairs line and the pairs mark.
     pub pairs: bool,
     /// The chip "fits" and the line "Fits your build" on the pick card.
@@ -815,7 +684,6 @@ pub struct Marks {
 impl Default for Marks {
     fn default() -> Self {
         Self {
-            top: true,
             pairs: true,
             fit: true,
             own: true,
@@ -827,7 +695,6 @@ impl Settings {
     /// The marks that the player turned on.
     pub fn marks(&self) -> Marks {
         Marks {
-            top: self.top_highlight,
             pairs: self.pair_hints,
             fit: self.fit_marks,
             own: self.own_counts,
@@ -835,15 +702,13 @@ impl Settings {
     }
 }
 
-/// One offered card as the pick views show it: where it sits, how many games
-/// stand behind its stats, and whether it is in the top tier.
+/// One offered card as the pick views show it: where it sits, its letter and its marks.
 #[derive(Debug, PartialEq)]
 struct PickCell {
     id: i64,
     /// Center of the card on the screen: 0 is the left edge, 1 the right edge.
     x: f32,
-    tier: Option<u8>,
-    games: Option<u32>,
+    /// The card has the letter S, and the highlight is on.
     top: bool,
     /// The card pairs well with a card of an earlier pick screen.
     pair: Option<PairHint>,
@@ -851,18 +716,11 @@ struct PickCell {
     fit: Option<i64>,
     /// Your own past picks of the card (counts only). Only the pick card of the main window draws it.
     own: Option<hstats::Memory>,
-    /// The Hexsight letter and reason. `Some` in `CardGradeMode::Rules`: then the cell has no tier,
-    /// no games and no confidence.
+    /// The Hexsight letter and reason. `grade_cells` sets it.
     grade: Option<CellGrade>,
 }
 
-impl PickCell {
-    fn confidence(&self) -> Option<Confidence> {
-        self.games.map(Confidence::of)
-    }
-}
-
-/// The Hexsight letter of a card and the reason behind it (`CardGradeMode::Rules`).
+/// The Hexsight letter of a card and the reason behind it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CellGrade {
     /// `None` when Hexsight knows nothing of the card: the cell shows a dash.
@@ -1090,59 +948,37 @@ fn card_coach(
     }))
 }
 
-/// Switch the cells to the Hexsight letter (`CardGradeMode::Rules`): each cell gets its grade and
-/// reason, and loses the data tier, the games and the confidence, so the row never has two
-/// letters. The highlight follows the letter S (with `highlight` on), and the header line goes. In
-/// `Stats` mode the cells stay as `pick_cells` made them. Without coaching, a cell in
-/// `Rules` mode has a dash.
-fn grade_cells(
-    cells: &mut [PickCell],
-    top_line: &mut Option<TopLine>,
-    coaching: Option<&coach::Coaching>,
-    mode: CardGradeMode,
-    highlight: bool,
-) {
-    if mode != CardGradeMode::Rules {
-        return;
-    }
-    // The data tiers decide no highlight here: an S card gets the frame, and the header has no
-    // top-tier line.
-    *top_line = None;
+/// Give each cell its Hexsight letter and reason. The highlight follows the letter S (with
+/// `highlight` on). Without coaching, a cell has a dash.
+fn grade_cells(cells: &mut [PickCell], coaching: Option<&coach::Coaching>, highlight: bool) {
     for c in cells {
         let found = coaching.and_then(|a| a.cards.iter().find(|g| g.id == c.id));
         c.grade = Some(CellGrade {
             grade: found.and_then(|g| g.grade),
             reason: found.and_then(|g| g.reasons.first().copied()),
         });
-        c.tier = None;
-        c.games = None;
         c.top = highlight && c.grade.is_some_and(|g| g.grade == Some(coach::Grade::S));
     }
 }
 
-/// The cells of a pick screen in screen order, and the header line about the top
-/// tier. `top_tier` decides the highlight, as for the badges. The pairs hint does
-/// not change it. Without stats (`cs` is `None`), every cell is empty.
-/// With `marks.top` off, no cell is on top and there is no header line (`None`).
-/// With `marks.pairs` off, no cell has a pair.
+/// The cells of a pick screen in screen order. `grade_cells` adds the letter and the highlight:
+/// the pairs hint does not change them. Without stats (`cs` is `None`) or with `marks.pairs`
+/// off, no cell has a pair.
 fn pick_cells(
     cs: Option<&ChampStats>,
     offer: &Offer,
     earlier: &[i64],
     min_games: u32,
     marks: Marks,
-) -> (Vec<PickCell>, Option<TopLine>) {
+) -> Vec<PickCell> {
     let none = ChampStats::default();
     let cs = cs.unwrap_or(&none);
-    let top = top_tier(cs, &offer.cards, offer.screen, min_games);
-    let cells = offer_stats(cs, &offer.cards, offer.screen, min_games)
+    offer_stats(&offer.cards)
         .into_iter()
         .map(|r| PickCell {
             id: r.id,
             x: r.x,
-            tier: r.stat.as_ref().map(|a| a.tier),
-            games: r.stat.as_ref().map(|a| a.games),
-            top: marks.top && top.ids.contains(&r.id),
+            top: false,
             pair: if marks.pairs {
                 pairs_hint(cs, r.id, earlier, min_games)
             } else {
@@ -1152,8 +988,7 @@ fn pick_cells(
             own: None,
             grade: None,
         })
-        .collect();
-    (cells, marks.top.then(|| top_line(&top)))
+        .collect()
 }
 
 /// Add the mark "fits your build" to the cells: the item that the data ties to the card, when
@@ -1235,35 +1070,6 @@ fn pick_row_height(c: &PickCell) -> f32 {
             .iter()
             .filter(|b| **b)
             .count() as f32
-}
-
-/// What the header of a pick view says about the top tier.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TopLine {
-    /// This many cards are in the top tier.
-    Count(usize),
-    /// Every card has the same tier.
-    Equal,
-    /// Not enough data to tell.
-    NoData,
-}
-
-fn top_line(top: &TopTier) -> TopLine {
-    match top.ids.len() {
-        0 if top.equal => TopLine::Equal,
-        0 => TopLine::NoData,
-        n => TopLine::Count(n),
-    }
-}
-
-/// The words of the header line, and their color: green when cards are on top.
-fn top_line_text(lang: Lang, line: TopLine) -> (String, Color32) {
-    match line {
-        TopLine::Count(1) => (lang.t(Key::TopOne).to_string(), GREEN),
-        TopLine::Count(n) => (lang.fmt(Key::TopMany, &[&n]), GREEN),
-        TopLine::Equal => (lang.t(Key::TierEqual).to_string(), LABEL_3),
-        TopLine::NoData => (lang.t(Key::NoData).to_string(), LABEL_3),
-    }
 }
 
 /// What the main window shows. The game phase and the card reader decide.
@@ -4264,15 +4070,7 @@ impl eframe::App for App {
                     &team,
                     o,
                 );
-                badges::layer(
-                    self.lang,
-                    mine_details.as_deref(),
-                    o,
-                    self.settings.min_games,
-                    self.settings.top_highlight,
-                    self.settings.card_grade,
-                    grades.as_ref(),
-                )
+                badges::layer(self.lang, o, self.settings.top_highlight, grades.as_ref())
             }
             _ => None,
         };
@@ -4570,11 +4368,8 @@ impl App {
         let grades = self.coach_of(v, &offer);
         let Some(layer) = badges::layer(
             self.lang,
-            v.details.as_deref(),
             &offer,
-            self.settings.min_games,
             self.settings.top_highlight,
-            self.settings.card_grade,
             grades.as_ref(),
         ) else {
             return;
@@ -5268,8 +5063,7 @@ impl App {
                 Vec2::splat(28.0),
             );
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br));
-            kit::tier_badge(&mut child, r.tier, 28.0, false)
-                .on_hover_text(lang.t(Key::TipChampTier));
+            kit::tier_badge(&mut child, r.tier, 28.0).on_hover_text(lang.t(Key::TipChampTier));
         }
     }
 
@@ -5916,11 +5710,10 @@ impl App {
     }
 
     /// A pick screen in the main window (second monitor): the offered cards in screen
-    /// order. A row shows the name, where the card sits and its games, the confidence
-    /// in three bars, and the tier. The header shows the level. Two marks are on by
+    /// order. A row shows the name, the Hexsight letter and its reason (without a reason,
+    /// where the card sits). The header shows the level. Two marks are on by
     /// default and the player can turn each one off in Settings. "Highlight top-tier
-    /// cards" gives every top-tier card the green frame and adds a header line that
-    /// says how many are in the top tier, or that the tiers are equal. "Show pair
+    /// cards" gives a card with the letter S the green frame. "Show pair
     /// hints" adds a line that says a card pairs well with an earlier card *if* the
     /// player took it: Hexsight never knows that. No view shows an augment win rate.
     fn pick_card(&self, ui: &mut Ui, v: &View) {
@@ -5930,7 +5723,7 @@ impl App {
         };
         let min_games = self.settings.min_games;
         let earlier = earlier_offers(&v.offered, offer.screen);
-        let (mut cells, mut top) = pick_cells(
+        let mut cells = pick_cells(
             v.details.as_deref(),
             offer,
             &earlier,
@@ -5951,18 +5744,9 @@ impl App {
             &mut self.own_cache.borrow_mut(),
         );
         let grades = self.coach_of(v, offer);
-        grade_cells(
-            &mut cells,
-            &mut top,
-            grades.as_ref(),
-            self.settings.card_grade,
-            self.settings.top_highlight,
-        );
+        grade_cells(&mut cells, grades.as_ref(), self.settings.top_highlight);
         // One line for the whole screen: the clear best card, a close call, or all weak.
-        let verdict = grades
-            .as_ref()
-            .and_then(|g| g.verdict)
-            .filter(|_| self.settings.card_grade == CardGradeMode::Rules);
+        let verdict = grades.as_ref().and_then(|g| g.verdict);
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -5984,14 +5768,6 @@ impl App {
                     FontId::new(14.0, semibold()),
                     LABEL,
                 );
-                // The top-tier line shows only when the player turned the highlight on.
-                if let Some(line) = top {
-                    let (line, ink) = top_line_text(lang, line);
-                    let g = p.layout_no_wrap(line, FontId::new(12.0, semibold()), ink);
-                    let left = head.right() - 8.0 - g.size().x;
-                    p.circle_filled(pos2(left - 10.0, head.center().y), 3.0, ink);
-                    p.galley(pos2(left, head.center().y - g.size().y / 2.0), g, ink);
-                }
                 // The verdict: orange when every card is weak and a reroll is worth it.
                 if let Some(verdict) = verdict {
                     let (line, _) =
@@ -6034,48 +5810,19 @@ impl App {
         let Some(aug) = sd.augments.get(&c.id) else {
             return;
         };
-        let min_games = self.settings.min_games;
         let height = pick_row_height(c);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         if c.top {
             kit::paint_top(ui.painter(), r, 9);
         }
-        // The right side: the tier, and the confidence at the left of it.
+        // The right side: the Hexsight letter.
         let badge = Rect::from_center_size(
             pos2(r.right() - 8.0 - 14.0, r.top() + 26.0),
             Vec2::splat(28.0),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(badge));
-        // The Hexsight letter (`Rules`) takes the place of the tier and of the confidence bars.
-        match (c.grade, c.tier) {
-            (Some(g), _) => kit::grade_badge(&mut child, g.grade, 28.0),
-            (None, Some(tier)) => kit::tier_badge(
-                &mut child,
-                tier,
-                28.0,
-                c.games.is_some_and(|g| g < min_games),
-            ),
-            (None, None) => kit::unknown_badge(&mut child, 28.0),
-        };
+        kit::grade_badge(&mut child, c.grade.and_then(|g| g.grade), 28.0);
         let conf_right = badge.left() - 10.0;
-        let conf = c.confidence();
-        if let Some(conf) = conf {
-            kit::paint_bars(
-                ui.painter(),
-                pos2(conf_right - kit::BARS_W, r.top() + 17.0),
-                conf.bars(),
-            );
-            // Only a small sample gets a word ("few games"). The bars say the rest.
-            if conf == Confidence::Low {
-                ui.painter().text(
-                    pos2(conf_right, r.top() + 34.0),
-                    Align2::RIGHT_CENTER,
-                    lang.t(conf.key()),
-                    FontId::proportional(10.5),
-                    LABEL_3,
-                );
-            }
-        }
         let mut x = r.left() + 10.0;
         if c.top {
             ui.painter()
@@ -6100,8 +5847,7 @@ impl App {
             .on_hover_text(lang.t(key));
             x += 12.0;
         }
-        let bars_w = if c.grade.is_some() { 0.0 } else { kit::BARS_W };
-        let room = conf_right - bars_w - 6.0 - x;
+        let room = conf_right - 6.0 - x;
         let name = text_at(
             ui,
             pos2(x, r.top() + 9.0),
@@ -6157,29 +5903,20 @@ impl App {
                 );
             }
         }
-        // The second line: the first reason of the Hexsight letter, or the place and the games.
-        let second = match c.grade {
-            Some(g) => match g.reason {
-                Some(reason) => {
-                    let font = FontId::proportional(11.5);
-                    fit_or_last(why_texts(lang, sd, reason), |t| {
-                        ui.painter()
-                            .layout_no_wrap(t.to_string(), font.clone(), LABEL)
-                            .size()
-                            .x
-                            <= room
-                    })
-                    .unwrap_or_default()
-                }
-                None => position_label(lang, c.x).to_string(),
-            },
-            None => {
-                let games = c.games.map_or_else(
-                    || lang.t(Key::NoData).to_string(),
-                    |g| lang.games(g, &fmt_n(lang, g)),
-                );
-                format!("{} · {games}", position_label(lang, c.x))
+        // The second line: the first reason of the Hexsight letter, or the place.
+        let second = match c.grade.and_then(|g| g.reason) {
+            Some(reason) => {
+                let font = FontId::proportional(11.5);
+                fit_or_last(why_texts(lang, sd, reason), |t| {
+                    ui.painter()
+                        .layout_no_wrap(t.to_string(), font.clone(), LABEL)
+                        .size()
+                        .x
+                        <= room
+                })
+                .unwrap_or_default()
             }
+            None => position_label(lang, c.x).to_string(),
         };
         text_at(
             ui,
@@ -7691,19 +7428,15 @@ const CELL_H: f32 = 80.0;
 /// The room at the left and right of a cell, in points (before: 10).
 const CELL_PAD: f32 = 8.0;
 
-/// The tier badge in the top right corner of a cell, in points.
+/// The letter badge in the top right corner of a cell, in points.
 const CELL_BADGE: f32 = 30.0;
-
-/// The distance from the top of a cell to the top of its game count, in points.
-const CELL_GAMES_TOP: f32 = 44.0;
 
 /// The distance from the top of a cell to the middle of its "top" label, in points. The label
 /// sits under the position, left of the badge.
 const CELL_TOP_Y: f32 = 31.0;
 
-/// The fonts of the overlay strip. The texts are bold or semibold and light. The tier
-/// badge is the biggest mark of a cell, so the game count is a calm 12.5 points,
-/// semibold (before: 14 points, bold) and the labels 11.5 (before: 10.5 and 11).
+/// The fonts of the overlay strip. The texts are bold or semibold and light. The
+/// badge is the biggest mark of a cell, so the labels are 11.5 points (before: 10.5 and 11).
 fn strip_name_font() -> FontId {
     FontId::new(13.0, bold())
 }
@@ -7716,14 +7449,8 @@ fn cell_label_font() -> FontId {
 fn cell_top_font() -> FontId {
     FontId::new(11.0, bold())
 }
-fn cell_games_font() -> FontId {
-    FontId::new(12.5, semibold())
-}
 fn cell_pair_font() -> FontId {
     FontId::new(11.5, bold())
-}
-fn cell_word_font() -> FontId {
-    FontId::new(11.5, semibold())
 }
 
 /// The font of the orange hint lines of the overlay: a bad capture, and Fullscreen (before: 10.5).
@@ -7736,8 +7463,7 @@ impl App {
     /// reader finds cards it opens the strip, and the strip closes 1.5 s after the
     /// cards go away. The window shrinks to its content, so the overlay covers as
     /// little of the game as possible. The strip is wider than the pill. It shows the
-    /// tier letter, the games and the data bars. It has no augment name and no icon: the
-    /// game prints them.
+    /// Hexsight letters. It has no augment name and no icon: the game prints them.
     fn overlay_ui(&mut self, ui: &mut Ui, v: &View) {
         let full = ui.max_rect();
         let mode = overlay_mode(v.offer.is_some(), self.shows_advice(v));
@@ -7982,14 +7708,11 @@ impl App {
     }
 
     /// The strip of a pick screen, 340 points wide: "Hexsight  Level 7", then one cell
-    /// for each card (Left, Middle, Right). A cell shows the tier badge of its card, the
-    /// games behind the stats, and the confidence in three bars (and a word when the
-    /// sample is small). Two marks are on by default (each has an off switch): with "Highlight
-    /// top-tier cards" on, the header gets the top-tier line and a cell gets "top" and
-    /// the green frame when the card is in the top tier (`top_tier`). With "Show pair
+    /// for each card (Left, Middle, Right). A cell shows the Hexsight letter of its
+    /// card. Two marks are on by default (each has an off switch): with "Highlight top-tier
+    /// cards" on, a card with the letter S gets "top" and the green frame. With "Show pair
     /// hints" on, a cell gets a small mark when the card pairs well with an earlier one.
-    /// It shows the tier letter, the games and the data bars. It has no augment name and
-    /// no icon: the game prints them.
+    /// It has no augment name and no icon: the game prints them.
     fn overlay_strip(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let Some(offer) = &v.offer else { return };
@@ -8006,7 +7729,7 @@ impl App {
             );
         }
         let earlier = earlier_offers(&v.offered, offer.screen);
-        let (mut cells, mut top) = pick_cells(
+        let mut cells = pick_cells(
             v.details.as_deref(),
             offer,
             &earlier,
@@ -8014,14 +7737,8 @@ impl App {
             self.settings.marks(),
         );
         let grades = self.coach_of(v, offer);
-        grade_cells(
-            &mut cells,
-            &mut top,
-            grades.as_ref(),
-            self.settings.card_grade,
-            self.settings.top_highlight,
-        );
-        // The header: the mark and the name, your level, and the top-tier line at the right.
+        grade_cells(&mut cells, grades.as_ref(), self.settings.top_highlight);
+        // The header: the mark and the name, and your level.
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
         let mark =
             Rect::from_center_size(pos2(head.left() + 9.0, head.center().y), Vec2::splat(18.0));
@@ -8043,18 +7760,6 @@ impl App {
                 LABEL,
                 80.0,
             );
-        }
-        // The top-tier line shows only when the player turned the highlight on.
-        if let Some(line) = top {
-            let (line, ink) = top_line_text(lang, line);
-            let g = ui
-                .painter()
-                .layout_no_wrap(line, FontId::new(11.5, semibold()), ink);
-            let left = head.right() - g.size().x;
-            ui.painter()
-                .circle_filled(pos2(left - 9.0, head.center().y), 3.0, ink);
-            ui.painter()
-                .galley(pos2(left, head.center().y - g.size().y / 2.0), g, ink);
         }
         self.hint_lines(ui, v);
         if !cells.is_empty() {
@@ -8079,9 +7784,8 @@ impl App {
     }
 
     /// One cell of the strip, 80 points high. Top left: where the card is (and, under it, "top").
-    /// Top right: its tier badge, 30 by 30 (a "?" without stats). Under them: its games.
-    /// At the bottom: the three confidence bars, the word for a small sample (`ConfLow`) only
-    /// then, and the pairs mark at the right. A card without stats shows "No data".
+    /// Top right: its Hexsight letter, 30 by 30 (a dash without one). At the bottom right: the
+    /// pairs mark.
     fn overlay_cell(&self, ui: &Ui, rect: Rect, c: &PickCell) {
         let lang = self.lang;
         let p = ui.painter();
@@ -8097,12 +7801,9 @@ impl App {
             );
         }
         let (left, right) = (rect.left() + CELL_PAD, rect.right() - CELL_PAD);
-        // The tier is the first thing a player reads, so it is the biggest mark of the cell.
+        // The letter is the first thing a player reads, so it is the biggest mark of the cell.
         let badge = cell_badge_rect(rect);
-        match c.grade {
-            Some(g) => kit::paint_grade(p, badge, g.grade),
-            None => kit::paint_tier(p, badge, c.tier),
-        }
+        kit::paint_grade(p, badge, c.grade.and_then(|g| g.grade));
         let label = lang.upper(position_label(lang, c.x));
         kit::shadow_text(
             p,
@@ -8126,83 +7827,25 @@ impl App {
                 1.0,
             );
         }
-        // The game count: semibold, with a dark shadow one point down and right. Its top is 44
-        // points down, 6 under the badge.
-        // In `Rules` mode the cell has no count and no bars: the letter says it.
-        if c.grade.is_none() {
-            let games = c
-                .games
-                .map_or_else(|| "–".to_string(), |g| lang.games(g, &fmt_n(lang, g)));
-            kit::shadow_text(
-                p,
-                pos2(left, rect.top() + CELL_GAMES_TOP),
-                Align2::LEFT_TOP,
-                &games,
-                cell_games_font(),
-                LABEL,
-                1.0,
-            );
-        }
-        let y = rect.bottom() - 14.0;
-        // The bottom line: the bars and, for a small sample only, its word. `used` is how far
-        // they reach from the left edge of the content.
-        let used = match c.confidence() {
-            _ if c.grade.is_some() => 0.0,
-            Some(conf) => {
-                kit::paint_bars(p, pos2(left, y - 2.0), conf.bars());
-                if conf == Confidence::Low {
-                    let g =
-                        p.layout_no_wrap(lang.t(conf.key()).to_string(), cell_word_font(), LABEL_2);
-                    let used = kit::BARS_W + 6.0 + g.size().x;
-                    kit::shadow_galley(
-                        p,
-                        pos2(left + kit::BARS_W + 6.0, y - g.size().y / 2.0),
-                        g,
-                        LABEL_2,
-                        1.0,
-                    );
-                    used
-                } else {
-                    kit::BARS_W
-                }
-            }
-            None => {
-                let g =
-                    p.layout_no_wrap(lang.t(Key::NoData).to_string(), cell_word_font(), LABEL_2);
-                let used = g.size().x;
-                kit::shadow_galley(p, pos2(left, y - g.size().y / 2.0), g, LABEL_2, 1.0);
-                used
-            }
-        };
-        // The pairs mark (only with the setting on): bottom right, right-aligned on the line of the
-        // bars. If the bars and the word of a small sample leave no room for it, it goes under the
-        // position at the left instead, unless "top" is there. Then it does not show.
+        // The pairs mark (only with the setting on): bottom right.
         if c.pair.is_some() {
             let word = p.layout_no_wrap(lang.t(Key::PairMark).to_string(), cell_pair_font(), TEAL);
             let mark_w = PAIR_GLYPH_W + word.size().x;
-            let at = if right - (left + used) - MARK_GAP >= mark_w {
-                Some(pos2(right - mark_w, y))
-            } else if !c.top {
-                Some(pos2(left, rect.top() + CELL_TOP_Y))
-            } else {
-                None
-            };
-            if let Some(at) = at {
-                p.text(
-                    at,
-                    Align2::LEFT_CENTER,
-                    glyph::LINK,
-                    FontId::new(10.5, icons()),
-                    TEAL,
-                );
-                kit::shadow_galley(
-                    p,
-                    pos2(at.x + PAIR_GLYPH_W, at.y - word.size().y / 2.0),
-                    word,
-                    TEAL,
-                    1.0,
-                );
-            }
+            let at = pos2(right - mark_w, rect.bottom() - 14.0);
+            p.text(
+                at,
+                Align2::LEFT_CENTER,
+                glyph::LINK,
+                FontId::new(10.5, icons()),
+                TEAL,
+            );
+            kit::shadow_galley(
+                p,
+                pos2(at.x + PAIR_GLYPH_W, at.y - word.size().y / 2.0),
+                word,
+                TEAL,
+                1.0,
+            );
         }
     }
 }
@@ -8210,10 +7853,7 @@ impl App {
 /// The width of the link glyph of the pairs mark with its gap, in points.
 const PAIR_GLYPH_W: f32 = 14.0;
 
-/// The least room between the bars (or their word) and the pairs mark, in points.
-const MARK_GAP: f32 = 2.0;
-
-/// The tier badge of a cell: 30 by 30 points in the top right corner.
+/// The letter badge of a cell: 30 by 30 points in the top right corner.
 fn cell_badge_rect(cell: Rect) -> Rect {
     Rect::from_min_size(
         pos2(cell.right() - CELL_PAD - CELL_BADGE, cell.top() + CELL_PAD),
@@ -9290,9 +8930,8 @@ mod tests {
         assert_eq!(mode, MANUAL);
     }
 
-    fn st(id: i64, tier: u8, wr: f32, games: u32) -> AugStat {
+    fn st(tier: u8, wr: f32, games: u32) -> AugStat {
         AugStat {
-            augment_id: id,
             win_rate: wr,
             games,
             tier,
@@ -9321,50 +8960,9 @@ mod tests {
     }
 
     #[test]
-    fn offer_uses_the_stats_of_the_pick_screen() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 3, 0.55, 5000),
-            ],
-            // On screen 2 augment 3 is the best.
-            stages: vec![
-                vec![],
-                vec![st(3, 0, 0.70, 900), st(1, 2, 0.57, 900)],
-                vec![],
-                vec![],
-            ],
-            ..Default::default()
-        };
-        let r1 = offer_stats(&cs, &cards([2, 3, 1]), 1, 300);
-        // The cards stay in screen order, whatever the tiers are.
-        assert_eq!(ids(&r1), vec![2, 3, 1]);
-        // Screen 1 has no stage list: every stat comes from all picks.
-        let rates = |r: &[OfferStat]| {
-            r.iter()
-                .map(|c| c.stat.as_ref().map(|a| a.win_rate))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(rates(&r1), vec![Some(0.58), Some(0.55), Some(0.60)]);
-        let r2 = offer_stats(&cs, &cards([2, 3, 1]), 2, 300);
-        assert_eq!(ids(&r2), vec![2, 3, 1]);
-        // Augment 3 and 1 use the stage list, augment 2 has no stage row and keeps the stat of all picks.
-        assert_eq!(rates(&r2), vec![Some(0.58), Some(0.70), Some(0.57)]);
-    }
-
-    #[test]
     fn offered_cards_come_in_screen_order() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 3, 0.55, 5000),
-            ],
-            ..Default::default()
-        };
         // The scan lists the cards in any order. Left 3, middle 1, right 2.
-        let r = offer_stats(&cs, &[card(2, 0.78), card(3, 0.22), card(1, 0.51)], 1, 300);
+        let r = offer_stats(&[card(2, 0.78), card(3, 0.22), card(1, 0.51)]);
         let at: Vec<(i64, &str)> = r
             .iter()
             .map(|c| (c.id, position_label(Lang::En, c.x)))
@@ -9379,10 +8977,6 @@ mod tests {
 
     #[test]
     fn offered_cards_keep_the_title_line_for_the_badges() {
-        let cs = ChampStats {
-            augments: vec![st(1, 1, 0.60, 5000), st(2, 2, 0.58, 5000)],
-            ..Default::default()
-        };
         let offer = [
             Card {
                 id: 2,
@@ -9397,176 +8991,9 @@ mod tests {
                 h: 0.029,
             },
         ];
-        let r = offer_stats(&cs, &offer, 1, 300);
+        let r = offer_stats(&offer);
         let at: Vec<(i64, f32)> = r.iter().map(|c| (c.id, c.y)).collect();
         assert_eq!(at, vec![(2, 0.47), (1, 0.49)]);
-    }
-
-    /// The cards of a pick screen 1 (the stats of all picks), for the tests of `top_tier`.
-    fn marked(augments: Vec<AugStat>, offer: [i64; 3]) -> TopTier {
-        let cs = ChampStats {
-            augments,
-            ..Default::default()
-        };
-        top_tier(&cs, &cards(offer), 1, 300)
-    }
-
-    #[test]
-    fn one_clear_top_card_is_marked() {
-        let t = marked(
-            vec![
-                st(1, 3, 0.52, 5000),
-                st(2, 1, 0.60, 5000),
-                st(3, 2, 0.55, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![2],
-                equal: false
-            }
-        );
-    }
-
-    #[test]
-    fn two_tied_top_cards_are_both_marked() {
-        let t = marked(
-            vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 3, 0.52, 5000),
-                st(3, 1, 0.58, 5000),
-            ],
-            [1, 2, 3],
-        );
-        // In screen order.
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![1, 3],
-                equal: false
-            }
-        );
-    }
-
-    #[test]
-    fn cards_with_the_same_tier_mark_nothing_and_say_so() {
-        let t = marked(
-            vec![
-                st(1, 2, 0.55, 5000),
-                st(2, 2, 0.54, 5000),
-                st(3, 2, 0.53, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: true
-            }
-        );
-        // Two eligible cards with the same tier, and a third one without data: equal as well.
-        let t = marked(vec![st(1, 2, 0.55, 5000), st(2, 2, 0.54, 5000)], [1, 2, 9]);
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: true
-            }
-        );
-    }
-
-    #[test]
-    fn one_card_with_data_is_not_the_top() {
-        let t = marked(vec![st(1, 1, 0.60, 5000)], [1, 8, 9]);
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: false
-            }
-        );
-        // Two cards with data and different tiers: the better one is marked. The card without data does not matter.
-        let t = marked(vec![st(1, 1, 0.60, 5000), st(2, 5, 0.40, 5000)], [1, 2, 9]);
-        assert_eq!(t.ids, vec![1]);
-    }
-
-    #[test]
-    fn a_card_with_few_games_is_not_marked() {
-        // Card 1 has the best tier, but only 100 games. Card 2 is the top of the others.
-        let t = marked(
-            vec![
-                st(1, 0, 0.70, 100),
-                st(2, 2, 0.55, 5000),
-                st(3, 3, 0.52, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![2],
-                equal: false
-            }
-        );
-        // It does not count for "equal" either.
-        let t = marked(
-            vec![
-                st(1, 0, 0.70, 100),
-                st(2, 2, 0.55, 5000),
-                st(3, 2, 0.52, 5000),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(
-            t,
-            TopTier {
-                ids: vec![],
-                equal: true
-            }
-        );
-        // Only low-sample cards: nothing to compare.
-        let t = marked(
-            vec![
-                st(1, 0, 0.70, 100),
-                st(2, 4, 0.55, 100),
-                st(3, 3, 0.52, 100),
-            ],
-            [1, 2, 3],
-        );
-        assert_eq!(t, TopTier::default());
-    }
-
-    #[test]
-    fn no_stats_at_all_mark_nothing() {
-        let t = top_tier(&ChampStats::default(), &cards([7, 5, 6]), 2, 300);
-        assert_eq!(t, TopTier::default());
-        assert!(top_tier(&ChampStats::default(), &[], 1, 300).ids.is_empty());
-    }
-
-    #[test]
-    fn the_highlight_uses_the_stats_of_the_pick_screen() {
-        // All picks: card 1 is the best. On screen 2 (900 games), card 3 is the best.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 3, 0.55, 5000),
-            ],
-            stages: vec![
-                vec![],
-                vec![st(3, 0, 0.70, 900), st(1, 2, 0.57, 900)],
-                vec![],
-                vec![],
-            ],
-            ..Default::default()
-        };
-        assert_eq!(top_tier(&cs, &cards([1, 2, 3]), 1, 300).ids, vec![1]);
-        assert_eq!(top_tier(&cs, &cards([1, 2, 3]), 2, 300).ids, vec![3]);
-        // A stage row with few games does not count: the stats of all picks stand in.
-        assert_eq!(top_tier(&cs, &cards([1, 2, 3]), 2, 1000).ids, vec![1]);
     }
 
     #[test]
@@ -9587,33 +9014,16 @@ mod tests {
     }
 
     #[test]
-    fn stage_stats_with_few_games_fall_back_to_all_picks() {
-        let cs = ChampStats {
-            augments: vec![st(1, 1, 0.60, 5000)],
-            stages: vec![vec![st(1, 0, 0.90, 20)], vec![], vec![], vec![]],
-            ..Default::default()
-        };
-        let r = offer_stats(&cs, &cards([1, 8, 9]), 1, 300);
-        assert_eq!(r[0].stat.as_ref().map(|a| a.win_rate), Some(0.60));
-    }
-
-    #[test]
     fn unknown_augment_keeps_its_place() {
-        let cs = ChampStats {
-            augments: vec![st(1, 4, 0.50, 5000)],
-            ..Default::default()
-        };
-        let r = offer_stats(&cs, &[card(99, 0.2), card(1, 0.5)], 1, 300);
+        let r = offer_stats(&[card(99, 0.2), card(1, 0.5)]);
         assert_eq!(ids(&r), vec![99, 1]);
-        assert!(r[0].stat.is_none());
     }
 
     #[test]
     fn offer_without_stats_keeps_the_screen_order() {
         // No stats for the champion: the cards show left to right.
-        let r = offer_stats(&ChampStats::default(), &cards([7, 5, 6]), 2, 300);
-        assert_eq!(ids(&r), vec![7, 5, 6]);
-        assert!(r.iter().all(|c| c.stat.is_none()));
+        let cells = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PAIRS);
+        assert_eq!(cells.iter().map(|c| c.id).collect::<Vec<_>>(), [7, 5, 6]);
     }
 
     #[test]
@@ -9742,26 +9152,6 @@ mod tests {
         // The cards of the same screen do not count (the cards came back).
         assert_eq!(earlier_offers(&offered, 3), vec![10, 11, 12, 20, 21, 22]);
         assert_eq!(earlier_offers(&offered, 4).len(), 9);
-    }
-
-    #[test]
-    fn the_hint_never_changes_the_highlight() {
-        // Augment 3 pairs with the card 7 of an earlier screen, but it is the worst card. It stays unmarked.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 5, 0.45, 5000),
-            ],
-            combos: vec![combo(&[3, 7], 0.7, 900)],
-            ..Default::default()
-        };
-        let offer = cards([3, 1, 2]);
-        assert_eq!(top_tier(&cs, &offer, 2, 300).ids, vec![1]);
-        // Any card of an earlier screen can pair, not only the best one of that screen.
-        let earlier = earlier_offers(&[(1, vec![5, 6, 7])], 2);
-        assert_eq!(pairs_hint(&cs, 3, &earlier, 300).map(|h| h.with), Some(7));
-        assert_eq!(pairs_hint(&cs, 1, &earlier, 300), None);
     }
 
     #[test]
@@ -10606,39 +9996,7 @@ mod tests {
         }
     }
 
-    // ---- Confidence: three bars from the games behind a stat.
-
-    #[test]
-    fn confidence_follows_the_game_count() {
-        // The limits are placeholders. The tests name them, so a change is a decision.
-        assert_eq!((CONF_HIGH, CONF_MID), (8000, 3000));
-        assert_eq!(Confidence::of(0), Confidence::Low);
-        assert_eq!(Confidence::of(CONF_MID - 1), Confidence::Low);
-        assert_eq!(Confidence::of(CONF_MID), Confidence::Mid);
-        assert_eq!(Confidence::of(CONF_HIGH - 1), Confidence::Mid);
-        assert_eq!(Confidence::of(CONF_HIGH), Confidence::High);
-        assert_eq!(Confidence::of(u32::MAX), Confidence::High);
-    }
-
-    #[test]
-    fn confidence_lights_one_to_three_bars_and_has_a_word_in_both_languages() {
-        assert_eq!(
-            [Confidence::Low, Confidence::Mid, Confidence::High].map(Confidence::bars),
-            [1, 2, 3]
-        );
-        // "low" read as "this card is weak", so the word for a small sample says what is missing: "limited"
-        // (it was "few games" until the strip cell got a tier badge; that did not fit beside the bars).
-        for (conf, en, tr) in [
-            (Confidence::High, "high", "yüksek"),
-            (Confidence::Mid, "medium", "orta"),
-            (Confidence::Low, "limited", "az veri"),
-        ] {
-            assert_eq!(Lang::En.t(conf.key()), en);
-            assert_eq!(Lang::Tr.t(conf.key()), tr);
-        }
-    }
-
-    // ---- The pick cells and the header line.
+    // ---- The pick cells.
 
     fn offer_on(screen: usize, ids: [i64; 3]) -> Offer {
         Offer {
@@ -10648,86 +10006,55 @@ mod tests {
         }
     }
 
-    /// The three marks off, as a player who turned them off sees the views. Only the own picks
-    /// stay.
+    /// The pairs and fit marks off, as a player who turned them off sees the views. Only the own
+    /// picks stay.
     const PLAIN: Marks = Marks {
-        top: false,
         pairs: false,
         fit: false,
         own: true,
     };
 
-    /// The top and pairs marks on, without the fit mark.
-    const BOTH: Marks = Marks {
-        top: true,
+    /// The pairs mark on, without the fit mark.
+    const PAIRS: Marks = Marks {
         pairs: true,
         fit: false,
         own: true,
     };
 
+    /// A coaching that gives the letter S to these cards.
+    fn s_cards(ids: &[i64]) -> coach::Coaching {
+        coach::Coaching {
+            cards: ids
+                .iter()
+                .map(|&id| coach::CardCoach {
+                    id,
+                    grade: Some(coach::Grade::S),
+                    reasons: vec![],
+                    score: 0,
+                })
+                .collect(),
+            verdict: None,
+        }
+    }
+
     #[test]
     fn pick_cells_keep_the_screen_order_and_mark_every_top_card() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 3, 0.52, 2_000),
-                st(2, 1, 0.60, 12_000),
-                st(3, 1, 0.58, 9_800),
-            ],
-            ..Default::default()
-        };
         // The scan lists the cards in any order: left 3, middle 1, right 2.
         let offer = Offer {
             cards: vec![card(2, 0.78), card(3, 0.22), card(1, 0.51)],
             screen: 1,
             geometry: None,
         };
-        let (cells, line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
+        let mut cells = pick_cells(None, &offer, &[], 300, PAIRS);
         assert_eq!(
             cells.iter().map(|c| c.id).collect::<Vec<_>>(),
             vec![3, 1, 2]
         );
+        grade_cells(&mut cells, Some(&s_cards(&[2, 3])), true);
         assert_eq!(
             cells.iter().map(|c| c.top).collect::<Vec<_>>(),
             vec![true, false, true]
         );
-        assert_eq!(
-            cells.iter().map(|c| c.games).collect::<Vec<_>>(),
-            vec![Some(9_800), Some(2_000), Some(12_000)]
-        );
-        assert_eq!(
-            cells.iter().map(PickCell::confidence).collect::<Vec<_>>(),
-            vec![
-                Some(Confidence::High),
-                Some(Confidence::Low),
-                Some(Confidence::High)
-            ]
-        );
-        assert_eq!(line, Some(TopLine::Count(2)));
-    }
-
-    #[test]
-    fn the_confidence_follows_the_games_that_the_cell_shows() {
-        // Screen 2 has its own rows: fewer games than all picks, so fewer bars.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 12_000),
-                st(2, 1, 0.58, 12_000),
-                st(3, 2, 0.55, 5_000),
-            ],
-            stages: vec![vec![], vec![st(1, 1, 0.61, 900), st(2, 1, 0.57, 3_200)]],
-            ..Default::default()
-        };
-        let bars = |screen| {
-            let (cells, _) = pick_cells(Some(&cs), &offer_on(screen, [1, 2, 3]), &[], 300, PLAIN);
-            cells
-                .iter()
-                .map(|c| c.confidence().map(Confidence::bars))
-                .collect::<Vec<_>>()
-        };
-        // Screen 1 has no stage rows: all picks decide (high, high, medium).
-        assert_eq!(bars(1), vec![Some(3), Some(3), Some(2)]);
-        // Screen 2: low, medium, and the card without a stage row falls back to all picks (medium).
-        assert_eq!(bars(2), vec![Some(1), Some(2), Some(2)]);
     }
 
     /// Lux in the champion table: an AP mage at range.
@@ -10770,24 +10097,8 @@ mod tests {
 
     fn grade_stats() -> ChampStats {
         ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 12_000),
-                st(2, 2, 0.55, 5_000),
-                st(3, 3, 0.50, 100),
-            ],
+            augments: vec![st(1, 0.60, 12_000), st(2, 0.55, 5_000), st(3, 0.50, 100)],
             ..Default::default()
-        }
-    }
-
-    /// The settings of a player who chose the data tier: the view of 0.1.6, where the three marks
-    /// were off by default.
-    fn stats_mode() -> Settings {
-        Settings {
-            card_grade: CardGradeMode::Stats,
-            top_highlight: false,
-            pair_hints: false,
-            fit_marks: false,
-            ..Settings::default()
         }
     }
 
@@ -10803,21 +10114,14 @@ mod tests {
     }
 
     #[test]
-    fn rules_mode_cells_have_the_grade_and_the_reason_of_the_coach_and_no_tier() {
+    fn cells_have_the_grade_and_the_reason_of_the_coach() {
         use coach::{Grade, Why};
         use suggest::kiwi_profile::Dmg;
         let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
-        assert!(cells.iter().all(|c| c.tier.is_some() && c.games.is_some()));
+        let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
         let coaching = lux_coach(&offer).unwrap();
-        grade_cells(
-            &mut cells,
-            &mut line,
-            Some(&coaching),
-            CardGradeMode::Rules,
-            false,
-        );
+        grade_cells(&mut cells, Some(&coaching), false);
         // Each cell carries the letter and the first reason of the coach, in the offer order.
         for (cell, card) in cells.iter().zip(&coaching.cards) {
             assert_eq!(cell.id, card.id);
@@ -10827,10 +10131,6 @@ mod tests {
                     grade: card.grade,
                     reason: card.reasons.first().copied()
                 })
-            );
-            assert_eq!(
-                (cell.tier, cell.games, cell.confidence()),
-                (None, None, None)
             );
         }
         // The AP card fits Lux better than the AD cards. The plain AD card is a C for its damage.
@@ -10910,52 +10210,27 @@ mod tests {
     }
 
     #[test]
-    fn stats_mode_cells_stay_as_pick_cells_made_them() {
-        let cs = grade_stats();
-        let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-        let line_before = line;
-        let grades = lux_coach(&offer);
-        grade_cells(
-            &mut cells,
-            &mut line,
-            grades.as_ref(),
-            CardGradeMode::Stats,
-            true,
-        );
-        let (plain, plain_line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-        assert_eq!(cells, plain);
-        assert_eq!(line, plain_line);
-        assert_eq!(line, line_before);
-        assert!(cells.iter().all(|c| c.grade.is_none() && c.tier.is_some()));
-    }
-
-    #[test]
-    fn a_rules_cell_without_a_champion_has_a_dash_and_no_tier() {
+    fn a_cell_without_a_champion_has_a_dash() {
         let (sd, cs) = (grade_sd(), grade_stats());
         let offer = offer_on(1, [1, 2, 3]);
         let team = CoachTeam::default();
         // No champion, no static data: no coaching at all.
         assert!(card_coach(Some(&sd), None, None, &team, &offer).is_none());
         assert!(card_coach(None, Some(LUX), None, &team, &offer).is_none());
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
-        grade_cells(&mut cells, &mut line, None, CardGradeMode::Rules, false);
+        let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PLAIN);
+        grade_cells(&mut cells, None, false);
         assert!(cells.iter().all(|c| c.grade
             == Some(CellGrade {
                 grade: None,
                 reason: None
-            })
-            && c.tier.is_none()));
+            })));
     }
 
     #[test]
-    fn rules_mode_never_keeps_the_data_tier_highlight() {
-        use coach::{CardCoach, Coaching, Grade};
+    fn only_an_s_card_gets_the_frame_and_only_with_the_highlight_on() {
         let cs = grade_stats();
         let offer = offer_on(1, [1, 2, 3]);
-        let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-        // The data puts card 1 on top and gives the header a line.
-        assert!(cells.iter().any(|c| c.top) && line.is_some());
+        let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PAIRS);
         let grades = lux_coach(&offer);
         assert!(
             grades
@@ -10963,46 +10238,18 @@ mod tests {
                 .unwrap()
                 .cards
                 .iter()
-                .all(|c| c.grade != Some(Grade::S))
+                .all(|c| c.grade != Some(coach::Grade::S))
         );
-        grade_cells(
-            &mut cells,
-            &mut line,
-            grades.as_ref(),
-            CardGradeMode::Rules,
-            true,
-        );
-        // No S card: no frame and no header line, whatever the data tier says.
-        assert!(cells.iter().all(|c| !c.top) && line.is_none());
+        grade_cells(&mut cells, grades.as_ref(), true);
+        // No S card: no frame.
+        assert!(cells.iter().all(|c| !c.top));
         // An S card gets the frame, only with the highlight on.
-        let s_card = Coaching {
-            cards: vec![CardCoach {
-                id: 2,
-                grade: Some(Grade::S),
-                reasons: vec![],
-                score: 0,
-            }],
-            verdict: None,
-        };
-        for (highlight, want) in [(true, true), (false, false)] {
-            let (mut cells, mut line) = pick_cells(Some(&cs), &offer, &[], 300, BOTH);
-            grade_cells(
-                &mut cells,
-                &mut line,
-                Some(&s_card),
-                CardGradeMode::Rules,
-                highlight,
-            );
+        for (highlight, want) in [(true, vec![2]), (false, vec![])] {
+            let mut cells = pick_cells(Some(&cs), &offer, &[], 300, PAIRS);
+            grade_cells(&mut cells, Some(&s_cards(&[2])), highlight);
             let framed: Vec<i64> = cells.iter().filter(|c| c.top).map(|c| c.id).collect();
-            assert_eq!(framed, if want { vec![2] } else { vec![] });
+            assert_eq!(framed, want);
         }
-    }
-
-    #[test]
-    fn a_saved_data_tier_choice_loads_as_rules() {
-        let s: Settings = serde_json::from_str(r#"{"card_grade":"Stats"}"#).unwrap();
-        assert_eq!(s.card_grade, CardGradeMode::Stats);
-        assert_eq!(s.sanitized().card_grade, CardGradeMode::Rules);
     }
 
     #[test]
@@ -11074,20 +10321,6 @@ mod tests {
     }
 
     #[test]
-    fn a_settings_file_without_card_grade_loads_as_rules() {
-        let s: Settings = serde_json::from_str(r#"{"fit_marks":true}"#).unwrap();
-        assert_eq!(s.card_grade, CardGradeMode::Rules);
-        assert_eq!(Settings::default().card_grade, CardGradeMode::Rules);
-        // The choice survives a save and a load.
-        let stats = Settings {
-            card_grade: CardGradeMode::Stats,
-            ..Settings::default()
-        };
-        let back: Settings = serde_json::from_str(&serde_json::to_string(&stats).unwrap()).unwrap();
-        assert_eq!(back.card_grade, CardGradeMode::Stats);
-    }
-
-    #[test]
     fn the_pick_card_and_the_strip_show_one_letter_from_the_coach_in_both_languages() {
         let sd = grade_sd();
         let mut v = View {
@@ -11144,16 +10377,6 @@ mod tests {
             assert!(
                 card.iter().any(|t| t == lang.t(Key::VerdictWeak)),
                 "{lang:?}: {card:?}"
-            );
-        }
-        // The data tier mode shows the old view: tiers and counts, and no verdict line.
-        for lang in [Lang::En, Lang::Tr] {
-            let app = test_app(stats_mode(), lang);
-            let card = part_texts(&app, |app, ui| app.pick_card(ui, &v));
-            assert!(card.iter().all(|t| t != lang.t(Key::VerdictWeak)));
-            assert!(
-                card.iter().any(|t| t == "S+" || t == "S" || t == "A"),
-                "{card:?}"
             );
         }
     }
@@ -11312,40 +10535,31 @@ mod tests {
 
     #[test]
     fn pick_cells_without_stats_are_empty() {
-        let (cells, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, BOTH);
+        let cells = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PAIRS);
         assert_eq!(cells.len(), 3);
-        assert!(cells.iter().all(|c| c.tier.is_none()
-            && c.games.is_none()
-            && !c.top
-            && c.pair.is_none()
-            && c.confidence().is_none()));
-        assert_eq!(line, Some(TopLine::NoData));
+        assert!(cells.iter().all(|c| !c.top && c.pair.is_none()));
     }
 
     #[test]
     fn a_pair_marks_its_cell_and_never_the_top_tier() {
         let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5_000),
-                st(2, 2, 0.58, 5_000),
-                st(3, 5, 0.45, 5_000),
-            ],
             combos: vec![combo(&[3, 7], 0.7, 900)],
             ..Default::default()
         };
-        let (cells, _) = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, BOTH);
+        let mut cells = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, PAIRS);
+        grade_cells(&mut cells, Some(&s_cards(&[1])), true);
         assert_eq!(
             cells.iter().map(|c| c.pair.is_some()).collect::<Vec<_>>(),
             vec![true, false, false]
         );
         assert_eq!(cells[0].pair.as_ref().map(|h| h.with), Some(7));
-        // The worst card pairs well, and it stays unmarked: only card 1 is on top.
+        // Card 3 pairs well, and it stays unmarked: only the S card 1 is on top.
         assert_eq!(
             cells.iter().map(|c| c.top).collect::<Vec<_>>(),
             vec![false, true, false]
         );
         // No earlier card, no pair.
-        let (cells, _) = pick_cells(Some(&cs), &offer_on(1, [3, 1, 2]), &[], 300, BOTH);
+        let cells = pick_cells(Some(&cs), &offer_on(1, [3, 1, 2]), &[], 300, PAIRS);
         assert!(cells.iter().all(|c| c.pair.is_none()));
     }
 
@@ -11357,7 +10571,6 @@ mod tests {
         assert_eq!(
             s.marks(),
             Marks {
-                top: true,
                 pairs: true,
                 fit: true,
                 own: true,
@@ -11367,16 +10580,12 @@ mod tests {
         // An old settings.json has none of the keys: the marks load on.
         let s: Settings =
             serde_json::from_str(r#"{"tiers_only": true, "card_badges": true}"#).unwrap();
+        assert!(s.top_highlight);
         assert_eq!(s.marks(), Marks::default());
         // A file that turned one off keeps it off, and nothing else changes.
         let s: Settings = serde_json::from_str(r#"{"top_highlight": false}"#).unwrap();
-        assert_eq!(
-            s.marks(),
-            Marks {
-                top: false,
-                ..Marks::default()
-            }
-        );
+        assert!(!s.top_highlight);
+        assert_eq!(s.marks(), Marks::default());
         let s: Settings = serde_json::from_str(r#"{"pair_hints": false}"#).unwrap();
         assert_eq!(
             s.marks(),
@@ -11401,121 +10610,34 @@ mod tests {
             ..Settings::default()
         };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!back.top_highlight);
         assert_eq!(back.marks(), PLAIN);
     }
 
     #[test]
     fn with_the_marks_off_no_card_is_on_top_and_no_card_pairs() {
-        // The same offer as the tests above, with a clear top card and a pair.
+        // The same offer as the tests above, with an S card and a pair.
         let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5_000),
-                st(2, 2, 0.58, 5_000),
-                st(3, 5, 0.45, 5_000),
-            ],
             combos: vec![combo(&[3, 7], 0.7, 900)],
             ..Default::default()
         };
-        let (cells, line) = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, PLAIN);
-        assert!(cells.iter().all(|c| !c.top && c.pair.is_none()));
-        // The tiers, the games and the confidence stay.
-        assert_eq!(
-            cells.iter().map(|c| c.tier).collect::<Vec<_>>(),
-            vec![Some(5), Some(1), Some(2)]
-        );
-        assert!(
+        let seen = |marks: Marks, highlight: bool| {
+            let mut cells = pick_cells(Some(&cs), &offer_on(2, [3, 1, 2]), &[5, 6, 7], 300, marks);
+            grade_cells(&mut cells, Some(&s_cards(&[1])), highlight);
             cells
                 .iter()
-                .all(|c| c.games == Some(5_000) && c.confidence().is_some())
-        );
-        // No header line about the top tier: the header shows the level only.
-        assert_eq!(line, None);
+                .map(|c| (c.top, c.pair.is_some()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(seen(PLAIN, false), [(false, false); 3]);
         // Each mark works alone.
-        let (cells, line) = pick_cells(
-            Some(&cs),
-            &offer_on(2, [3, 1, 2]),
-            &[5, 6, 7],
-            300,
-            Marks {
-                top: true,
-                pairs: false,
-                fit: false,
-                own: true,
-            },
+        assert_eq!(
+            seen(PLAIN, true),
+            [(false, false), (true, false), (false, false)]
         );
         assert_eq!(
-            cells.iter().map(|c| c.top).collect::<Vec<_>>(),
-            vec![false, true, false]
-        );
-        assert!(cells.iter().all(|c| c.pair.is_none()));
-        assert_eq!(line, Some(TopLine::Count(1)));
-        let (cells, line) = pick_cells(
-            Some(&cs),
-            &offer_on(2, [3, 1, 2]),
-            &[5, 6, 7],
-            300,
-            Marks {
-                top: false,
-                pairs: true,
-                fit: false,
-                own: true,
-            },
-        );
-        assert!(cells.iter().all(|c| !c.top));
-        assert_eq!(
-            cells.iter().map(|c| c.pair.is_some()).collect::<Vec<_>>(),
-            vec![true, false, false]
-        );
-        assert_eq!(line, None);
-        // Equal tiers and missing stats say nothing in the header either, with the highlight off.
-        let (_, line) = pick_cells(None, &offer_on(2, [7, 5, 6]), &[], 300, PLAIN);
-        assert_eq!(line, None);
-    }
-
-    #[test]
-    fn the_top_line_says_how_many_or_that_the_tiers_are_equal() {
-        assert_eq!(
-            top_line(&TopTier {
-                ids: vec![4],
-                equal: false
-            }),
-            TopLine::Count(1)
-        );
-        assert_eq!(
-            top_line(&TopTier {
-                ids: vec![4, 5],
-                equal: false
-            }),
-            TopLine::Count(2)
-        );
-        assert_eq!(
-            top_line(&TopTier {
-                ids: vec![],
-                equal: true
-            }),
-            TopLine::Equal
-        );
-        assert_eq!(top_line(&TopTier::default()), TopLine::NoData);
-        assert_eq!(
-            top_line_text(Lang::Tr, TopLine::Count(2)),
-            ("2 kart en üst kademede".to_string(), GREEN)
-        );
-        assert_eq!(
-            top_line_text(Lang::Tr, TopLine::Count(1)).0,
-            "1 kart en üst kademede"
-        );
-        assert_eq!(
-            top_line_text(Lang::En, TopLine::Count(1)).0,
-            "1 card in the top tier"
-        );
-        assert_eq!(
-            top_line_text(Lang::En, TopLine::Count(3)).0,
-            "3 cards in the top tier"
-        );
-        // Equal tiers have no green: nothing is on top.
-        assert_eq!(
-            top_line_text(Lang::Tr, TopLine::Equal),
-            ("Kademeler eşit".to_string(), LABEL_3)
+            seen(PAIRS, false),
+            [(false, true), (false, false), (false, false)]
         );
     }
 
@@ -11523,15 +10645,9 @@ mod tests {
     fn the_pick_views_never_tell_which_card_to_take() {
         // The words that tell a player what to do stay out of every text of the pick views.
         let keys = [
-            Key::TopOne,
-            Key::TopMany,
-            Key::TierEqual,
             Key::TopLabel,
             Key::PairMark,
             Key::PairsLine,
-            Key::ConfHigh,
-            Key::ConfMid,
-            Key::ConfLow,
             Key::PicksDone,
             Key::PickTitle,
             Key::Level,
@@ -12255,7 +11371,7 @@ mod tests {
     fn the_strip_header_fits_in_the_340_points() {
         let ctx = egui::Context::default();
         theme::setup(&ctx);
-        // The inner width is 340 - 28. The left part: the mark (18), the name, the level. The right part: a dot and the top-tier line.
+        // The inner width is 340 - 28. It holds the mark (18), the name and the level.
         let room = OVERLAY_STRIP_W - 28.0;
         for lang in [Lang::En, Lang::Tr] {
             let left = 18.0
@@ -12263,24 +11379,7 @@ mod tests {
                 + text_width(&ctx, "Hexsight", strip_name_font())
                 + 8.0
                 + text_width(&ctx, &lang.fmt(Key::Level, &[&15]), strip_level_font());
-            for line in [
-                TopLine::Count(1),
-                TopLine::Count(3),
-                TopLine::Equal,
-                TopLine::NoData,
-            ] {
-                let right = 9.0
-                    + text_width(
-                        &ctx,
-                        &top_line_text(lang, line).0,
-                        FontId::new(11.5, semibold()),
-                    );
-                assert!(
-                    left + right + 8.0 <= room,
-                    "{lang:?} {line:?}: {:.1} of {room}",
-                    left + right
-                );
-            }
+            assert!(left <= room, "{lang:?}: {left:.1} of {room}");
         }
     }
 
@@ -12291,16 +11390,7 @@ mod tests {
         // Three cells share 312 points with two gaps of 6, and a cell keeps CELL_PAD points at each side.
         let room = (OVERLAY_STRIP_W - 28.0 - 12.0) / 3.0 - 2.0 * CELL_PAD;
         for lang in [Lang::En, Lang::Tr] {
-            // The widest game counts that a card shows: thousands, ten thousands, and a million.
-            for games in [999, 9_999, 47_000, 468_000, 5_200_000] {
-                let text = lang.games(games, &fmt_n(lang, games));
-                let w = text_width(&ctx, &text, cell_games_font());
-                assert!(
-                    w <= room,
-                    "{lang:?} {text:?} is {w:.1} points wide, the room is {room:.1}"
-                );
-            }
-            // The label row: the position sits left of the tier badge (30 points, with 4 between), and so
+            // The label row: the position sits left of the letter badge (30 points, with 4 between), and so
             // does "top", under it. "top" after the position on one line would reach the badge.
             let label_room = room - CELL_BADGE - 4.0;
             for x in [0.2, 0.5, 0.8] {
@@ -12319,24 +11409,9 @@ mod tests {
                     "{lang:?} {x}: {top:.1} of {label_room:.1}"
                 );
             }
-            // The bottom row: the bars, and the word only for a small sample. The other two words are gone.
-            let low = kit::BARS_W
-                + 6.0
-                + text_width(&ctx, lang.t(Confidence::Low.key()), cell_word_font());
-            assert!(
-                low <= room,
-                "{lang:?} {:?}: {low:.1} of {room:.1}",
-                lang.t(Confidence::Low.key())
-            );
-            // The pairs mark: the link glyph and its word. Beside the bars it fits. Beside the bars and the
-            // word of a small sample it does not, so it goes under the position, where it fits as well.
+            // The pairs mark: the link glyph and its word.
             let pair = PAIR_GLYPH_W + text_width(&ctx, lang.t(Key::PairMark), cell_pair_font());
-            assert!(
-                kit::BARS_W + MARK_GAP + pair <= room,
-                "{lang:?}: {pair:.1} beside the bars"
-            );
-            assert!(pair <= label_room, "{lang:?}: {pair:.1} under the position");
-            assert!(text_width(&ctx, lang.t(Key::NoData), cell_word_font()) <= room);
+            assert!(pair <= label_room, "{lang:?}: {pair:.1} of {label_room:.1}");
         }
     }
 
@@ -12375,22 +11450,23 @@ mod tests {
     fn a_cell_has_its_tier_badge_top_right_and_keeps_its_texts_apart() {
         for lang in [Lang::En, Lang::Tr] {
             for top in [false, true] {
-                for (tier, games) in [
-                    (Some(0u8), Some(120u32)),
-                    (Some(2), Some(5_000)),
-                    (Some(5), Some(468_000)),
-                    (None, None),
+                for grade in [
+                    Some(coach::Grade::S),
+                    Some(coach::Grade::A),
+                    Some(coach::Grade::C),
+                    None,
                 ] {
                     let c = PickCell {
                         id: 1,
                         x: 0.5,
-                        tier,
-                        games,
                         top,
                         pair: None,
                         fit: None,
                         own: None,
-                        grade: None,
+                        grade: Some(CellGrade {
+                            grade,
+                            reason: None,
+                        }),
                     };
                     let (cell, boxes) = cell_boxes(lang, &c);
                     let badge = cell_badge_rect(cell);
@@ -12401,10 +11477,9 @@ mod tests {
                         (CELL_PAD, CELL_PAD)
                     );
                     let find = |t: &str| boxes.iter().find(|b| b.0 == t).map(|b| b.1);
-                    // The badge letter: the tier, or the question mark without stats.
-                    let letter = crate::model::TIER_NAMES[usize::from(tier.unwrap_or(0))];
-                    let letter_box = find(if tier.is_some() { letter } else { "?" })
-                        .unwrap_or_else(|| panic!("{lang:?}: no tier letter in {boxes:?}"));
+                    // The badge letter: the grade, or a dash without one.
+                    let letter_box = find(grade.map_or("—", kit::grade_letter))
+                        .unwrap_or_else(|| panic!("{lang:?}: no letter in {boxes:?}"));
                     assert!(
                         badge.contains_rect(letter_box.shrink(1.0))
                             || badge.expand(2.0).contains_rect(letter_box),
@@ -12438,91 +11513,26 @@ mod tests {
                             "{lang:?}: {t:?} {label:?}"
                         );
                     }
-                    // The games sit under the badge, at the left, and end above the bars.
-                    let text =
-                        games.map_or_else(|| "–".to_string(), |g| lang.games(g, &fmt_n(lang, g)));
-                    let g = find(&text)
-                        .unwrap_or_else(|| panic!("{lang:?}: no games {text:?} in {boxes:?}"));
-                    assert!(
-                        g.left() == CELL_PAD
-                            && g.top() >= badge.bottom() + 5.0
-                            && g.bottom() <= CELL_H - 14.0 - 3.0,
-                        "{lang:?}: {g:?} {badge:?}"
-                    );
-                    assert!(g.right() <= cell.right() - CELL_PAD, "{lang:?}: {g:?}");
                 }
             }
         }
     }
 
     #[test]
-    fn a_cell_shows_the_word_for_a_small_sample_and_only_then() {
-        for lang in [Lang::En, Lang::Tr] {
-            let words = [Confidence::Low, Confidence::Mid, Confidence::High]
-                .map(|c| lang.t(c.key()).to_string());
-            for (games, shows) in [
-                (Some(120u32), Some(0usize)),
-                (Some(CONF_MID - 1), Some(0)),
-                (Some(CONF_MID), None),
-                (Some(CONF_HIGH), None),
-                (None, None),
-            ] {
-                let c = PickCell {
-                    id: 1,
-                    x: 0.2,
-                    tier: games.map(|_| 1),
-                    games,
-                    top: false,
-                    pair: None,
-                    fit: None,
-                    own: None,
-                    grade: None,
-                };
-                let (cell, boxes) = cell_boxes(lang, &c);
-                let texts: Vec<&str> = boxes.iter().map(|b| b.0.as_str()).collect();
-                for (i, w) in words.iter().enumerate() {
-                    assert_eq!(
-                        texts.contains(&w.as_str()),
-                        shows == Some(i),
-                        "{lang:?} {games:?}: {w:?} in {texts:?}"
-                    );
-                }
-                // The word is grey (`LABEL_2`), at the right of the bars, and inside the cell.
-                if let Some(b) = boxes.iter().find(|b| b.0 == words[0]) {
-                    assert_eq!(b.2, LABEL_2);
-                    assert!(
-                        b.1.left() >= CELL_PAD + kit::BARS_W + 5.0
-                            && b.1.right() <= cell.right() - CELL_PAD,
-                        "{lang:?}: {:?}",
-                        b.1
-                    );
-                }
-                // A card without stats says so, and has the question mark.
-                assert_eq!(
-                    texts.contains(&lang.t(Key::NoData)),
-                    games.is_none(),
-                    "{lang:?}: {texts:?}"
-                );
-                assert_eq!(texts.contains(&"?"), games.is_none(), "{lang:?}: {texts:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_pair_mark_sits_bottom_right_and_gives_way_to_the_word_of_a_small_sample() {
+    fn the_pair_mark_sits_bottom_right() {
         for lang in [Lang::En, Lang::Tr] {
             let pair = Some(PairHint { with: 7 });
-            // Enough games: no word, and the mark has its word at the right of the bars, on their line.
             let c = PickCell {
                 id: 1,
                 x: 0.5,
-                tier: Some(1),
-                games: Some(5_000),
                 top: false,
                 pair,
                 fit: None,
                 own: None,
-                grade: None,
+                grade: Some(CellGrade {
+                    grade: Some(coach::Grade::A),
+                    reason: None,
+                }),
             };
             let (cell, boxes) = cell_boxes(lang, &c);
             let mark = boxes
@@ -12531,51 +11541,12 @@ mod tests {
                 .map(|b| b.1)
                 .unwrap_or_else(|| panic!("{lang:?}: no pairs mark in {boxes:?}"));
             assert!(
-                mark.right() <= cell.right() - CELL_PAD + 0.5
-                    && mark.left() >= CELL_PAD + kit::BARS_W,
+                mark.right() <= cell.right() - CELL_PAD + 0.5 && mark.left() >= cell.center().x,
                 "{lang:?}: {mark:?}"
             );
             assert!(
                 mark.center().y > cell.bottom() - 20.0,
-                "{lang:?}: the mark is on the line of the bars: {mark:?}"
-            );
-            // A small sample shows its word. The mark has no room beside it, so it goes under the position
-            // (left of the badge), and it never overlaps the word.
-            let low = PickCell {
-                games: Some(120),
-                ..c
-            };
-            let (cell, boxes) = cell_boxes(lang, &low);
-            let word = boxes
-                .iter()
-                .find(|b| b.0 == lang.t(Confidence::Low.key()))
-                .map(|b| b.1)
-                .expect("the word of a small sample");
-            let mark = boxes
-                .iter()
-                .find(|b| b.0 == lang.t(Key::PairMark))
-                .map(|b| b.1)
-                .unwrap_or_else(|| panic!("{lang:?}: no pairs mark in {boxes:?}"));
-            assert!(word.right() <= cell.right() - CELL_PAD);
-            assert!(
-                !mark.intersects(word),
-                "{lang:?}: {mark:?} against {word:?}"
-            );
-            assert!(
-                mark.right() <= cell_badge_rect(cell).left() - 3.0
-                    && mark.center().y < cell_badge_rect(cell).bottom(),
-                "{lang:?}: {mark:?}"
-            );
-            // With "top" on the same cell, the second line is taken: the mark gives way, and nothing overlaps.
-            let both = PickCell { top: true, ..low };
-            let (_, boxes) = cell_boxes(lang, &both);
-            assert!(
-                boxes.iter().any(|b| b.0 == lang.t(Key::TopLabel)),
-                "{lang:?}"
-            );
-            assert!(
-                !boxes.iter().any(|b| b.0 == lang.t(Key::PairMark)),
-                "{lang:?}: {boxes:?}"
+                "{lang:?}: the mark is on the bottom line: {mark:?}"
             );
         }
     }
@@ -12988,9 +11959,9 @@ mod tests {
         }
         let cs = ChampStats {
             augments: vec![
-                st(1, 0, 0.671, 5_000),
-                st(2, 2, 0.583, 5_000),
-                st(3, 5, 0.412, 5_000),
+                st(0, 0.671, 5_000),
+                st(2, 0.583, 5_000),
+                st(5, 0.412, 5_000),
             ],
             combos: vec![combo(&[1, 7], 0.699, 900)],
             ..Default::default()
@@ -13131,62 +12102,57 @@ mod tests {
     fn the_pick_header_shows_only_the_level_with_the_highlight_off() {
         for lang in [Lang::En, Lang::Tr] {
             let level = lang.fmt(Key::Level, &[&7]);
-            let top_words = [
-                lang.fmt(Key::TopOne, &[]),
-                lang.fmt(Key::TopMany, &[&2]),
-                lang.t(Key::TierEqual).to_string(),
-                lang.t(Key::TopLabel).to_string(),
-            ];
-            let (card, strip) = pick_view_texts(stats_mode(), lang);
+            let plain = Settings {
+                top_highlight: false,
+                pair_hints: false,
+                fit_marks: false,
+                ..Settings::default()
+            };
+            let (card, strip) = pick_view_texts(plain, lang);
             // The level shows in the pick card and in the strip.
             assert!(
                 card.contains(&level) && strip.contains(&level),
                 "{lang:?}: {card:?} {strip:?}"
             );
-            // No top-tier line, no "top" label, no pairs line and no pairs mark.
+            // No "top" label, no pairs line and no pairs mark.
             for texts in [&card, &strip] {
                 for t in texts {
-                    assert!(top_words.iter().all(|w| w != t), "{lang:?}: {t:?}");
+                    assert_ne!(t, lang.t(Key::TopLabel), "{lang:?}");
                     assert!(
                         !t.contains(lang.t(Key::PairMark)) && !t.contains("Echo"),
                         "{lang:?}: {t:?}"
                     );
                 }
             }
-            // The tiers, the game counts and the confidence stay. The strip now prints the tier letter of
-            // each card (S+, A and D here), the games, and the bars. A medium sample has no word.
-            let games = lang.games(5_000, &fmt_n(lang, 5_000));
-            assert!(card.iter().any(|t| t.contains(&games)), "{card:?}");
-            assert!(strip.iter().any(|t| t == &games), "{strip:?}");
-            for tier in ["S+", "A", "D"] {
-                assert!(
-                    strip.iter().any(|t| t == tier),
-                    "{lang:?}: tier {tier} is missing in {strip:?}"
+            // With the highlight on, the label shows on an S card.
+            let mut sd = grade_sd();
+            sd.augments.get_mut(&1).unwrap().api = "ARAM_PhenomenalEvil".into();
+            let v = View {
+                sd: Some(Arc::new(sd)),
+                mine: Some(LUX),
+                ..pick_view()
+            };
+            for top_highlight in [true, false] {
+                let app = test_app(
+                    Settings {
+                        top_highlight,
+                        ..Settings::default()
+                    },
+                    lang,
+                );
+                let strip = part_texts(&app, |app, ui| app.overlay_strip(ui, &v));
+                assert_eq!(
+                    strip.iter().any(|t| t == lang.t(Key::TopLabel)),
+                    top_highlight,
+                    "{lang:?}: {strip:?}"
                 );
             }
-            assert!(
-                !strip.iter().any(|t| t == lang.t(Key::ConfMid)
-                    || t == lang.t(Key::ConfHigh)
-                    || t == lang.t(Key::ConfLow)),
-                "{lang:?}: {strip:?}"
-            );
-            // With the highlight on, the line and the label show.
+            // With the pair hints on, the mark and the line show.
             let on = Settings {
-                top_highlight: true,
                 pair_hints: true,
-                card_grade: CardGradeMode::Stats,
                 ..Settings::default()
             };
             let (card, strip) = pick_view_texts(on, lang);
-            assert!(
-                card.contains(&lang.fmt(Key::TopOne, &[])),
-                "{lang:?}: {card:?}"
-            );
-            assert!(
-                strip.contains(&lang.fmt(Key::TopOne, &[]))
-                    && strip.contains(&lang.t(Key::TopLabel).to_string()),
-                "{lang:?}: {strip:?}"
-            );
             assert!(
                 strip.contains(&lang.t(Key::PairMark).to_string()),
                 "{lang:?}: {strip:?}"
@@ -15844,8 +14810,6 @@ mod tests {
         PickCell {
             id: 1,
             x: 0.5,
-            tier: None,
-            games: None,
             top: false,
             pair: None,
             fit: None,
@@ -18142,7 +17106,7 @@ mod tests {
         let v = fit_view(Some(game_advice()));
         let offer = offer_on(2, [1, 2, 3]);
         let build = |marks: Marks, advice: Option<&Advice>| {
-            let (mut cells, _) = pick_cells(v.details.as_deref(), &offer, &[], 300, marks);
+            let mut cells = pick_cells(v.details.as_deref(), &offer, &[], 300, marks);
             fit_cells(&mut cells, v.details.as_deref(), advice, marks);
             cells
         };
@@ -18172,18 +17136,12 @@ mod tests {
             ..game_advice()
         };
         assert!(build(on, Some(&owned)).iter().all(|c| c.fit.is_none()));
-        // The mark changes neither the order nor the highlight nor the tier.
+        // The mark changes neither the order nor the highlight.
         let plain = build(PLAIN, v.advice.as_deref());
         let marked = build(on, v.advice.as_deref());
         assert_eq!(
-            plain
-                .iter()
-                .map(|c| (c.id, c.tier, c.top))
-                .collect::<Vec<_>>(),
-            marked
-                .iter()
-                .map(|c| (c.id, c.tier, c.top))
-                .collect::<Vec<_>>()
+            plain.iter().map(|c| (c.id, c.top)).collect::<Vec<_>>(),
+            marked.iter().map(|c| (c.id, c.top)).collect::<Vec<_>>()
         );
     }
 
@@ -18217,14 +17175,11 @@ mod tests {
                 ..Settings::default()
             });
             assert!(on.contains(&mark) && on.contains(&line), "{lang:?}: {on:?}");
-            // No number comes with it, and with the other marks off: no "top" line, no green frame.
+            // No number comes with it, and with the other marks off: no "top", no green frame.
             for t in &on {
                 assert!(!looks_like_a_rate(t), "{lang:?}: {t:?}");
             }
-            assert!(
-                !on.contains(&lang.t(Key::TopLabel).to_string())
-                    && !on.contains(&lang.fmt(Key::TopOne, &[]))
-            );
+            assert!(!on.contains(&lang.t(Key::TopLabel).to_string()));
             // The overlay strip never shows it.
             let app = test_app(
                 Settings {
@@ -20861,49 +19816,6 @@ mod tests {
             frame(&mut app, 6 + i, events);
         }
         assert_eq!(app.settings.overlay_pos, None);
-    }
-
-    #[test]
-    fn a_pick_card_names_only_a_small_sample() {
-        // Three cards with 500, 5,000 and 12,000 games: low, medium and high confidence.
-        let aug = |name: &str| Augment {
-            name: name.into(),
-            name_en: name.into(),
-            icon: String::new(),
-            ..Default::default()
-        };
-        let mut sd = StaticData::default();
-        for (id, name) in [(1, "Alpha"), (2, "Bravo"), (3, "Charlie")] {
-            sd.augments.insert(id, aug(name));
-        }
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.55, 500),
-                st(2, 2, 0.55, 5_000),
-                st(3, 3, 0.55, 12_000),
-            ],
-            ..Default::default()
-        };
-        let v = View {
-            sd: Some(Arc::new(sd)),
-            details: Some(Arc::new(cs)),
-            ..pick_view()
-        };
-        for lang in [Lang::En, Lang::Tr] {
-            let app = test_app(stats_mode(), lang);
-            let texts = part_texts(&app, |app, ui| app.pick_card(ui, &v));
-            assert_eq!(
-                texts.iter().filter(|t| *t == lang.t(Key::ConfLow)).count(),
-                1,
-                "{lang:?}: {texts:?}"
-            );
-            assert!(
-                !texts
-                    .iter()
-                    .any(|t| t == lang.t(Key::ConfMid) || t == lang.t(Key::ConfHigh)),
-                "{lang:?}: {texts:?}"
-            );
-        }
     }
 
     #[test]

@@ -1,24 +1,23 @@
 //! Badges on the game cards (beta). While an offer shows in a Mayhem game, a
-//! second window that covers the game draws a tier badge and the game count above
+//! second window that covers the game draws a badge with the Hexsight letter above
 //! each offered card. The badge shows no win rate. With "Highlight top-tier cards"
-//! on (the default; the player can turn it off), every top card also gets a green
-//! edge: the cards with the letter S, or the top tier (`top_tier`) in the data mode.
+//! on (the default; the player can turn it off), a card with the letter S also gets
+//! a green edge.
 //!
 //! The window is transparent and lets every mouse click pass. It never takes the
 //! focus. It is hidden from screen captures, so the card reader never reads it.
 //! It exists only while the cards show. Everything that places a badge is a pure
 //! function with a unit test. The window itself needs a screen.
 
-use crate::app::{CardGradeMode, offer_stats, top_tier};
+use crate::app::offer_stats;
 use crate::i18n::Lang;
 use crate::kit;
-use crate::model::ChampStats;
 use crate::ocr::Geometry;
 use crate::suggest::kiwi_coach::{Coaching, Grade};
 use crate::theme::*;
 use crate::worker::Offer;
 use egui::epaint::Shadow;
-use egui::{Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
+use egui::{Color32, CornerRadius, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -41,18 +40,11 @@ pub struct Badge {
     /// the top edge of the card, which is `CARD_TOP` above the title line.
     pub x: f32,
     pub y: f32,
-    /// Tier of the augment. `None` without stats: the badge shows a question mark.
-    pub tier: Option<u8>,
-    /// Games in the sample. `None` without stats.
-    pub games: Option<u32>,
-    /// The card has the best tier of the offer, and the player turned the
+    /// The card has the letter S, and the player turned the
     /// highlight on: it gets the green edge. Always `false` with the highlight off.
     pub top: bool,
-    /// The sample has few games: the badge gets a dashed outline. The colors stay
-    /// at full strength.
-    pub dim: bool,
-    /// The Hexsight letter of the card (`CardGradeMode::Rules`). `None` in `Stats` mode, and for a
-    /// card that Hexsight has no rule for (a dash shows then).
+    /// The Hexsight letter of the card. `None` for a card that Hexsight has no rule for (a dash
+    /// shows then).
     pub grade: Option<Grade>,
 }
 
@@ -61,60 +53,40 @@ pub struct Badge {
 pub struct Layer {
     pub geometry: Geometry,
     pub badges: Vec<Badge>,
-    /// The language of the interface: the numbers follow it.
+    /// The language of the interface.
     pub lang: Lang,
-    /// Which letter the badges show. In `Rules` mode a badge shows its grade and no game count.
-    pub mode: CardGradeMode,
 }
 
 /// The badges for an offer, in screen order. `None` when the scan did not read
 /// the game window, because then the position of a card on the screen is not
-/// known. `top_tier` decides which cards get the green edge, as on the pick
-/// card, but only with `highlight` on (the setting "Highlight top-tier cards").
-/// A badge never carries a win rate. In `Rules` mode a badge carries the Hexsight grade of its card
-/// (`grades`) and no tier and no game count. In `Stats` mode it is the tier and the games, as before.
+/// known. A badge carries the Hexsight grade of its card (`grades`), and never a win rate.
+/// A card with the letter S gets the green edge, as on the pick card, but only with
+/// `highlight` on (the setting "Highlight top-tier cards").
 pub fn layer(
     lang: Lang,
-    cs: Option<&ChampStats>,
     offer: &Offer,
-    min_games: u32,
     highlight: bool,
-    mode: CardGradeMode,
     grades: Option<&Coaching>,
 ) -> Option<Layer> {
     let geometry = offer.geometry?;
-    let none = ChampStats::default();
-    let cs = cs.unwrap_or(&none);
-    let top = top_tier(cs, &offer.cards, offer.screen, min_games);
-    let rules = mode == CardGradeMode::Rules;
-    let badges = offer_stats(cs, &offer.cards, offer.screen, min_games)
+    let badges = offer_stats(&offer.cards)
         .iter()
-        .map(|r| Badge {
-            x: r.x,
-            y: r.y,
-            tier: r.stat.as_ref().map(|a| a.tier).filter(|_| !rules),
-            games: r.stat.as_ref().map(|a| a.games).filter(|_| !rules),
-            top: highlight
-                && if rules {
-                    // The highlight follows the Hexsight letter, never the data tier.
-                    grades
-                        .and_then(|g| g.cards.iter().find(|c| c.id == r.id))
-                        .is_some_and(|c| c.grade == Some(Grade::S))
-                } else {
-                    top.ids.contains(&r.id)
-                },
-            dim: !rules && r.stat.as_ref().is_some_and(|a| a.games < min_games),
-            grade: grades
-                .filter(|_| rules)
+        .map(|r| {
+            let grade = grades
                 .and_then(|g| g.cards.iter().find(|c| c.id == r.id))
-                .and_then(|c| c.grade),
+                .and_then(|c| c.grade);
+            Badge {
+                x: r.x,
+                y: r.y,
+                top: highlight && grade == Some(Grade::S),
+                grade,
+            }
         })
         .collect();
     Some(Layer {
         geometry,
         badges,
         lang,
-        mode,
     })
 }
 
@@ -152,22 +124,14 @@ pub fn badge_scale(game_height: i32, ppp: f32) -> f32 {
 const PILL_H: f32 = 44.0;
 const PILL_PAD: f32 = 6.5;
 const PILL_SQUARE: f32 = 36.0;
-const TEXT_GAP: f32 = 10.0;
-const TEXT_TAIL: f32 = 5.0;
 
 /// The rects of one badge at scale `k`, in points: the pill, and the square for
 /// the tier inside it. The pill sits on the top edge of the card: it is centered
 /// on `top.x`, and the edge runs through the middle of its height. So half of
 /// the pill is outside the card, and the augment icon stays free.
-/// `text_w` is the width of the text next to the tier (0 without one).
-fn pill_rects(top: Pos2, k: f32, text_w: f32) -> (Rect, Rect) {
+fn pill_rects(top: Pos2, k: f32) -> (Rect, Rect) {
     let (h, pad, square) = (PILL_H * k, PILL_PAD * k, PILL_SQUARE * k);
-    let text = if text_w > 0.0 {
-        TEXT_GAP * k + text_w + TEXT_TAIL * k
-    } else {
-        0.0
-    };
-    let w = pad + square + text + pad;
+    let w = pad + square + pad;
     let pill = Rect::from_min_size(pos2(top.x - w / 2.0, top.y - h / 2.0), vec2(w, h));
     let tier = Rect::from_min_size(
         pos2(pill.left() + pad, pill.center().y - square / 2.0),
@@ -196,38 +160,13 @@ fn fit_in(rect: Rect, area: Rect) -> Vec2 {
 // ---------------------------------------------------------------------------
 // Painting
 
-/// The font of the game count: semibold, 14 points at scale 1 (before: bold 18.5). The
-/// tier letter (18 points, about 24 for S+ and S) is the bigger mark: the player reads the
-/// tier first.
-fn text_font(k: f32) -> FontId {
-    FontId::new(14.0 * k, semibold())
-}
-
-/// The text next to the tier square: the game count. `None` for a card without stats.
-/// It has the grey of the second labels (`LABEL_2`), also for a sample with few games.
-fn badge_text(p: &egui::Painter, lang: Lang, b: &Badge, k: f32) -> Option<Arc<egui::Galley>> {
-    let games = lang.games(b.games?, &kit::fmt_n(lang, b.games?));
-    let mut job = egui::text::LayoutJob::default();
-    job.append(&games, 0.0, egui::TextFormat::simple(text_font(k), LABEL_2));
-    Some(p.layout_job(job))
-}
-
 /// The outline of a plate (before: 1 point, white at 50 of 255).
 fn plate_edge(k: f32) -> Stroke {
     Stroke::new((1.25 * k).max(1.0), Color32::from_white_alpha(PLATE_EDGE_A))
 }
 
-fn paint_badge(
-    p: &egui::Painter,
-    area: Rect,
-    top: Pos2,
-    k: f32,
-    b: &Badge,
-    lang: Lang,
-    mode: CardGradeMode,
-) {
-    let text = badge_text(p, lang, b, k);
-    let (pill, tier) = pill_rects(top, k, text.as_ref().map_or(0.0, |g| g.size().x));
+fn paint_badge(p: &egui::Painter, area: Rect, top: Pos2, k: f32, b: &Badge) {
+    let (pill, tier) = pill_rects(top, k);
     let shift = fit_in(pill, area);
     let (pill, tier) = (pill.translate(shift), tier.translate(shift));
     if b.top {
@@ -253,9 +192,6 @@ fn paint_badge(
             Stroke::new((2.5 * k).max(1.0), GREEN),
             StrokeKind::Inside,
         );
-    } else if b.dim {
-        // Few games: a dashed outline in place of fading the colors.
-        kit::paint_dashed(p, pill, plate_edge(k), 5.0 * k, 3.5 * k);
     } else {
         p.rect_stroke(
             pill,
@@ -264,22 +200,7 @@ fn paint_badge(
             StrokeKind::Inside,
         );
     }
-    match mode {
-        CardGradeMode::Rules => kit::paint_grade(p, tier, b.grade),
-        CardGradeMode::Stats => kit::paint_tier(p, tier, b.tier),
-    }
-    if let Some(g) = text {
-        kit::shadow_galley(
-            p,
-            pos2(
-                tier.right() + TEXT_GAP * k,
-                pill.center().y - g.size().y / 2.0,
-            ),
-            g,
-            LABEL_2,
-            1.4 * k,
-        );
-    }
+    kit::paint_grade(p, tier, b.grade);
 }
 
 /// Draw the badges of a layer. `area` is the room in points (the whole window).
@@ -295,10 +216,10 @@ pub fn paint(p: &egui::Painter, area: Rect, layer: &Layer, origin: (i32, i32), p
         .collect();
     // The top cards come last, so their glow lies over the others.
     for (top, b) in tops.iter().filter(|(_, b)| !b.top) {
-        paint_badge(p, area, *top, k, b, layer.lang, layer.mode);
+        paint_badge(p, area, *top, k, b);
     }
     for (top, b) in tops.iter().filter(|(_, b)| b.top) {
-        paint_badge(p, area, *top, k, b, layer.lang, layer.mode);
+        paint_badge(p, area, *top, k, b);
     }
 }
 
@@ -458,27 +379,7 @@ fn save_shot(img: &egui::ColorImage, path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::AugStat;
     use crate::ocr::{Card, Crop, crop_of};
-
-    /// The layer of the data tiers, as 0.1.6 drew it.
-    fn layer(
-        lang: Lang,
-        cs: Option<&ChampStats>,
-        offer: &Offer,
-        min_games: u32,
-        highlight: bool,
-    ) -> Option<Layer> {
-        super::layer(
-            lang,
-            cs,
-            offer,
-            min_games,
-            highlight,
-            CardGradeMode::Stats,
-            None,
-        )
-    }
 
     /// A 1920x1080 game at the screen origin, with the usual capture area.
     fn full_hd() -> Geometry {
@@ -530,7 +431,7 @@ mod tests {
         let top = card_top(&g, 0.5, 0.48, (0, 0), 1.0).y;
         assert!(near(title - top, CARD_TOP * 712.0), "{title} {top}");
         // The pill ends 22 pixels below the edge at scale 1 (it was 19.5, and 15 before): far above the title and its icon.
-        let (pill, _) = pill_rects(pos2(960.0, top), 1.0, 40.0);
+        let (pill, _) = pill_rects(pos2(960.0, top), 1.0);
         assert!(
             pill.bottom() < top + 23.0 && pill.bottom() < title - 150.0,
             "{pill:?}"
@@ -606,26 +507,23 @@ mod tests {
     #[test]
     fn the_pill_sits_on_the_top_edge_of_the_card_and_centers_on_it() {
         let top = pos2(960.0, 460.0);
-        let (pill, tier) = pill_rects(top, 1.0, 40.0);
+        let (pill, tier) = pill_rects(top, 1.0);
         // The edge of the card runs through the middle of the pill.
         assert!(near(pill.center().y, top.y), "{pill:?}");
         assert!(near(pill.center().x, 960.0));
         // The tier square sits inside the pill, at its left end.
         assert!(pill.contains_rect(tier));
         assert!(tier.left() < pill.center().x);
-        // The text makes the pill wider.
-        let (plain, _) = pill_rects(top, 1.0, 0.0);
-        assert!(plain.width() < pill.width());
         // At scale 2 the pill is twice as big, and it still sits on the same edge.
-        let (big, _) = pill_rects(top, 2.0, 80.0);
+        let (big, _) = pill_rects(top, 2.0);
         assert!(near(big.height(), pill.height() * 2.0));
         assert!(near(big.center().y, top.y));
     }
 
     #[test]
-    fn the_tier_square_is_the_big_mark_of_the_badge_and_the_count_is_quiet() {
+    fn the_tier_square_is_the_big_mark_of_the_badge() {
         // Before: a pill of 39 points with a square of 31 (and 30 and 24 before that).
-        let (pill, tier) = pill_rects(pos2(500.0, 300.0), 1.0, 0.0);
+        let (pill, tier) = pill_rects(pos2(500.0, 300.0), 1.0);
         assert!(
             near(pill.height(), 44.0)
                 && near(tier.width(), 36.0)
@@ -636,20 +534,6 @@ mod tests {
         assert!(
             near(tier.top() - pill.top(), 4.0) && near(pill.bottom() - tier.bottom(), 4.0),
             "{pill:?} {tier:?}"
-        );
-        // The tier letter is half the square: 18 points (S+ and S are larger, see `kit::TOP_LETTER`).
-        // The count is smaller, semibold, and grey.
-        let f = text_font(1.0);
-        assert!(near(f.size, 14.0) && f.family == semibold(), "{f:?}");
-        assert!(
-            f.size < tier.width() * 0.5,
-            "the count must stay smaller than the tier letter"
-        );
-        // The text still sits inside the pill, with the room at its end.
-        let (wide, _) = pill_rects(pos2(500.0, 300.0), 1.0, 50.0);
-        assert!(
-            near(wide.width(), 6.5 + 36.0 + 10.0 + 50.0 + 5.0 + 6.5),
-            "{wide:?}"
         );
     }
 
@@ -679,110 +563,26 @@ mod tests {
     }
 
     #[test]
-    fn the_layer_carries_the_grade_and_no_tier_or_count_in_rules_mode() {
+    fn the_layer_carries_the_grade_of_each_card() {
         let g = advice(&[(3, Some(Grade::C)), (1, Some(Grade::A)), (2, None)]);
-        let l = super::layer(
-            Lang::En,
-            Some(&stats()),
-            &offer([3, 1, 2], Some(full_hd())),
-            300,
-            true,
-            CardGradeMode::Rules,
-            Some(&g),
-        )
-        .unwrap();
-        assert_eq!(l.mode, CardGradeMode::Rules);
-        let seen: Vec<_> = l
-            .badges
-            .iter()
-            .map(|b| (b.grade, b.tier, b.games, b.dim))
-            .collect();
-        assert_eq!(
-            seen,
-            vec![
-                (Some(Grade::C), None, None, false),
-                (Some(Grade::A), None, None, false),
-                (None, None, None, false),
-            ]
-        );
-        // Stats mode keeps the tiers and the counts and has no grade.
-        let s = super::layer(
-            Lang::En,
-            Some(&stats()),
-            &offer([3, 1, 2], Some(full_hd())),
-            300,
-            true,
-            CardGradeMode::Stats,
-            Some(&g),
-        )
-        .unwrap();
-        assert!(
-            s.badges
-                .iter()
-                .all(|b| b.grade.is_none() && b.tier.is_some() && b.games.is_some())
-        );
+        let l = layer(Lang::En, &offer([3, 1, 2], Some(full_hd())), true, Some(&g)).unwrap();
+        let seen: Vec<_> = l.badges.iter().map(|b| b.grade).collect();
+        assert_eq!(seen, vec![Some(Grade::C), Some(Grade::A), None]);
     }
 
     #[test]
-    fn a_rules_badge_draws_its_letter_and_no_game_count() {
-        let g = advice(&[
-            (1, Some(Grade::S)),
-            (2, Some(Grade::B)),
-            (3, Some(Grade::C)),
-        ]);
-        let l = super::layer(
+    fn a_badge_draws_only_its_letter() {
+        let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             false,
-            CardGradeMode::Rules,
-            Some(&g),
+            Some(&grades()),
         )
         .unwrap();
         // The shadow of a letter is one more text of the same words.
         let mut drawn = texts(&shapes_of(&l));
         drawn.dedup();
         assert_eq!(drawn, vec!["S", "B", "C"], "only the letters: {drawn:?}");
-        // The same offer in Stats mode draws the counts.
-        let s = layer(
-            Lang::En,
-            Some(&stats()),
-            &offer([1, 2, 3], Some(full_hd())),
-            300,
-            false,
-        )
-        .unwrap();
-        assert!(texts(&shapes_of(&s)).len() > 3);
-    }
-
-    #[test]
-    fn the_game_count_has_the_second_label_ink() {
-        let ctx = egui::Context::default();
-        crate::theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-            ..Default::default()
-        };
-        let b = Badge {
-            x: 0.5,
-            y: 0.48,
-            tier: Some(1),
-            games: Some(5000),
-            top: false,
-            dim: false,
-            grade: None,
-        };
-        let mut inks = Vec::new();
-        ctx.run_ui(input, |ui| {
-            let g = badge_text(ui.painter(), Lang::En, &b, 1.0).unwrap();
-            inks = g.job.sections.iter().map(|s| s.format.color).collect();
-        })
-        .drop_without_applying_deltas();
-        assert!(
-            !inks.is_empty() && inks.iter().all(|c| *c == LABEL_2),
-            "the count must not use the white of the tier: {inks:?}"
-        );
     }
 
     #[test]
@@ -806,15 +606,6 @@ mod tests {
         );
     }
 
-    fn st(id: i64, tier: u8, win_rate: f32, games: u32) -> AugStat {
-        AugStat {
-            augment_id: id,
-            win_rate,
-            games,
-            tier,
-        }
-    }
-
     fn offer(ids: [i64; 3], geometry: Option<Geometry>) -> Offer {
         let cards = ids
             .iter()
@@ -833,122 +624,61 @@ mod tests {
         }
     }
 
-    fn stats() -> ChampStats {
-        ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 5, 0.45, 100),
-            ],
-            ..Default::default()
-        }
+    /// Card 1 has the letter S, card 2 a B and card 3 a C.
+    fn grades() -> Coaching {
+        advice(&[
+            (1, Some(Grade::S)),
+            (2, Some(Grade::B)),
+            (3, Some(Grade::C)),
+        ])
     }
 
     #[test]
     fn the_layer_marks_the_top_card_and_keeps_every_position() {
         let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([3, 1, 2], Some(full_hd())),
-            300,
             true,
+            Some(&grades()),
         )
         .unwrap();
         assert_eq!(l.geometry, full_hd());
-        // Screen order, as on the pick card. The card with 100 games is not eligible: only card 1 is on top.
-        let order: Vec<(f32, Option<u8>, bool)> =
-            l.badges.iter().map(|b| (b.x, b.tier, b.top)).collect();
+        // Screen order, as on the pick card. Only the S card is on top.
+        let order: Vec<(f32, Option<Grade>, bool)> =
+            l.badges.iter().map(|b| (b.x, b.grade, b.top)).collect();
         assert_eq!(
             order,
             vec![
-                (0.2, Some(5), false),
-                (0.5, Some(1), true),
-                (0.8, Some(2), false)
+                (0.2, Some(Grade::C), false),
+                (0.5, Some(Grade::S), true),
+                (0.8, Some(Grade::B), false)
             ]
         );
-        // Each badge keeps the title line of its card, and shows its game count.
+        // Each badge keeps the title line of its card.
         assert!(l.badges.iter().all(|b| b.y == 0.48));
-        assert_eq!(
-            l.badges.iter().map(|b| b.games).collect::<Vec<_>>(),
-            vec![Some(100), Some(5000), Some(5000)]
-        );
-        // The card with 100 games is under the minimum: dim.
-        assert!(l.badges[0].dim && !l.badges[1].dim);
-    }
-
-    #[test]
-    fn every_card_of_the_best_tier_is_marked() {
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 1, 0.60, 5000),
-                st(2, 1, 0.58, 5000),
-                st(3, 4, 0.45, 5000),
-            ],
-            ..Default::default()
-        };
-        let l = layer(
-            Lang::En,
-            Some(&cs),
-            &offer([1, 3, 2], Some(full_hd())),
-            300,
-            true,
-        )
-        .unwrap();
-        assert_eq!(
-            l.badges.iter().map(|b| b.top).collect::<Vec<_>>(),
-            vec![true, false, true]
-        );
-        // The same cards as the pick card marks.
-        let top = top_tier(&cs, &offer([1, 3, 2], None).cards, 1, 300);
-        assert_eq!(top.ids, vec![1, 2]);
-        // Equal tiers: nobody is on top.
-        let cs = ChampStats {
-            augments: vec![
-                st(1, 2, 0.60, 5000),
-                st(2, 2, 0.58, 5000),
-                st(3, 2, 0.45, 5000),
-            ],
-            ..Default::default()
-        };
-        let l = layer(
-            Lang::En,
-            Some(&cs),
-            &offer([1, 2, 3], Some(full_hd())),
-            300,
-            true,
-        )
-        .unwrap();
-        assert!(l.badges.iter().all(|b| !b.top));
     }
 
     #[test]
     fn the_green_edge_needs_the_highlight_setting() {
-        // Off (the player turned the setting off): no card is on top. The tiers and the game counts stay.
+        // Off (the player turned the setting off): no card is on top. The letters stay.
         let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             false,
+            Some(&grades()),
         )
         .unwrap();
         assert!(l.badges.iter().all(|b| !b.top));
-        assert!(
-            l.badges
-                .iter()
-                .all(|b| b.tier.is_some() && b.games.is_some())
-        );
         assert_eq!(
-            l.badges.iter().map(|b| b.tier).collect::<Vec<_>>(),
-            vec![Some(1), Some(2), Some(5)]
+            l.badges.iter().map(|b| b.grade).collect::<Vec<_>>(),
+            vec![Some(Grade::S), Some(Grade::B), Some(Grade::C)]
         );
-        // On: the best card is on top.
+        // On: the S card is on top.
         let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             true,
+            Some(&grades()),
         )
         .unwrap();
         assert_eq!(l.badges.iter().filter(|b| b.top).count(), 1);
@@ -956,13 +686,7 @@ mod tests {
 
     #[test]
     fn a_badge_shows_no_win_rate_with_any_setting() {
-        // The badge has no field for a win rate, and its text is the game count only.
-        let ctx = egui::Context::default();
-        crate::theme::setup(&ctx);
-        let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
-            ..Default::default()
-        };
+        // The badge has no field for a win rate, and its text is the letter only.
         for (lang, highlight) in [
             (Lang::En, false),
             (Lang::En, true),
@@ -971,60 +695,37 @@ mod tests {
         ] {
             let l = layer(
                 lang,
-                Some(&stats()),
                 &offer([1, 2, 3], Some(full_hd())),
-                300,
                 highlight,
+                Some(&grades()),
             )
             .unwrap();
-            let mut seen = Vec::new();
-            ctx.run_ui(input.clone(), |ui| {
-                for b in &l.badges {
-                    seen.push(badge_text(ui.painter(), lang, b, 1.0).map(|g| g.text().to_string()));
-                }
-            })
-            .drop_without_applying_deltas();
-            let want: Vec<Option<String>> = l
-                .badges
-                .iter()
-                .map(|b| b.games.map(|g| lang.games(g, &kit::fmt_n(lang, g))))
-                .collect();
-            assert_eq!(seen, want, "{lang:?} {highlight}");
-            assert!(seen.iter().flatten().all(|t| !t.contains('%')), "{seen:?}");
+            let mut seen = texts(&shapes_of(&l));
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen, ["B", "C", "S"], "{lang:?} {highlight}");
         }
     }
 
     #[test]
-    fn a_card_without_stats_gets_a_question_mark_and_no_edge() {
-        // The champion has no stats at all: nobody is on top, cards keep their screen order.
-        let l = layer(
-            Lang::En,
-            None,
-            &offer([7, 8, 9], Some(full_hd())),
-            300,
-            true,
-        )
-        .unwrap();
+    fn a_card_without_a_letter_gets_no_edge() {
+        // No coaching at all: nobody is on top, cards keep their screen order.
+        let l = layer(Lang::En, &offer([7, 8, 9], Some(full_hd())), true, None).unwrap();
         assert_eq!(
             l.badges.iter().map(|b| b.x).collect::<Vec<_>>(),
             vec![0.2, 0.5, 0.8]
         );
-        assert!(
-            l.badges
-                .iter()
-                .all(|b| b.tier.is_none() && b.games.is_none() && !b.top)
-        );
+        assert!(l.badges.iter().all(|b| b.grade.is_none() && !b.top));
         // One unknown card among known ones keeps its place and gets no edge.
         let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([99, 2, 1], Some(full_hd())),
-            300,
             true,
+            Some(&grades()),
         )
         .unwrap();
         assert_eq!(
-            l.badges.first().map(|b| (b.tier, b.top)),
+            l.badges.first().map(|b| (b.grade, b.top)),
             Some((None, false))
         );
         assert_eq!(
@@ -1035,16 +736,7 @@ mod tests {
 
     #[test]
     fn without_the_game_window_there_are_no_badges() {
-        assert!(
-            layer(
-                Lang::En,
-                Some(&stats()),
-                &offer([1, 2, 3], None),
-                300,
-                false
-            )
-            .is_none()
-        );
+        assert!(layer(Lang::En, &offer([1, 2, 3], None), false, Some(&grades()),).is_none());
     }
 
     #[test]
@@ -1052,18 +744,16 @@ mod tests {
         // A new language is a new layer, so the badge window draws again.
         let en = layer(
             Lang::En,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             false,
+            Some(&grades()),
         )
         .unwrap();
         let tr = layer(
             Lang::Tr,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             false,
+            Some(&grades()),
         )
         .unwrap();
         assert_eq!((en.lang, tr.lang), (Lang::En, Lang::Tr));
@@ -1077,10 +767,9 @@ mod tests {
         for (lang, highlight) in [(Lang::En, false), (Lang::Tr, true), (Lang::En, true)] {
             let l = layer(
                 lang,
-                Some(&stats()),
                 &offer([1, 2, 3], Some(full_hd())),
-                300,
                 highlight,
+                Some(&grades()),
             )
             .unwrap();
             let ctx = egui::Context::default();
@@ -1093,7 +782,7 @@ mod tests {
             let out = ctx.run_ui(input, |ui| {
                 paint(ui.painter(), ui.max_rect(), &l, (0, 0), 1.0)
             });
-            // Each badge paints a shadow, a body, an edge, a tier badge, and its numbers.
+            // Each badge paints a shadow, a body, an edge, and its letter badge.
             assert!(out.shapes.len() >= 20, "{lang:?}: {}", out.shapes.len());
             out.drop_without_applying_deltas();
         }
@@ -1129,10 +818,9 @@ mod tests {
     fn every_badge_sits_on_an_opaque_plate_with_a_light_outline() {
         let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             false,
+            Some(&grades()),
         )
         .unwrap();
         let shapes = shapes_of(&l);
@@ -1141,78 +829,23 @@ mod tests {
         let plates: Vec<_> = all.iter().filter(|r| r.fill == PLATE).collect();
         assert_eq!(plates.len(), 3);
         assert!(plates.iter().all(|r| r.fill.a() == 255));
-        // Each pill with enough games has a solid outline of white at 150 of 255 (before: 50).
+        // Each pill has a solid outline of white at 150 of 255 (before: 50).
         let edges = all
             .iter()
             .filter(|r| {
                 r.stroke.color == Color32::from_white_alpha(PLATE_EDGE_A) && r.stroke.width >= 1.25
             })
             .count();
-        assert_eq!(edges, 2, "two pills have enough games, the third is dashed");
-    }
-
-    #[test]
-    fn few_games_show_a_dashed_outline_and_not_a_faded_badge() {
-        let enough = Layer {
-            badges: vec![Badge {
-                x: 0.5,
-                y: 0.48,
-                tier: Some(1),
-                games: Some(5000),
-                top: false,
-                dim: false,
-                grade: None,
-            }],
-            ..layer(
-                Lang::En,
-                Some(&stats()),
-                &offer([1, 2, 3], Some(full_hd())),
-                300,
-                false,
-            )
-            .unwrap()
-        };
-        let few = Layer {
-            badges: vec![Badge {
-                dim: true,
-                games: Some(100),
-                ..enough.badges[0]
-            }],
-            ..enough.clone()
-        };
-        let (a, b) = (shapes_of(&enough), shapes_of(&few));
-        // The solid outline is one shape. The dashed one is many line pieces.
-        assert!(b.len() > a.len() + 15, "{} against {}", b.len(), a.len());
-        let dashes = b
-            .iter()
-            .filter(|c| {
-                matches!(
-                    c.shape,
-                    egui::Shape::LineSegment { .. } | egui::Shape::Path(_)
-                )
-            })
-            .count();
-        assert!(dashes > 15, "{dashes}");
-        // No fading: both badges use the same plate and the same tier color.
-        let fills = |s: &[egui::epaint::ClippedShape]| {
-            rects(s)
-                .iter()
-                .map(|r| r.fill)
-                .filter(|c| *c != Color32::TRANSPARENT)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(fills(&a), fills(&b));
-        assert_eq!(kit::tier_ink(Some(1)), crate::theme::TIER_S);
+        assert_eq!(edges, 3);
     }
 
     #[test]
     fn the_top_card_keeps_its_solid_green_edge_and_a_stronger_glow() {
         let l = layer(
             Lang::En,
-            Some(&stats()),
             &offer([1, 2, 3], Some(full_hd())),
-            300,
             true,
+            Some(&grades()),
         )
         .unwrap();
         let shapes = shapes_of(&l);

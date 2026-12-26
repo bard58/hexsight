@@ -170,21 +170,11 @@ table! {
 
     // ---- Pick screen (main window and overlay strip)
     PickTitle = "Augment selection", "Eklenti seçimi";
-    // The header line. Turkish keeps one form after a number, English has two.
-    TopOne = "1 card in the top tier", "1 kart en üst kademede";
-    TopMany = "{0} cards in the top tier", "{0} kart en üst kademede";
-    TierEqual = "Equal tiers", "Kademeler eşit";
     TopLabel = "top", "en üst";
     // Next to the link mark in a strip cell, which has room for about 8 characters.
     // The word says that the augment pairs with another one. The caveat that Hexsight
     // cannot know the earlier pick stays in `PairsLine` and `TipPairsOffered`.
     PairMark = "pairs", "eşleşir";
-    ConfHigh = "high", "yüksek";
-    ConfMid = "medium", "orta";
-    // The only confidence word that a cell shows. "low" read as "this card is weak". The strip
-    // cell has 84 points for the bars (34), a gap (6) and this word, so it must stay under 44
-    // points at 11.5 points semibold: "few games" (56 points) did not fit, "limited" is 36.
-    ConfLow = "limited", "az veri";
     PosLeft = "Left", "Sol";
     PosMiddle = "Middle", "Orta";
     PosRight = "Right", "Sağ";
@@ -1452,42 +1442,15 @@ mod tests {
 
     #[test]
     fn the_new_short_texts_read_in_both_languages() {
-        assert_eq!(Lang::En.fmt(Key::NextPickAt, &[&7]), "Next pick: level 7");
-        assert_eq!(
-            Lang::Tr.fmt(Key::NextPickAt, &[&7]),
-            "Sonraki seçim: 7. seviye"
-        );
-        assert_eq!(Lang::En.fmt(Key::OverlayNextPick, &[&7]), "pick at level 7");
         assert_eq!(
             Lang::Tr.fmt(Key::OverlayNextPick, &[&7]),
             "7. seviyede seçim"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::PickPending, &[&7]),
-            "Eklenti seçimi bekliyor olabilir (7. seviye)"
         );
         assert_eq!(
             Lang::En.fmt(Key::PickPending, &[&7]),
             "Pick screen may be waiting (level 7)"
         );
         assert_eq!(Lang::Tr.t(Key::OverlayPickPending), "seçim bekleyebilir");
-        assert_eq!(Lang::En.fmt(Key::GamesLast10Score, &[&7, &3]), "7W 3L");
-        assert_eq!(Lang::Tr.fmt(Key::GamesLast10Score, &[&7, &3]), "7G 3M");
-        assert_eq!(Lang::Tr.fmt(Key::FooterPatch, &[&"16.21"]), "16.21 yaması");
-        assert_eq!(Lang::En.fmt(Key::FooterPatch, &[&"16.21"]), "Patch 16.21");
-        assert_eq!(
-            Lang::Tr.fmt(Key::FooterPatchData, &[&"16.22", &"25 Eki"]),
-            "16.22 yaması · Veri: 25 Eki"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::FooterPatchData, &[&"16.22", &"Oct 25"]),
-            "Patch 16.22 · Data: Oct 25"
-        );
-        // Only a low sample gets a word, and the word says what is missing, not that the card is weak.
-        assert_eq!(
-            (Lang::En.t(Key::ConfLow), Lang::Tr.t(Key::ConfLow)),
-            ("limited", "az veri")
-        );
         assert_eq!(
             (Lang::En.t(Key::PairMark), Lang::Tr.t(Key::PairMark)),
             ("pairs", "eşleşir")

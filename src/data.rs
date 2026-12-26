@@ -537,8 +537,8 @@ fn no_stats(why: cache::Fail, listed: bool) -> NoStats {
 }
 
 fn kit_aug(a: &Value) -> Option<AugStat> {
+    a["id"].as_i64()?;
     Some(AugStat {
-        augment_id: a["id"].as_i64()?,
         win_rate: f(&a["winRate"]),
         games: u(&a["sampleCount"]),
         tier: tier_index(a["tier"].as_str().unwrap_or("")),
@@ -759,13 +759,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
     let augs = &d["augments"];
     let mut out = ChampStats {
         augments: arr(&augs["all"]).filter_map(kit_aug).collect(),
-        stages: (1..=4)
-            .map(|s| {
-                arr(&augs["stages"][s.to_string()])
-                    .filter_map(kit_aug)
-                    .collect()
-            })
-            .collect(),
         combos: arr(&d["augmentCombinations"])
             .take(20)
             .map(|c| Combo {
@@ -786,9 +779,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
     let key = |a: &AugStat| (a.games < 300, a.tier);
     out.augments
         .sort_by(|a, b| key(a).cmp(&key(b)).then(b.win_rate.total_cmp(&a.win_rate)));
-    for s in &mut out.stages {
-        s.sort_by(|a, b| key(a).cmp(&key(b)).then(b.win_rate.total_cmp(&a.win_rate)));
-    }
     let skills = kit_skills(&d["skills"]);
     // The three most played styles. In a style, the most played profile with enough games
     // gives the core, and its most played route gives the buying order.
@@ -866,14 +856,12 @@ pub fn kit_champion(d: &Value) -> ChampStats {
 pub(crate) fn hex_champion(table: &Value, row: ChampRow) -> Option<ChampStats> {
     let mut augments = Vec::new();
     for (k, v) in table.as_object()? {
-        let Ok(id) = k.parse::<i64>() else { continue };
         let games = u(&v["games"]);
-        if games == 0 {
+        if k.parse::<i64>().is_err() || games == 0 {
             continue;
         }
         let wins = f(&v["wins"]);
         augments.push(AugStat {
-            augment_id: id,
             win_rate: f(&v["win_rate"]),
             games,
             tier: tier_from_delta((shrunk(wins, games, row.win_rate) - row.win_rate) * 100.0),
@@ -978,11 +966,9 @@ mod tests {
         )
         .unwrap();
         let c = kit_champion(&d);
-        let order: Vec<i64> = c.augments.iter().map(|a| a.augment_id).collect();
+        let order: Vec<u32> = c.augments.iter().map(|a| a.games).collect();
         // Tiny sample (id 3) goes last even with tier S.
-        assert_eq!(order, vec![1, 2, 3]);
-        assert_eq!(c.stages.len(), 4);
-        assert_eq!(c.stages[0].len(), 1);
+        assert_eq!(order, vec![400, 500, 10]);
         assert_eq!(c.builds[0].items, vec![7, 8]);
         assert_eq!(c.builds[0].starters, vec![1038]);
         assert_eq!(c.builds[0].name, "on hit");
@@ -1475,12 +1461,8 @@ mod tests {
         assert_eq!(st.champion(&agent, 60074).err(), Some(NoStats::Missing));
         let heimer = st.champion(&agent, 74).unwrap();
         assert_eq!(
-            heimer
-                .augments
-                .iter()
-                .map(|a| a.augment_id)
-                .collect::<Vec<_>>(),
-            vec![3036]
+            heimer.augments.iter().map(|a| a.games).collect::<Vec<_>>(),
+            vec![500]
         );
     }
 
@@ -1572,17 +1554,12 @@ mod tests {
         ) else {
             panic!("set HEXSIGHT_SUMMARY_COPY and HEXSIGHT_DETAILS_COPY");
         };
-        // The details file parses as the app parses it, with the three cards of the game.
+        // The details file has the three cards of the game.
         let d: Value = serde_json::from_slice(&std::fs::read(details).unwrap()).unwrap();
-        let cs = kit_champion(&d);
         for id in [3036, 1322, 3078] {
-            assert!(cs.get(id).is_some(), "{id} in augments.all");
             assert!(
-                cs.stages[0]
-                    .iter()
-                    .chain(&cs.stages[1])
-                    .any(|a| a.augment_id == id),
-                "{id} in stage 1 or 2"
+                arr(&d["augments"]["all"]).any(|a| a["id"] == id),
+                "{id} in augments.all"
             );
         }
         // The summary has two champions with the shown name "Heimerdinger".

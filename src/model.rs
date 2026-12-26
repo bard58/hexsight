@@ -61,7 +61,6 @@ pub struct Item {
 
 #[derive(Clone, Debug, Default)]
 pub struct AugStat {
-    pub augment_id: i64,
     pub win_rate: f32,
     pub games: u32,
     /// Index into TIER_NAMES. 0 = S+, higher is worse.
@@ -216,8 +215,6 @@ impl AugLink {
 #[derive(Clone, Debug, Default)]
 pub struct ChampStats {
     pub augments: Vec<AugStat>,
-    /// Ranking per pick screen (1st to 4th). Empty when the source has none.
-    pub stages: Vec<Vec<AugStat>>,
     pub combos: Vec<Combo>,
     pub builds: Vec<Build>,
     /// Summoner spell pairs. Empty when the source has none.
@@ -234,12 +231,6 @@ pub struct ChampStats {
     pub paths: Vec<Path>,
     /// The games of each style, indexed like `builds`.
     pub style_games: Vec<u32>,
-}
-
-impl ChampStats {
-    pub fn get(&self, augment_id: i64) -> Option<&AugStat> {
-        self.augments.iter().find(|a| a.augment_id == augment_id)
-    }
 }
 
 /// Champion row of the stats index: win rate, games and tier.

@@ -39,7 +39,7 @@ use threat::Rules;
 
 // ---------------------------------------------------------------------------
 // The constants. All of them are first values: a placeholder, to tune on real
-// games (as `CONF_HIGH` in app.rs). The tests pin the behavior, and the exact
+// games. The tests pin the behavior, and the exact
 // numbers only where a test says so.
 
 /// Score of the first core item. Each next core item has `CORE_STEP` less.
