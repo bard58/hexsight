@@ -480,8 +480,8 @@ table! {
     // {0} is the path of the old exe, which the update could not put back.
     UpdateFailRollback = "the old file is saved as {0}. Rename it back", "eski dosya şu adla kaldı: {0}. Adını geri değiştir";
     SetUpdateCheck = "Check for new versions", "Yeni sürüm var mı diye bak";
-    SetUpdateCheckNote = "At most once a day, Hexsight asks GitHub for the latest version number and sends nothing else. Update now downloads that version.",
-        "Hexsight en fazla günde bir kez GitHub’dan son sürüm numarasını sorar, başka bir şey göndermez. Şimdi güncelle o sürümü indirir.";
+    SetUpdateCheckNote = "Once a day, or sooner after a failure, Hexsight asks GitHub only for the latest version number. Update now downloads that version.",
+        "Hexsight günde bir kez, yanıt alamazsa daha sık, GitHub’a yalnızca son sürüm numarasını sorar. Şimdi güncelle onu indirir.";
     SendFeedback = "Send feedback", "Geri bildirim";
     SendFeedbackNote = "Opens a new GitHub page. Your Hexsight version, Windows version and main settings fill in the text. It holds no Riot ID and no file paths.",
         "GitHub’da yeni bir sayfa açar. Hexsight sürümün, Windows sürümün ve ana ayarların metne yazılır. Riot kimliğin ve dosya yolların yazılmaz.";
@@ -633,6 +633,7 @@ table! {
     OwnAllOnce = "You took it once before", "Daha önce bir kez aldın";
     OwnAll = "You took it {0} times before · {1} wins", "Daha önce {0} kez aldın · {1} galibiyet";
     SetOwnCounts = "Show my past picks on the cards", "Kartlarda önceki seçimlerimi göster";
+    SetVerdictLine = "Show a one-line card summary", "Kartların kısa özetini göster";
 
     // ---- Augment rarity and kind (M1).
     RaritySilver = "Silver", "Gümüş";
@@ -733,14 +734,15 @@ table! {
     CoachGeneral = "Works on any champion", "Her şampiyona yarar";
     CoachEcon = "Gives gold and item value", "Altın ve eşya değeri verir";
     CoachHard = "Its condition is hard to meet", "Koşulunu zor sağlarsın";
-    // ---- Card coach: one verdict line for the whole pick screen.
-    VerdictClear = "Take {0}: clear best", "{0} açık ara en iyisi";
-    VerdictClearAt = "Take the {0} card: clear best", "Açık ara en iyisi {0} kart";
+    // ---- Card coach: one verdict line for the whole pick screen. It describes the cards and gives
+    // no command: the player decides.
+    VerdictClear = "{0}: clear best", "{0} açık ara en iyisi";
+    VerdictClearAt = "Clear best: the {0} card", "Açık ara en iyisi {0} kart";
     VerdictClearShort = "One card is the clear best", "Bir kart açık ara önde";
     // One good card and weak others. No text says that a reroll is left or how likely it helps.
-    VerdictKeep = "Keep {0}, reroll the others", "{0} kalsın, gerisini yenile";
-    VerdictKeepAt = "Keep the {0} card, reroll the others", "Yalnız {0} kalsın, gerisini yenile";
-    VerdictKeepShort = "Keep the good card, reroll the others", "İyi kart kalsın, gerisini yenile";
+    VerdictKeep = "{0}: the only good card", "Tek iyi kart: {0}";
+    VerdictKeepAt = "Only the {0} card is good", "Yalnız {0} kart iyi";
+    VerdictKeepShort = "One good card, the others are weak", "Bir kart iyi, gerisi zayıf";
     VerdictClose = "{0} or {1}: close call", "{0} ile {1} başa baş";
     VerdictCloseAt = "Close call: {0} or {1} card", "Ya {0} ya {1}, başa baş";
     VerdictCloseShort = "The top two are a close call", "İlk iki kart başa baş";
@@ -1069,6 +1071,34 @@ mod tests {
             }
         }
         assert!(n > 80, "{n} coach texts");
+    }
+
+    #[test]
+    fn no_verdict_text_gives_a_command() {
+        let commands = [
+            "take",
+            "keep",
+            "pick",
+            "choose",
+            "reroll the",
+            "al ",
+            "seç",
+            "tut",
+            "kalsın",
+            "yenile ",
+        ];
+        for key in KEYS
+            .iter()
+            .filter(|k| format!("{k:?}").starts_with("Verdict"))
+        {
+            for lang in [Lang::En, Lang::Tr] {
+                // The space at the end finds a last word too.
+                let text = format!("{} ", lang.t(*key).to_lowercase());
+                for word in commands {
+                    assert!(!text.contains(word), "{key:?} {lang:?}: {text}");
+                }
+            }
+        }
     }
 
     #[test]

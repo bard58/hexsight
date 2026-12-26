@@ -21,6 +21,7 @@ use crate::model::is_mayhem;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The file keeps this many games. The oldest games go first.
@@ -438,26 +439,30 @@ pub fn merge(list: &mut Vec<Game>, new: impl IntoIterator<Item = Game>) -> usize
     added
 }
 
-/// The games of the file. `None` when the file does not exist, so the first
-/// import can run. A file that does not parse moves to `history.bad.json`
-/// first, so the import never overwrites it.
-pub fn load(path: &Path) -> Option<Vec<Game>> {
-    let bytes = std::fs::read(path).ok()?;
+/// The games of the file. `Ok(None)` when no file is there, so the first import can run. A file
+/// that does not parse moves to `history.bad.json` first and counts as no file. An error means
+/// that the old games are still in the file (another program holds it, or it could not move):
+/// then nothing may write over it.
+pub fn load(path: &Path) -> Result<Option<Vec<Game>>, String> {
+    let bytes = match std::fs::read(path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
     match serde_json::from_slice::<FileData>(&bytes) {
         Ok(f) => {
             let mut games = Vec::new();
             merge(&mut games, f.games);
-            Some(games)
+            Ok(Some(games))
         }
-        Err(_) => {
-            let _ = std::fs::rename(path, path.with_extension("bad.json"));
-            None
-        }
+        Err(_) => std::fs::rename(path, path.with_extension("bad.json"))
+            .map(|()| None)
+            .map_err(|e| e.to_string()),
     }
 }
 
 /// Write the games through a temp file, then rename it over the file. A cut
-/// write never leaves a broken file.
+/// write never leaves a broken file: the bytes are on the disk before the rename.
 pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
     let mut text = String::from("{\"version\":1,\"games\":[\n");
     for (i, g) in games.iter().enumerate() {
@@ -468,7 +473,11 @@ pub fn save(path: &Path, games: &[Game]) -> Result<(), String> {
     }
     text.push_str("\n]}\n");
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, text)
+    std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(text.as_bytes())?;
+            f.sync_all()
+        })
         .and_then(|()| std::fs::rename(&tmp, path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
@@ -780,20 +789,20 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.json");
         // No file: the first import can run.
-        assert!(load(&path).is_none());
+        assert_eq!(load(&path), Ok(None));
         let games = vec![
             rec(2, "2026-10-02T10:00:00Z", 89, &[3, 4], true),
             rec(1, "2026-10-01T10:00:00Z", 157, &[], false),
         ];
         save(&path, &games).unwrap();
-        assert_eq!(load(&path), Some(games));
+        assert_eq!(load(&path), Ok(Some(games)));
         // One game is one line, and no temp file stays.
         let text = std::fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 4);
         assert!(!path.with_extension("tmp").exists());
         // An empty list is a file too, so the import runs only once.
         save(&path, &[]).unwrap();
-        assert_eq!(load(&path), Some(Vec::new()));
+        assert_eq!(load(&path), Ok(Some(Vec::new())));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -919,12 +928,45 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("history.json");
         std::fs::write(&path, "{ not json").unwrap();
-        assert!(load(&path).is_none());
+        assert_eq!(load(&path), Ok(None));
         assert!(!path.exists());
         assert_eq!(
             std::fs::read_to_string(dir.join("history.bad.json")).unwrap(),
             "{ not json"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_or_moved_is_an_error_and_stays() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "hexsight-test-history-locked-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("history.json");
+        let hold = |share: u32| {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(share)
+                .open(&path)
+                .unwrap()
+        };
+        let games = vec![rec(1, "2026-10-01T10:00:00Z", 157, &[], false)];
+        save(&path, &games).unwrap();
+        // Another program holds the file.
+        let lock = hold(0);
+        assert!(load(&path).is_err());
+        drop(lock);
+        assert_eq!(load(&path), Ok(Some(games)));
+        // A broken file that can be read but not moved: it is not a missing file.
+        std::fs::write(&path, "{ not json").unwrap();
+        let lock = hold(1);
+        assert!(load(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{ not json");
+        drop(lock);
+        assert_eq!(load(&path), Ok(None));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -983,7 +1025,9 @@ mod tests {
             serde_json::from_slice(&std::fs::read(dir.join(name)).unwrap()).unwrap()
         };
         let puuid = read("summoner.json")["puuid"].as_str().unwrap().to_string();
-        let mut games = load(&dir.join("history.json")).expect("history.json copy");
+        let mut games = load(&dir.join("history.json"))
+            .unwrap()
+            .expect("history.json copy");
         let known: HashSet<i64> = games.iter().map(|g| g.id).collect();
         let mut parsed = Vec::new();
         for entry in std::fs::read_dir(&dir).unwrap().flatten() {

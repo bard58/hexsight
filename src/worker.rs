@@ -420,6 +420,9 @@ pub struct Shared {
     /// `history.json` exists, or the first import ran. A sync that finds no new
     /// game then does not write the file again.
     pub history_ready: bool,
+    /// `history.json` is there, but it could not be read. `history` then holds only the games of
+    /// this run, and nothing writes the file until a read works (`reread_history`).
+    pub history_unread: bool,
     /// The history thread reads the match list now (or waits to try again).
     /// My games says "Reading your last 20 gamesâ€¦" while this is true and the list is empty.
     pub importing: bool,
@@ -661,15 +664,14 @@ pub struct Keys {
 }
 
 pub fn start(ctx: egui::Context, keys: Keys, scan_always: bool, last_locale: String) -> Handles {
-    let saved = history::load(&history::path());
-    let history_ready = saved.is_some();
     let shared = Arc::new(Mutex::new(Shared {
         scan_always,
         keys,
-        history: Arc::new(saved.unwrap_or_default()),
-        history_ready,
+        history_unread: true,
         ..Default::default()
     }));
+    // A file that another program holds now is read again by the history thread.
+    let _ = reread_history(&history::path(), &shared);
     let (cmd_tx, cmd_rx) = channel();
     let (hist_tx, hist_rx) = channel();
     let (icon_tx, icon_rx) = channel();
@@ -709,7 +711,10 @@ pub fn start(ctx: egui::Context, keys: Keys, scan_always: bool, last_locale: Str
     let (s, c) = (shared.clone(), ctx.clone());
     spawn("key", Box::new(move || key_loop(s, c)));
     let (s, c) = (shared.clone(), ctx.clone());
-    spawn("history", Box::new(move || history_loop(s, c, hist_rx)));
+    spawn(
+        "history",
+        Box::new(move || history_loop(s, c, hist_rx, &history::path())),
+    );
     // One short look at the OCR engine, for the first-run checklist. The thread ends at once.
     let (s, c) = (shared.clone(), ctx);
     spawn(
@@ -819,8 +824,9 @@ fn data_loop(
     let mut loaded_loc: Option<String> = None;
     let mut static_retry = Instant::now();
     let mut next_stats = Instant::now();
-    // The next update request. One per day, and none while the setting is off.
+    // The next update request. One per day, sooner after a failure, and none while the setting is off.
     let mut next_update = Instant::now();
+    let mut update_failures = 0;
     let mut refresh = Refresh::default();
     let mut first = true;
     let mut warmed: HashSet<String> = HashSet::new();
@@ -902,16 +908,16 @@ fn data_loop(
             && update::repo_ready(update::REPO)
             && shared.lock().unwrap().update_check
         {
-            next_update = now + update::CHECK_EVERY;
             // A plain GET of the public release data. Nothing else leaves the PC. The cache file also keeps a restart from asking again within the day.
-            let release = cache::get_json(
+            let release = cache::get_answer(
                 &web,
                 &update::api_url(update::REPO),
                 update::check_cache_age(),
-                false,
+                update::is_release,
             );
             // A failed request is no answer: it must not clear a known update.
             let answer = update::check_answer(release.as_ref(), &update::current_version());
+            next_update = Instant::now() + update::next_check(&answer, &mut update_failures);
             let writable =
                 !matches!(answer, update::CheckAnswer::Newer(_)) || exe_folder_writable();
             store_found_update(&shared, answer, writable);
@@ -2428,6 +2434,9 @@ fn icon_loop(
     }
 }
 
+/// How long the history thread waits before it reads a `history.json` again that it could not read.
+const HISTORY_REREAD: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 15_000 });
+
 /// One job of the history thread and the time of its next try.
 struct Todo {
     job: HistoryJob,
@@ -2438,12 +2447,20 @@ struct Todo {
 /// Saves the games of the player. It waits for a job without any work. A job
 /// that cannot finish yet (the game is not in the match history, or the client
 /// is not signed in) tries again later. It has its own client connection, so
-/// the poll thread never waits for it.
-fn history_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<HistoryJob>) {
+/// the poll thread never waits for it. While `history.json` (`path`) could not be read, it also
+/// reads the file again every `HISTORY_REREAD`.
+fn history_loop(
+    shared: Arc<Mutex<Shared>>,
+    ctx: egui::Context,
+    rx: Receiver<HistoryJob>,
+    path: &Path,
+) {
     let mut lcu = Lcu::new();
     let mut todo: Vec<Todo> = Vec::new();
     loop {
-        let next = todo.iter().map(|t| t.due).min();
+        let unread = shared.lock().unwrap().history_unread;
+        let reread = unread.then(|| Instant::now() + HISTORY_REREAD);
+        let next = todo.iter().map(|t| t.due).chain(reread).min();
         let job = match next {
             None => match rx.recv() {
                 Ok(job) => Some(job),
@@ -2471,6 +2488,13 @@ fn history_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<His
             });
             continue;
         }
+        // The games of this run go into the file as soon as it can be read.
+        if unread && let Ok(more) = reread_history(path, &shared) {
+            if more {
+                save_games(path, &shared, &ctx, Vec::new(), None);
+            }
+            ctx.request_repaint();
+        }
         let now = Instant::now();
         let mut i = 0;
         while i < todo.len() {
@@ -2478,7 +2502,7 @@ fn history_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<His
                 i += 1;
                 continue;
             }
-            let done = history_try(&mut lcu, &todo[i].job, &shared, &ctx);
+            let done = history_try(&mut lcu, &todo[i].job, path, &shared, &ctx);
             let t = &mut todo[i];
             t.tries += 1;
             let (limit, pause) = match t.job {
@@ -2506,6 +2530,7 @@ fn history_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<His
 fn history_try(
     lcu: &mut Lcu,
     job: &HistoryJob,
+    path: &Path,
     shared: &Mutex<Shared>,
     ctx: &egui::Context,
 ) -> bool {
@@ -2525,7 +2550,7 @@ fn history_try(
             }
             match history::parse_game(&game, &puuid) {
                 Some(g) if is_mayhem(g.queue) => {
-                    save_games(shared, ctx, vec![g], Some(Key::GameSaved));
+                    save_games(path, shared, ctx, vec![g], Some(Key::GameSaved));
                     true
                 }
                 // Another queue: nothing to save.
@@ -2561,30 +2586,70 @@ fn history_try(
                 games.extend(history::parse_game(src, &puuid));
             }
             // An empty list is saved too, so the file exists after the first sync.
-            save_games(shared, ctx, games, None);
+            save_games(path, shared, ctx, games, None);
             true
         }
     }
 }
 
-/// Add games to the list in memory and in `history.json`, then wake the window.
+/// Read `history.json` when it could not be read before, and put the games of this run on top.
+/// `Ok(true)`: this run has games that the file lacks. An error leaves all as it is.
+fn reread_history(path: &Path, shared: &Mutex<Shared>) -> Result<bool, String> {
+    if !shared.lock().unwrap().history_unread {
+        return Ok(false);
+    }
+    let saved = history::load(path)?;
+    let ready = saved.is_some();
+    let mut list = saved.unwrap_or_default();
+    let mut s = shared.lock().unwrap();
+    let added = history::merge(&mut list, s.history.iter().cloned());
+    s.history = Arc::new(list);
+    s.history_gen += 1;
+    s.history_unread = false;
+    // Without a file, and with games that the file lacks, the next save writes.
+    s.history_ready = ready && added == 0;
+    Ok(added > 0)
+}
+
+/// Add games to the list in memory and in `history.json`, then wake the window. While the file
+/// cannot be read, the games stay in memory: a write would lose the games of the file.
 /// `toast` is a short message for the window.
-fn save_games(shared: &Mutex<Shared>, ctx: &egui::Context, new: Vec<Game>, toast: Option<Key>) {
+fn save_games(
+    path: &Path,
+    shared: &Mutex<Shared>,
+    ctx: &egui::Context,
+    new: Vec<Game>,
+    toast: Option<Key>,
+) {
+    let unread = reread_history(path, shared).err();
     let (mut list, ready) = {
         let s = shared.lock().unwrap();
         (s.history.as_ref().clone(), s.history_ready)
     };
     let added = history::merge(&mut list, new);
+    if let Some(e) = unread {
+        if added > 0 {
+            let mut s = shared.lock().unwrap();
+            s.history = Arc::new(list);
+            s.history_gen += 1;
+            let lang = s.lang;
+            s.say(lang.fmt(Key::GamesSaveFailed, &[&e]));
+            drop(s);
+            ctx.request_repaint();
+        }
+        return;
+    }
     // A sync that finds nothing new leaves the file as it is.
     if added == 0 && ready {
         return;
     }
     // The file write runs without the lock.
-    let saved = history::save(&history::path(), &list);
+    let saved = history::save(path, &list);
     let mut s = shared.lock().unwrap();
     s.history = Arc::new(list);
     s.history_gen += 1;
-    s.history_ready = true;
+    // A failed write leaves the games in memory only, so the next save writes also without a new game.
+    s.history_ready = saved.is_ok();
     let lang = s.lang;
     match (saved, toast) {
         (Ok(()), Some(t)) if added > 0 => s.say(lang.t(t).to_string()),
@@ -5219,6 +5284,133 @@ WindowMode=2
         let shared = update_shared(Phase::Idle);
         shared.lock().unwrap().update_check = false;
         assert_eq!(update_guard(&shared), Err(update::UpdateError::Disabled));
+    }
+
+    /// A saved game with this id. A larger id is a newer game.
+    fn saved_game(id: i64) -> history::Game {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "date": format!("2026-10-{id:02}T10:00:00Z"), "queue": 2400, "champion": 1,
+            "augments": [], "win": true, "kills": 1, "deaths": 2, "assists": 3,
+        }))
+        .unwrap()
+    }
+
+    /// A new folder with the path of its `history.json`.
+    fn history_file(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("hexsight-test-unread-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("history.json")
+    }
+
+    /// Open the file so that no other handle can read it.
+    fn hold(path: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+            .unwrap()
+    }
+
+    fn ids(games: &[history::Game]) -> Vec<i64> {
+        games.iter().map(|g| g.id).collect()
+    }
+
+    /// The shared data as `start` makes it, after its first read of the file.
+    fn started(path: &Path) -> Arc<Mutex<Shared>> {
+        let shared = Arc::new(Mutex::new(Shared {
+            history_unread: true,
+            ..Default::default()
+        }));
+        let _ = reread_history(path, &shared);
+        shared
+    }
+
+    #[test]
+    fn a_locked_history_file_is_never_overwritten_and_gets_the_new_games_later() {
+        let path = history_file("locked");
+        let ctx = egui::Context::default();
+        history::save(&path, &[saved_game(2), saved_game(1)]).unwrap();
+        let before = std::fs::read(&path).unwrap();
+        let lock = hold(&path);
+        let shared = started(&path);
+        // A game ends and a sync finds nothing: the game is in memory, and no file is written.
+        save_games(
+            &path,
+            &shared,
+            &ctx,
+            vec![saved_game(3)],
+            Some(Key::GameSaved),
+        );
+        save_games(&path, &shared, &ctx, Vec::new(), None);
+        assert_eq!(ids(&shared.lock().unwrap().history), [3]);
+        assert!(shared.lock().unwrap().history_unread);
+        assert!(!path.with_extension("tmp").exists());
+        drop(lock);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // The next game reads the file first, so all games are in it.
+        save_games(&path, &shared, &ctx, vec![saved_game(4)], None);
+        assert_eq!(ids(&shared.lock().unwrap().history), [4, 3, 2, 1]);
+        assert_eq!(ids(&history::load(&path).unwrap().unwrap()), [4, 3, 2, 1]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_history_thread_reads_a_locked_file_again_without_a_new_game() {
+        let path = history_file("again");
+        history::save(&path, &[saved_game(1)]).unwrap();
+        let lock = hold(&path);
+        let shared = started(&path);
+        save_games(
+            &path,
+            &shared,
+            &egui::Context::default(),
+            vec![saved_game(2)],
+            None,
+        );
+        let (tx, rx) = channel();
+        let (s, p) = (shared.clone(), path.clone());
+        let thread = std::thread::spawn(move || history_loop(s, egui::Context::default(), rx, &p));
+        std::thread::sleep(HISTORY_REREAD * 4);
+        assert!(shared.lock().unwrap().history_unread);
+        drop(lock);
+        let end = Instant::now() + Duration::from_secs(10);
+        while shared.lock().unwrap().history_unread && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The thread ends when no job can come any more, and its write is done then.
+        drop(tx);
+        thread.join().unwrap();
+        assert_eq!(ids(&shared.lock().unwrap().history), [2, 1]);
+        assert_eq!(ids(&history::load(&path).unwrap().unwrap()), [2, 1]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_missing_and_a_broken_history_file_start_a_new_one() {
+        let ctx = egui::Context::default();
+        for broken in [false, true] {
+            let path = history_file(if broken { "broken" } else { "missing" });
+            if broken {
+                std::fs::write(&path, "{ not json").unwrap();
+            }
+            let shared = started(&path);
+            {
+                let s = shared.lock().unwrap();
+                assert!(!s.history_unread && !s.history_ready && s.history.is_empty());
+            }
+            // The first sync writes the file, also with no game.
+            save_games(&path, &shared, &ctx, Vec::new(), None);
+            assert_eq!(history::load(&path), Ok(Some(Vec::new())));
+            save_games(&path, &shared, &ctx, vec![saved_game(1)], None);
+            assert_eq!(ids(&history::load(&path).unwrap().unwrap()), [1]);
+            // The broken file is still there under its other name.
+            let bad = std::fs::read_to_string(path.with_extension("bad.json")).ok();
+            assert_eq!(bad.as_deref(), broken.then_some("{ not json"));
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        }
     }
 
     #[test]

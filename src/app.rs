@@ -67,6 +67,8 @@ pub struct Settings {
     pub fit_marks: bool,
     /// "Show my past picks on the cards". On by default: it is your own history, with counts only.
     pub own_counts: bool,
+    /// Show the verdict line of the card coach above the cards of the pick card.
+    pub verdict_line: bool,
     /// "Card letter": the letter on a card is Hexsight's own grade (`Rules`, the default in this
     /// copy) or the data tier (`Stats`). A settings file without the field loads as `Rules`.
     pub card_grade: CardGradeMode,
@@ -99,14 +101,18 @@ pub struct Settings {
     pub tiers_only: bool,
     /// The first-run checklist asked "Start with Windows?" once. It never asks again.
     pub autostart_asked: bool,
-    /// Ask GitHub once a day for the latest version, and show a link when a newer
-    /// one exists. Off sends no request at all.
+    /// Ask GitHub once a day for the latest version (sooner after a failed request), and
+    /// show a link when a newer one exists. Off sends no request at all.
     pub check_updates: bool,
     /// Client language seen last time. Skips an English load at start. The
     /// language of the interface (Auto) also uses it until the client answers.
     pub last_locale: String,
     /// Language of the interface: Auto follows the client language.
     pub language: LangPref,
+    /// `settings.json` is there, but this run could not read it. `save` then keeps a copy of it
+    /// before it writes.
+    #[serde(skip)]
+    unread: bool,
 }
 
 impl Default for Settings {
@@ -125,6 +131,7 @@ impl Default for Settings {
             pair_hints: true,
             fit_marks: true,
             own_counts: true,
+            verdict_line: true,
             card_grade: CardGradeMode::Rules,
             suggest_items: true,
             suggest_context: true,
@@ -139,6 +146,7 @@ impl Default for Settings {
             autostart_asked: false,
             last_locale: String::new(),
             language: LangPref::Auto,
+            unread: false,
         }
     }
 }
@@ -153,10 +161,19 @@ impl Settings {
         crate::cache::app_dir().join("settings.json")
     }
     pub fn load() -> Self {
-        let s: Self = std::fs::read(Self::path())
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default();
+        Self::load_from(&Self::path())
+    }
+    fn load_from(path: &std::path::Path) -> Self {
+        let read = match std::fs::read(path) {
+            Ok(b) => serde_json::from_slice(&b).ok(),
+            // The first start.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Self::default()),
+            Err(_) => None,
+        };
+        let s = read.unwrap_or_else(|| Self {
+            unread: true,
+            ..Self::default()
+        });
         s.sanitized()
     }
     /// The settings with the values that a hand edit or an old file could break put right.
@@ -167,11 +184,23 @@ impl Settings {
         self.card_grade = CardGradeMode::Rules;
         self
     }
-    fn save(&self) {
+    fn save(&mut self) {
+        self.save_to(&Self::path());
+    }
+    /// A file that this run could not read goes to `settings.bad.json` first. When that fails (another
+    /// program still holds it), nothing is written: the next save tries again.
+    fn save_to(&mut self, path: &std::path::Path) {
+        if self.unread {
+            match std::fs::copy(path, path.with_extension("bad.json")) {
+                Ok(_) => self.unread = false,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.unread = false,
+                Err(_) => return,
+            }
+        }
         if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let tmp = Self::path().with_extension("tmp");
+            let tmp = path.with_extension("tmp");
             if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(&tmp, Self::path());
+                let _ = std::fs::rename(&tmp, path);
             }
         }
     }
@@ -1118,6 +1147,7 @@ fn card_coach(
     let offers: Vec<i64> = offer.cards.iter().map(|c| c.id).collect();
     Some(coach::coach(&coach::CoachInput {
         offers: &offers,
+        cards: crate::ocr::OFFER_CARDS,
         sd,
         champion,
         ctx,
@@ -6008,10 +6038,9 @@ impl App {
             self.settings.top_highlight,
         );
         // One line for the whole screen: the clear best card, a close call, or all weak.
-        let verdict = grades
-            .as_ref()
-            .and_then(|g| g.verdict)
-            .filter(|_| self.settings.card_grade == CardGradeMode::Rules);
+        let verdict = grades.as_ref().and_then(|g| g.verdict).filter(|_| {
+            self.settings.verdict_line && self.settings.card_grade == CardGradeMode::Rules
+        });
         // The card fades in over 150 ms. It does not move, so the window height stays the same.
         let ctx = ui.ctx().clone();
         let t = appear(&ctx, egui::Id::unique(("offer", offer.augment_ids())), 0.15);
@@ -7492,6 +7521,12 @@ impl App {
                     kit::hairline(ui, 0.0);
                     changed |=
                         kit::toggle(ui, &mut self.settings.own_counts, lang.t(Key::SetOwnCounts));
+                    kit::hairline(ui, 0.0);
+                    changed |= kit::toggle(
+                        ui,
+                        &mut self.settings.verdict_line,
+                        lang.t(Key::SetVerdictLine),
+                    );
                     kit::hairline(ui, 0.0);
                     // The letter on a card always comes from Hexsight's own rules (no rate tiers).
                     ui.horizontal(|ui| {
@@ -10904,6 +10939,7 @@ mod tests {
         let with = card_coach(Some(&sd), Some(LUX), None, &team, &offer).unwrap();
         let input = coach::coach(&coach::CoachInput {
             offers: &[1, 2, 3],
+            cards: 3,
             sd: &sd,
             champion: LUX,
             ctx: None,
@@ -10918,6 +10954,7 @@ mod tests {
         let unknown = coach::coach(&coach::CoachInput {
             screen: 0,
             offers: &[1, 2, 3],
+            cards: 3,
             sd: &sd,
             champion: LUX,
             ctx: None,
@@ -10979,6 +11016,80 @@ mod tests {
         assert_eq!(line, plain_line);
         assert_eq!(line, line_before);
         assert!(cells.iter().all(|c| c.grade.is_none() && c.tier.is_some()));
+    }
+
+    #[test]
+    fn the_verdict_line_has_its_own_switch() {
+        // On by default, and in a file from before the switch. A saved choice stays.
+        assert!(Settings::default().verdict_line);
+        let old: Settings = serde_json::from_str(r#"{"own_counts":false}"#).unwrap();
+        assert!(old.verdict_line);
+        let off: Settings = serde_json::from_str(r#"{"verdict_line":false}"#).unwrap();
+        let saved = serde_json::to_vec(&off.sanitized()).unwrap();
+        let off: Settings = serde_json::from_slice(&saved).unwrap();
+        assert!(!off.verdict_line);
+        let offer = offer_on(1, [1, 2, 3]);
+        let verdict = lux_coach(&offer).unwrap().verdict.unwrap();
+        let v = View {
+            sd: Some(Arc::new(grade_sd())),
+            mine: Some(LUX),
+            offer: Some(offer),
+            ..pick_view()
+        };
+        for lang in [Lang::En, Lang::Tr] {
+            let line = verdict_texts(lang, &grade_sd(), verdict, |_| None).remove(0);
+            let on = part_texts(&test_app(old.clone(), lang), |app, ui| {
+                app.pick_card(ui, &v)
+            });
+            let hidden = part_texts(&test_app(off.clone(), lang), |app, ui| {
+                app.pick_card(ui, &v)
+            });
+            assert!(on.contains(&line), "{lang:?}: {on:?}");
+            // Only the line goes: the letters and the reasons stay.
+            let rest: Vec<String> = on.into_iter().filter(|t| *t != line).collect();
+            assert_eq!(rest, hidden, "{lang:?}");
+        }
+    }
+
+    #[test]
+    fn a_partly_read_offer_has_letters_and_no_verdict_until_the_last_card_is_read() {
+        let whole = offer_on(1, [1, 2, 3]);
+        let mut part = whole.clone();
+        part.cards.truncate(2);
+        let a = lux_coach(&part).unwrap();
+        assert!(a.cards.iter().all(|c| c.grade.is_some()), "{a:?}");
+        assert_eq!(a.verdict, None);
+        // The next scan reads the third card.
+        assert!(lux_coach(&whole).unwrap().verdict.is_some());
+        // The window shows the letters and no verdict line.
+        for lang in [Lang::En, Lang::Tr] {
+            let app = test_app(Settings::default(), lang);
+            let lines = |offer: &Offer| {
+                let v = View {
+                    sd: Some(Arc::new(grade_sd())),
+                    mine: Some(LUX),
+                    offer: Some(offer.clone()),
+                    ..pick_view()
+                };
+                part_texts(&app, |app, ui| app.pick_card(ui, &v))
+            };
+            let verdict = lux_coach(&whole).unwrap().verdict.unwrap();
+            let line = &verdict_texts(lang, &grade_sd(), verdict, |_| None)[0];
+            assert!(lines(&whole).contains(line));
+            let texts = lines(&part);
+            for v in [
+                coach::Verdict::ClearBest(1),
+                coach::Verdict::KeepOne(1),
+                coach::Verdict::CloseCall(1, 2),
+                coach::Verdict::AllWeak,
+            ] {
+                for t in verdict_texts(lang, &grade_sd(), v, |_| None) {
+                    assert!(!texts.contains(&t), "{lang:?}: {texts:?}");
+                }
+            }
+            let letter = kit::grade_letter(a.cards[0].grade.unwrap());
+            assert!(texts.iter().any(|t| t == letter), "{lang:?}: {texts:?}");
+        }
     }
 
     #[test]
@@ -11047,6 +11158,51 @@ mod tests {
             let framed: Vec<i64> = cells.iter().filter(|c| c.top).map(|c| c.id).collect();
             assert_eq!(framed, if want { vec![2] } else { vec![] });
         }
+    }
+
+    #[test]
+    fn a_settings_file_that_does_not_load_is_kept_before_the_defaults_are_written() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("hexsight-test-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let bad = dir.join("settings.bad.json");
+        // No file, the first start: the defaults are written, and there is nothing to keep.
+        let mut s = Settings::load_from(&path);
+        s.min_games = 500;
+        s.save_to(&path);
+        assert_eq!(Settings::load_from(&path).min_games, 500);
+        assert!(!bad.exists());
+        // Another program holds the file at the start and at the first save: nothing is written.
+        let mine = std::fs::read(&path).unwrap();
+        let hold = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let mut s = Settings::load_from(&path);
+        assert_eq!(s.min_games, Settings::default().min_games);
+        s.save_to(&path);
+        drop(hold);
+        assert_eq!(std::fs::read(&path).unwrap(), mine);
+        assert!(!bad.exists());
+        // The file is free: the old settings are kept, then the new ones are written.
+        s.save_to(&path);
+        assert_eq!(std::fs::read(&bad).unwrap(), mine);
+        assert_ne!(std::fs::read(&path).unwrap(), mine);
+        // Broken JSON is kept too. A later save of the same run does not touch the copy.
+        std::fs::write(&path, "{ not json").unwrap();
+        let mut s = Settings::load_from(&path);
+        s.save_to(&path);
+        s.save_to(&path);
+        assert_eq!(std::fs::read_to_string(&bad).unwrap(), "{ not json");
+        assert_eq!(
+            Settings::load_from(&path).min_games,
+            Settings::default().min_games
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -12870,6 +13026,7 @@ mod tests {
                 Key::SetTopHighlight,
                 Key::SetPairHints,
                 Key::SetFitMarks,
+                Key::SetVerdictLine,
                 Key::SetBadges,
                 Key::SetItemSets,
                 Key::SetSuggestItems,
@@ -13379,8 +13536,8 @@ mod tests {
 
     /// The most points that the Settings page may need with its folds closed (before the compact
     /// layout: about 1450). The test below measures the page in both languages. The card letter row
-    /// raised it from 1040.
-    const SETTINGS_CLOSED_MAX_H: f32 = 1060.0;
+    /// raised it from 1040, and the switch of the verdict line from 1060.
+    const SETTINGS_CLOSED_MAX_H: f32 = 1090.0;
 
     #[test]
     fn the_settings_and_games_pages_never_make_the_window_cut_the_footer() {

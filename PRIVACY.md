@@ -24,6 +24,7 @@ Hexsight is a free, open source project. The maintainer is listed on the GitHub 
 |---|---|---|
 | Settings, data cache | `%LOCALAPPDATA%\Hexsight\settings.json` and `%LOCALAPPDATA%\Hexsight\cache` | Delete the folder `%LOCALAPPDATA%\Hexsight` |
 | Your saved games (500 at most) | `%LOCALAPPDATA%\Hexsight\history.json` | Delete the file |
+| A copy of a settings or games file that Hexsight could not read | `%LOCALAPPDATA%\Hexsight\settings.bad.json` and `history.bad.json` | Delete the files |
 | The last scan, only when you press "Save the last scan" | `%LOCALAPPDATA%\Hexsight\last-scan.png` and `last-scan.txt` | Delete the files |
 | A crash note, only when Hexsight crashes | `%LOCALAPPDATA%\Hexsight\crash.log`: one line for each crash with the time, the Hexsight version, the thread, the Windows build, and the error text. It stays on your PC | Delete the file |
 | A data log of failed downloads | `%LOCALAPPDATA%\Hexsight\hexsight.log` and `hexsight.log.1`: one line for each data file that did not download or did not parse, with the time, the host and path of the URL, the reason (an HTTP status or an error kind), and the bytes that came. It holds no Riot ID, no player ID, and no folder path of your PC. Each file holds 256 KB at most. It stays on your PC | Delete the files |
@@ -44,7 +45,7 @@ Hexsight sends plain GET requests for public data files. It uses these hosts:
 - `data.aramkit.com`: augment stats, builds, and pairs.
 - `raw.githubusercontent.com`: fallback stats (aramhex-data).
 - `raw.communitydragon.org`: names and icons.
-- `api.github.com`: at most once a day, the number of the newest Hexsight release. The request has no data about you. When you click "Update now", Hexsight asks again for the release files, and downloads the new exe and its `.sha256` file from `github.com` (GitHub then sends the files from `objects.githubusercontent.com` or `release-assets.githubusercontent.com`). These requests have no data about you either. Hexsight checks the SHA-256 hash of the exe before it uses it. The hash file comes from the same release as the exe, so the check finds a damaged download, not a release that someone else took over. With "Check for new versions" off, Hexsight sends none of these requests.
+- `api.github.com`: once a day, the number of the newest Hexsight release. When GitHub does not answer, Hexsight tries again after 5 minutes, and then with longer pauses up to an hour. The request has no data about you. When you click "Update now", Hexsight asks again for the release files, and downloads the new exe and its `.sha256` file from `github.com` (GitHub then sends the files from `objects.githubusercontent.com` or `release-assets.githubusercontent.com`). These requests have no data about you either. Hexsight checks the SHA-256 hash of the exe before it uses it. The hash file comes from the same release as the exe, so the check finds a damaged download, not a release that someone else took over. With "Check for new versions" off, Hexsight sends none of these requests.
 
 Each request has the user agent `Hexsight/0.1` with the address of this project. The path of a request shows your client language and the champion IDs that you open. The hosts also see your IP address, as every web server does. Each host keeps its own logs under its own privacy policy. Hexsight does not control them.
 
@@ -94,6 +95,7 @@ Hexsight ücretsiz ve açık kaynaklı bir proje. Geliştiriciyi bu deponun GitH
 |---|---|---|
 | Ayarlar, veri önbelleği | `%LOCALAPPDATA%\Hexsight\settings.json` ve `%LOCALAPPDATA%\Hexsight\cache` | `%LOCALAPPDATA%\Hexsight` klasörünü sil |
 | Kayıtlı maçların (en fazla 500) | `%LOCALAPPDATA%\Hexsight\history.json` | Dosyayı sil |
+| Hexsight'ın okuyamadığı ayar ya da maç dosyasının kopyası | `%LOCALAPPDATA%\Hexsight\settings.bad.json` ve `history.bad.json` | Dosyaları sil |
 | Son tarama, yalnızca "Son taramayı kaydet"e basarsan | `%LOCALAPPDATA%\Hexsight\last-scan.png` ve `last-scan.txt` | Dosyaları sil |
 | Çökme notu, yalnızca Hexsight çökerse | `%LOCALAPPDATA%\Hexsight\crash.log`: her çökme için saat, Hexsight sürümü, iş parçacığı, Windows derlemesi ve hata metniyle tek satır. Bilgisayarından çıkmaz | Dosyayı sil |
 | Veri indirme ve okuma hatalarının kaydı | `%LOCALAPPDATA%\Hexsight\hexsight.log` ve `hexsight.log.1`: indirilemeyen ya da okunamayan her veri dosyası için saat, sunucu adı, dosya yolu, hata nedeni (HTTP durum kodu ya da hata türü) ve gelen bayt sayısıyla tek satır. Riot ID'ni, oyuncu kimliğini ve bilgisayarındaki klasör yollarını içermez. Her dosya en fazla 256 KB olur. Bilgisayarından çıkmaz | Dosyaları sil |
@@ -114,7 +116,7 @@ Hexsight herkese açık veri dosyalarını GET istekleriyle indirir. Şu sunucul
 - `data.aramkit.com`: eklenti istatistikleri, dizilimler ve eşleşmeler.
 - `raw.githubusercontent.com`: yedek istatistikler (aramhex-data).
 - `raw.communitydragon.org`: isimler ve simgeler.
-- `api.github.com`: en fazla günde bir kez, Hexsight'ın son sürümünün numarası. İstekte seninle ilgili hiçbir bilgi yok. "Şimdi güncelle"ye basarsan Hexsight sürüm dosyalarını yeniden sorar, yeni exe'yi ve `.sha256` dosyasını `github.com` adresinden indirir (GitHub dosyaları `objects.githubusercontent.com` ya da `release-assets.githubusercontent.com` üzerinden gönderir). Bu isteklerde de seninle ilgili hiçbir bilgi yok. Hexsight exe'yi kullanmadan önce SHA-256 özetini kontrol eder. Özet dosyası exe ile aynı sürümden geldiği için bu kontrol bozuk bir indirmeyi yakalar, sürümü ele geçirilmiş bir hesabı yakalamaz. "Yeni sürüm var mı diye bak" kapalıyken Hexsight bu isteklerin hiçbirini göndermez.
+- `api.github.com`: günde bir kez, Hexsight'ın son sürümünün numarası. GitHub yanıt vermezse Hexsight 5 dakika sonra yeniden dener, sonra da araları bir saate kadar açar. İstekte seninle ilgili hiçbir bilgi yok. "Şimdi güncelle"ye basarsan Hexsight sürüm dosyalarını yeniden sorar, yeni exe'yi ve `.sha256` dosyasını `github.com` adresinden indirir (GitHub dosyaları `objects.githubusercontent.com` ya da `release-assets.githubusercontent.com` üzerinden gönderir). Bu isteklerde de seninle ilgili hiçbir bilgi yok. Hexsight exe'yi kullanmadan önce SHA-256 özetini kontrol eder. Özet dosyası exe ile aynı sürümden geldiği için bu kontrol bozuk bir indirmeyi yakalar, sürümü ele geçirilmiş bir hesabı yakalamaz. "Yeni sürüm var mı diye bak" kapalıyken Hexsight bu isteklerin hiçbirini göndermez.
 
 Her isteğin User-Agent başlığında `Hexsight/0.1` ve bu projenin adresi yer alır. İstek yolu, istemci dilini ve verisi istenen şampiyonların kimliklerini gösterir. Sunucular, her web sunucusu gibi IP adresini de görür. Her sunucu kendi gizlilik politikasına göre kendi kayıtlarını tutar. Hexsight onları denetleyemez.
 

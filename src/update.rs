@@ -1,7 +1,7 @@
 //! The update note and the feedback link. Both use the public GitHub repo.
 //!
-//! Hexsight asks the GitHub releases API for the latest tag at most once a day,
-//! compares it with its own version, and shows a button when a newer one exists.
+//! Hexsight asks the GitHub releases API for the latest tag once a day (after a failed
+//! request it tries again sooner, see `next_check`), compares it with its own version, and shows a button when a newer one exists.
 //! The button downloads the new exe only when the player clicks it (see the one-click
 //! update below). The feedback link opens a new issue
 //! page in the browser with the version, the Windows version and the main settings
@@ -17,6 +17,12 @@ pub const REPO: &str = "bard58/hexsight";
 
 /// How long Hexsight waits between two update requests.
 pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+
+/// The first pause after a failed update request. It doubles with each failure in a row.
+const RETRY_FIRST: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// The longest pause after a failed update request.
+const RETRY_MAX: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// The version of this build.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -425,12 +431,29 @@ pub enum CheckAnswer {
     Failed,
 }
 
+/// How long to wait for the next update request after this answer. `failures` counts the failed
+/// requests in a row: 5, 10, 20 and 40 minutes, then an hour. A real answer gives the daily pause.
+pub fn next_check(answer: &CheckAnswer, failures: &mut u32) -> std::time::Duration {
+    if *answer != CheckAnswer::Failed {
+        *failures = 0;
+        return CHECK_EVERY;
+    }
+    let pause = RETRY_FIRST * 2u32.pow((*failures).min(4));
+    *failures = failures.saturating_add(1);
+    pause.min(RETRY_MAX)
+}
+
+/// True when the body is a release: a JSON object with a tag.
+pub fn is_release(body: &Value) -> bool {
+    body["tag_name"].is_string()
+}
+
 /// The daily check from the answer of the releases API (`None` when the request failed).
 pub fn check_answer(release: Option<&Value>, current: &str) -> CheckAnswer {
     let Some(release) = release else {
         return CheckAnswer::Failed;
     };
-    if release["tag_name"].as_str().is_none() {
+    if !is_release(release) {
         return CheckAnswer::Failed;
     }
     match newer_tag(release, current) {
@@ -1198,6 +1221,22 @@ mod tests {
             None
         );
         assert!(!std::path::Path::new(r"C:\hexsight-e2e-must-not-exist.log").exists());
+    }
+
+    #[test]
+    fn a_failed_check_tries_again_within_minutes_and_an_answer_waits_a_day() {
+        let mut failures = 0;
+        let minutes: Vec<u64> = (0..7)
+            .map(|_| next_check(&CheckAnswer::Failed, &mut failures).as_secs() / 60)
+            .collect();
+        assert_eq!(minutes, [5, 10, 20, 40, 60, 60, 60]);
+        // A real answer keeps the daily rhythm, and the next failure starts at 5 minutes again.
+        for answer in [CheckAnswer::NoNewer, CheckAnswer::Newer("v9.0.0".into())] {
+            assert_eq!(next_check(&answer, &mut failures), CHECK_EVERY);
+            assert_eq!(next_check(&CheckAnswer::Failed, &mut failures), RETRY_FIRST);
+        }
+        failures = u32::MAX;
+        assert_eq!(next_check(&CheckAnswer::Failed, &mut failures), RETRY_MAX);
     }
 
     #[test]

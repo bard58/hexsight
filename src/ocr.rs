@@ -943,8 +943,12 @@ impl Matcher {
                 _ => cols.push(h),
             }
         }
-        let mut row: Vec<Card> = same_row(cols).into_iter().take(3).map(|h| h.0).collect();
-        if row.len() == 2
+        let mut row: Vec<Card> = same_row(cols)
+            .into_iter()
+            .take(OFFER_CARDS)
+            .map(|h| h.0)
+            .collect();
+        if row.len() == OFFER_CARDS - 1
             && let Some(third) = self.third_card(lines, &row)
         {
             row.push(third);
@@ -953,6 +957,10 @@ impl Matcher {
         row
     }
 }
+
+/// How many cards a pick screen offers. The reader can find fewer: a tooltip can hide a title, or
+/// OCR can misread it.
+pub const OFFER_CARDS: usize = 3;
 
 /// The similarity that a line in the free column of the title row needs to
 /// be the third card (see `Matcher::third_card`).

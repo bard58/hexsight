@@ -128,13 +128,46 @@ pub enum Why {
     Hard,
 }
 
+impl Why {
+    /// What the reason says about the card: 1 for it, -1 against it, 0 neither.
+    fn tone(self) -> i32 {
+        match self {
+            Why::Lacks(_) | Why::WrongDamage(_) | Why::WrongReach(_) | Why::Hard | Why::Late => -1,
+            Why::General | Why::Random | Why::Econ => 0,
+            Why::Uses(_)
+            | Why::Damage(_)
+            | Why::Build(_)
+            | Why::Early
+            | Why::PairsWith(_)
+            | Why::Feeds(_)
+            | Why::VsTanks(_)
+            | Why::VsHealers(_)
+            | Why::VsFed(_)
+            | Why::VsOneSided(_)
+            | Why::VsPoke(_)
+            | Why::AidCarries(_)
+            | Why::NoFront
+            | Why::Strong => 1,
+        }
+    }
+
+    /// The reason speaks against this letter: a bad one on an S or A, a good one on a C.
+    fn contradicts(self, grade: Grade) -> bool {
+        match grade {
+            Grade::S | Grade::A => self.tone() < 0,
+            Grade::B => false,
+            Grade::C => self.tone() > 0,
+        }
+    }
+}
+
 /// The coach line of one card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardCoach {
     pub id: i64,
     /// `None` when the card has no row in the table.
     pub grade: Option<Grade>,
-    /// At most `MAX_REASONS`, the strongest first.
+    /// At most `MAX_REASONS`. The first one never speaks against the letter, so the list can be empty.
     pub reasons: Vec<Why>,
     /// The points behind the letter. They order the cards. The screen never shows them.
     pub(crate) score: i32,
@@ -158,7 +191,7 @@ pub enum Verdict {
 pub struct Coaching {
     /// In the order of the offers.
     pub cards: Vec<CardCoach>,
-    /// `None` when no card has a letter.
+    /// `None` until every card of the screen is read and has a letter.
     pub verdict: Option<Verdict>,
 }
 
@@ -167,6 +200,9 @@ pub struct Coaching {
 pub struct CoachInput<'a> {
     /// The offered card ids (`StaticData::augments`).
     pub offers: &'a [i64],
+    /// How many cards the screen has. With fewer offers, or with a card that has no row in the
+    /// table, the best card may be the missing one: then no card is an S and there is no verdict.
+    pub cards: usize,
     pub sd: &'a StaticData,
     /// Your champion id.
     pub champion: i64,
@@ -315,8 +351,9 @@ const FEEDS: [(u32, u32); 6] = [
     (need::FAR, scale::RANGE),
 ];
 
-/// The score of a card and its reasons with their points.
-type Scored = (i32, Option<Why>, Vec<(i32, Why)>);
+/// The score of a card, the base points and the reason of the fit table (when it has the pair),
+/// and the other reasons with their points.
+type Scored = (i32, Option<(i32, Why)>, Vec<(i32, Why)>);
 
 /// Grades the offered cards. The card order of the result is the order of `offers`.
 pub fn coach(input: &CoachInput) -> Coaching {
@@ -359,6 +396,9 @@ fn coach_with(
         })
         .collect();
 
+    let complete =
+        input.offers.len() >= input.cards && scored.iter().all(|(_, score)| score.is_some());
+
     // The first card with the best score: ties keep the offer order.
     let mut order: Vec<usize> = (0..scored.len())
         .filter(|&i| scored[i].1.is_some())
@@ -375,7 +415,7 @@ fn coach_with(
         .iter()
         .enumerate()
         .map(|(i, (id, s))| {
-            let Some((points, first, why)) = s else {
+            let Some((points, table, why)) = s else {
                 return CardCoach {
                     id: *id,
                     grade: None,
@@ -383,16 +423,20 @@ fn coach_with(
                     score: 0,
                 };
             };
-            let grade = letter(*points, Some(i) == top, lead);
+            let grade = letter(*points, complete && Some(i) == top, lead);
             CardCoach {
                 id: *id,
                 grade: Some(grade),
-                reasons: pick_reasons(*first, why, grade),
+                reasons: pick_reasons(*table, why, *points, grade),
                 score: *points,
             }
         })
         .collect();
-    let verdict = verdict(&cards, &order, lead);
+    let verdict = if complete {
+        verdict(&cards, &order, lead)
+    } else {
+        None
+    };
     Coaching { cards, verdict }
 }
 
@@ -430,9 +474,17 @@ fn verdict(cards: &[CardCoach], order: &[usize], lead: Option<i32>) -> Option<Ve
     }
 }
 
-/// Up to two reasons, merged by kind. The reason of the fit table (`lead`) comes first. A good letter shows its good reasons first, a C its bad
-/// ones first, and a B the strongest first.
-fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why> {
+/// Up to two reasons, merged by kind. The reason of the fit table (`table`, with its base points)
+/// comes first. When the context moved the card to another letter than that of the table, the
+/// strongest reason that moved it goes before. Else a good letter shows its good reasons first, a C
+/// its bad ones first, and a B the strongest first. The screen shows only the first reason, so a
+/// reason that speaks against the letter never comes first: the next one takes its place.
+fn pick_reasons(
+    table: Option<(i32, Why)>,
+    why: &[(i32, Why)],
+    points: i32,
+    grade: Grade,
+) -> Vec<Why> {
     let mut merged: Vec<(i32, Why)> = Vec::new();
     for &(p, w) in why {
         match merged.iter_mut().find(|(_, m)| *m == w) {
@@ -440,6 +492,22 @@ fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why>
             None => merged.push((p, w)),
         }
     }
+    // The way the context moved the letter: 1 up, -1 down, 0 not at all. A table S that only lacks
+    // the lead shows as A, and no context moved it.
+    let way = table.map_or(0, |(base, _)| {
+        let from = letter(base, true, None);
+        match (points - base).signum() {
+            1 if grade < from => 1,
+            -1 if grade > from => -1,
+            _ => 0,
+        }
+    });
+    // The strongest reason of that way, also a weak one: many small ones can move a letter.
+    let mover = merged
+        .iter()
+        .filter(|(p, _)| way != 0 && p.signum() == way)
+        .min_by_key(|(p, _)| -p.abs())
+        .map(|&(_, w)| w);
     merged.retain(|(p, w)| p.abs() >= REASON_MIN || matches!(w, Why::Random | Why::General));
     // A stable sort keeps the first reason of equal strength first.
     match grade {
@@ -447,16 +515,20 @@ fn pick_reasons(lead: Option<Why>, why: &[(i32, Why)], grade: Grade) -> Vec<Why>
         Grade::C => merged.sort_by_key(|&(p, _)| (p > 0, -p.abs())),
         Grade::B => merged.sort_by_key(|&(p, _)| -p.abs()),
     }
-    // The reason of the table always comes first.
-    lead.into_iter()
-        .chain(
-            merged
-                .into_iter()
-                .map(|(_, w)| w)
-                .filter(|w| Some(*w) != lead),
-        )
-        .take(MAX_REASONS)
-        .collect()
+    let mut out: Vec<Why> = Vec::new();
+    for w in mover
+        .into_iter()
+        .chain(table.map(|(_, w)| w))
+        .chain(merged.iter().map(|&(_, w)| w))
+    {
+        // Points can come without a reason, so the way counts here too.
+        let against = w.contradicts(grade) || (way != 0 && w.tone() == -way);
+        if !(out.is_empty() && against || out.contains(&w)) {
+            out.push(w);
+        }
+    }
+    out.truncate(MAX_REASONS);
+    out
 }
 
 /// Your champion as the coach sees it.
@@ -480,12 +552,13 @@ impl Me {
             (own, _) => (own, false),
         };
         // Critical strike items make crit cards a fit, also on a champion that rarely builds them.
-        let crits = owned(input.sd, input.items, cat::CRIT);
+        // Each finished one, up to two, raises the trait by one level. So one item adds 3 points at
+        // most and two add 6: never more than one letter.
         let own_crit = t.crit;
-        t.crit = t.crit.max(match crits {
+        t.crit = own_crit.max(match owned_finished(input.sd, input.items, cat::CRIT) {
             0 => 0,
-            1 => 2,
-            _ => 3,
+            1 => (own_crit + 1).min(2),
+            _ => (own_crit + 2).min(3),
         });
         let crit_gain = SPECIFIC[usize::from(t.crit)] - SPECIFIC[usize::from(own_crit)];
         Me {
@@ -497,12 +570,15 @@ impl Me {
     }
 }
 
-/// How many owned items, boots aside, have this tag.
-fn owned(sd: &StaticData, items: &[i64], bit: u16) -> usize {
+/// How many finished items (`FINISHED_GOLD` or more), boots aside, have this tag. A component such as
+/// Cloak of Agility says little about the build.
+fn owned_finished(sd: &StaticData, items: &[i64], bit: u16) -> usize {
     items
         .iter()
         .filter_map(|id| sd.item_info.get(id))
-        .filter(|i| i.cats & bit != 0 && i.cats & cat::BOOTS == 0)
+        .filter(|i| {
+            i.total >= super::FINISHED_GOLD && i.cats & bit != 0 && i.cats & cat::BOOTS == 0
+        })
         .count()
 }
 
@@ -805,21 +881,25 @@ fn score_fit(
     let mut why: Vec<(i32, Why)> = Vec::new();
     // The build direction: your items and cards lean to a damage type that your champion does
     // not have on its own.
+    let mut build = 0;
     if me.by_build {
         let mut fit: Vec<(i32, Option<Why>)> = Vec::new();
         damage_fit(f, me, &mut fit);
         for (p, w) in fit {
-            total += p;
+            build += p;
             why.extend(w.map(|w| (p, w)));
         }
     }
+    total += build;
     let mut add = |p: i32, w: Why| {
         total += p;
         why.push((p, w));
     };
-    // Crit items make a crit card a fit, also on a champion that rarely builds them.
-    if f.scales & scale::CRIT != 0 && me.crit_gain > 0 {
-        add(me.crit_gain, Why::Uses(Trait::Crit));
+    // Crit items make a crit card a fit, also on a champion that rarely builds them. The same items
+    // can set the build direction, so only the points above those of the build count.
+    let crit = me.crit_gain - build.max(0);
+    if f.scales & scale::CRIT != 0 && crit > 0 {
+        add(crit, Why::Uses(Trait::Crit));
     }
     timing(f, screen, &mut add);
     synergy(f, taken, &mut add);
@@ -828,7 +908,7 @@ fn score_fit(
     if gate.is_some() {
         total = total.min(A_MIN - 1);
     }
-    (total, Some(lead.into()), why)
+    (total, Some((base, lead.into())), why)
 }
 
 /// The needs that a card cannot work without, with the trait of the champion that meets each.
