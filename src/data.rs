@@ -990,9 +990,7 @@ mod tests {
     /// later items and boots by win rate, so its first profile is a rare one (4.5% of games).
     #[test]
     fn the_real_heimerdinger_build_is_the_most_played_one() {
-        let d: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/heimerdinger-builds.json"))
-                .unwrap();
+        let d: Value = serde_json::from_str(HEIMER_SUGGEST).unwrap();
         let b = &kit_champion(&d).builds[0];
         // The mainstream profile (half the games) in the order of its most played route.
         assert_eq!(b.items, vec![2503, 6653, 3116]);
@@ -1507,7 +1505,7 @@ mod tests {
 
     // ---- The data of the item suggestions.
 
-    /// The real Heimerdinger file of aramkit (patch 16.21), cut to the parts the suggestions read.
+    /// The real Heimerdinger file of aramkit (patch 16.21), cut to the parts the suggestions and the item sets read.
     const HEIMER_SUGGEST: &str = include_str!("../tests/fixtures/heimerdinger-suggest.json");
 
     /// The real `items.json` of CommunityDragon (patch 16.21), cut to the items the tests need.

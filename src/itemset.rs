@@ -442,9 +442,9 @@ mod tests {
         );
     }
 
-    /// The builds, the skill order and the items of the real Heimerdinger file (aramkit
-    /// champion-details 74, 16.21), cut to the part that the item sets read.
-    const HEIMER: &str = include_str!("../tests/fixtures/heimerdinger-builds.json");
+    /// The real Heimerdinger file (aramkit champion-details 74, 16.21), cut to the parts that the
+    /// item sets and the suggestions read.
+    const HEIMER: &str = include_str!("../tests/fixtures/heimerdinger-suggest.json");
 
     /// An item list that knows every id of the file except `unknown`.
     fn heimer_data(unknown: &[i64]) -> (StaticData, ChampStats) {
