@@ -211,14 +211,12 @@ fn take_mutex(name: &str) -> Option<windows_sys::Win32::Foundation::HANDLE> {
 #[cfg_attr(feature = "e2e", allow(dead_code))]
 fn focus_running_copy() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, SW_RESTORE, SetForegroundWindow, ShowWindow,
+        SW_RESTORE, SetForegroundWindow, ShowWindow,
     };
-    unsafe {
-        let title = wide("Hexsight");
-        let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
-        if !hwnd.is_null() {
-            ShowWindow(hwnd, SW_RESTORE);
-            SetForegroundWindow(hwnd);
+    if let Some(hwnd) = find_window("Hexsight") {
+        unsafe {
+            ShowWindow(hwnd as _, SW_RESTORE);
+            SetForegroundWindow(hwnd as _);
         }
     }
 }
@@ -383,30 +381,16 @@ fn run_value_exists(value: &str) -> bool {
     }
 }
 
-/// What the start does with the legacy Run value.
-#[derive(Debug, PartialEq, Eq)]
-enum AutostartMigration {
-    /// There is no legacy value.
-    Nothing,
-    /// The legacy value was on: delete it and set the new value.
-    Move,
-}
-
 /// The legacy value means that the user had "Start with Windows" on. A portable
 /// copy leaves it alone: it never writes a Run value that the user did not set.
-fn autostart_migration(legacy_present: bool, portable: bool) -> AutostartMigration {
-    if legacy_present && !portable {
-        AutostartMigration::Move
-    } else {
-        AutostartMigration::Nothing
-    }
+fn autostart_migration(legacy_present: bool, portable: bool) -> bool {
+    legacy_present && !portable
 }
 
 /// At the start: take over the "Start with Windows" setting of the legacy app.
 /// The legacy value goes away, and the new value comes in its place.
 pub fn migrate_legacy_autostart(portable: bool) {
-    if autostart_migration(run_value_exists(LEGACY_RUN_VALUE), portable) == AutostartMigration::Move
-    {
+    if autostart_migration(run_value_exists(LEGACY_RUN_VALUE), portable) {
         // Set the new value first, so a failure never leaves the user with none.
         if set_run_value(RUN_VALUE, true) {
             set_run_value(LEGACY_RUN_VALUE, false);
@@ -687,22 +671,16 @@ mod tests {
 
     #[test]
     fn the_legacy_run_value_moves_only_when_it_exists() {
-        assert_eq!(autostart_migration(true, false), AutostartMigration::Move);
-        assert_eq!(
-            autostart_migration(false, false),
-            AutostartMigration::Nothing
-        );
+        assert!(autostart_migration(true, false));
+        assert!(!autostart_migration(false, false));
         assert_ne!(RUN_VALUE, LEGACY_RUN_VALUE);
     }
 
     #[test]
     fn a_portable_copy_never_takes_over_the_legacy_run_value() {
         // The new value would point at the portable exe, for example on a stick.
-        assert_eq!(autostart_migration(true, true), AutostartMigration::Nothing);
-        assert_eq!(
-            autostart_migration(false, true),
-            AutostartMigration::Nothing
-        );
+        assert!(!autostart_migration(true, true));
+        assert!(!autostart_migration(false, true));
     }
 
     #[test]

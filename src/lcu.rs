@@ -122,31 +122,16 @@ impl Lcu {
         let url = format!("https://127.0.0.1:{}{}", lock.port, path);
         let auth = Self::auth(&lock);
         let res = match (method, body) {
-            ("POST", Some(b)) => self
-                .agent
-                .post(&url)
-                .header("Authorization", &auth)
-                .send_json(b),
             ("POST", None) => self
                 .agent
                 .post(&url)
                 .header("Authorization", &auth)
                 .send_empty(),
-            ("PUT", Some(b)) => self
-                .agent
-                .put(&url)
-                .header("Authorization", &auth)
-                .send_json(b),
             ("PATCH", Some(b)) => self
                 .agent
                 .patch(&url)
                 .header("Authorization", &auth)
                 .send_json(b),
-            ("DELETE", _) => self
-                .agent
-                .delete(&url)
-                .header("Authorization", &auth)
-                .call(),
             _ => return Err(format!("unsupported {method}")),
         };
         res.map(|_| ()).map_err(|e| match e {
@@ -531,19 +516,10 @@ fn trade_routes(id: i64, call: TradeCall) -> [String; 2] {
 /// Send to the first route that works. When all fail, the error of the first
 /// route counts, because it is the current route.
 fn first_that_works(
-    routes: &[String],
+    routes: &[String; 2],
     mut send: impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let mut first_error = None;
-    for route in routes {
-        match send(route) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                first_error.get_or_insert(e);
-            }
-        }
-    }
-    Err(first_error.unwrap_or_else(|| "no route".into()))
+    send(&routes[0]).or_else(|first| send(&routes[1]).map_err(|_| first))
 }
 
 /// Ask for, accept, decline, or cancel the trade with this id (`trades[].id`).
@@ -873,8 +849,6 @@ mod tests {
             })
         });
         assert_eq!(r, Err("first".to_string()));
-        // No route at all is an error too.
-        assert!(first_that_works(&[], |_| Ok(())).is_err());
     }
 
     #[test]

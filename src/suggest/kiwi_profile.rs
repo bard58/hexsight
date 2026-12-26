@@ -348,11 +348,8 @@ mod tests {
             writes,
             vec![
                 "\"POST\",",
-                "(\"DELETE\", _) => self",
                 "(\"PATCH\", Some(b)) => self",
                 "(\"POST\", None) => self",
-                "(\"POST\", Some(b)) => self",
-                "(\"PUT\", Some(b)) => self",
                 "lcu.send(\"PATCH\", GAME_SETTINGS, Some(&body))?;",
                 "lcu.send(\"POST\", GAME_SETTINGS_SAVE, None)",
                 "lcu.send(\"POST\", route, None)",

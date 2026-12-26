@@ -2349,7 +2349,7 @@ fn icon_loop(
             continue;
         }
         tried.insert(url.clone(), Instant::now());
-        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600), false) {
+        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600)) {
             shared
                 .lock()
                 .unwrap()

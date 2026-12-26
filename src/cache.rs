@@ -458,16 +458,15 @@ fn get_in(
 }
 
 /// Return cached bytes when younger than `max_age`. Else download and store.
-/// With `force`, download again even when the cached file is young. Only the
-/// caller that asks for it is forced: no other thread sees the flag.
 /// A body that fails the `valid_body` check is not stored. It counts as a
 /// failed download. After a failed download, return stale bytes when they
 /// exist and pass the check.
-pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration, force: bool) -> Option<Vec<u8>> {
-    get_checked(agent, url, max_age, force, |b| valid_body(url, b, false)).ok()
+pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration) -> Option<Vec<u8>> {
+    get_checked(agent, url, max_age, false, |b| valid_body(url, b, false)).ok()
 }
 
 /// Like `get`. The bytes must also parse as JSON.
+/// With `force`, download again even when the cached file is young.
 pub fn get_json(
     agent: &ureq::Agent,
     url: &str,
@@ -485,13 +484,9 @@ pub fn get_json_why(
     force: bool,
 ) -> Result<serde_json::Value, Failure> {
     let bytes = get_checked(agent, url, max_age, force, |b| valid_body(url, b, true))?;
-    serde_json::from_slice(&bytes).map_err(|_| {
-        let f = Failure {
-            why: Fail::Invalid,
-            bytes: bytes.len(),
-        };
-        log_failure(url, &f);
-        f
+    serde_json::from_slice(&bytes).map_err(|_| Failure {
+        why: Fail::Invalid,
+        bytes: bytes.len(),
     })
 }
 

@@ -349,7 +349,7 @@ pub fn band_signature(bgra: &[u8], w: u32, h: u32) -> Option<u64> {
                     n += 3;
                 }
             }
-            let mean = sum.checked_div(n).unwrap_or(0);
+            let mean = sum / n;
             hash ^= (mean >> SIG_SHIFT) as u64;
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
@@ -362,9 +362,6 @@ pub fn band_signature(bgra: &[u8], w: u32, h: u32) -> Option<u64> {
 fn game_window_rect() -> Option<RECT> {
     unsafe {
         let hwnd = FindWindowW(w!("RiotWindowClass"), w!("League of Legends (TM) Client")).ok()?;
-        if hwnd.is_invalid() {
-            return None;
-        }
         let mut r = RECT::default();
         if GetClientRect(hwnd, &mut r).is_err() || r.right <= 0 {
             return None;
@@ -610,12 +607,6 @@ fn shrink_to_fit(bgra: &[u8], w: u32, h: u32, max: u32) -> Option<(Vec<u8>, u32,
 // ---------------------------------------------------------------------------
 // Own windows and saved scans. Unit tested below.
 
-/// Screen pixel of the center of a line in a capture.
-fn line_pixel(l: &Line, crop: Crop) -> (i32, i32) {
-    let (x, y) = crop.at(l.x, l.y);
-    (x.round() as i32, y.round() as i32)
-}
-
 /// Drop the lines whose center falls inside `rect` (left, top, right, bottom,
 /// in screen pixels). When the overlay shows in recordings, the reader would
 /// else read the text of its own overlay. Returns the lines that stay and the
@@ -626,7 +617,8 @@ pub fn drop_inside(lines: Vec<Line>, crop: Crop, rect: [i32; 4]) -> (Vec<Line>, 
     let kept: Vec<Line> = lines
         .into_iter()
         .filter(|l| {
-            let (x, y) = line_pixel(l, crop);
+            let (x, y) = crop.at(l.x, l.y);
+            let (x, y) = (x.round() as i32, y.round() as i32);
             !(x >= left && x < right && y >= top && y < bottom)
         })
         .collect();
@@ -774,7 +766,7 @@ pub fn similarity(a: &str, b: &str) -> f32 {
 }
 
 /// Fold, then merge letters the English OCR engine confuses on game fonts:
-/// l/1/j/! -> i, m -> n, q -> c, 0 -> o, 5 -> s. Before the fold, the signs
+/// l/1/j -> i, m -> n, q -> c, 0 -> o, 5 -> s. Before the fold, the signs
 /// that the engine reads for Turkish letters become letters: € -> c (ç), $ and
 /// # -> s (ş). Example: "Planı" reads as "Plam", "Güç" as "Giiq", "Kaçış" as
 /// "Ka€l#". Both sides of a match go through this.
@@ -790,7 +782,7 @@ pub fn shape(s: &str) -> String {
     fold(&s)
         .chars()
         .map(|c| match c {
-            'l' | '1' | 'j' | '!' | '|' => 'i',
+            'l' | '1' | 'j' => 'i',
             'm' => 'n',
             'q' => 'c',
             '0' => 'o',
@@ -886,33 +878,19 @@ impl Matcher {
         // (card, score)
         let mut hits: Vec<(Card, f32)> = Vec::new();
         for (i, l) in lines.iter().enumerate() {
-            let mut cands = vec![self.best(&l.text).map(|(id, s)| {
-                (
-                    Card {
-                        id,
-                        x: l.x,
-                        y: l.y,
-                        h: l.h,
-                    },
-                    s,
-                )
-            })];
+            let read = |text: &str, x: f32| {
+                self.best(text).map(|(id, s)| {
+                    let (y, h) = (l.y, l.h);
+                    (Card { id, x, y, h }, s)
+                })
+            };
+            let mut cands = vec![read(&l.text, l.x)];
             // Long titles can wrap to two lines on a card. Keep the better reading.
             if let Some(n) = lines.get(i + 1)
                 && (n.x - l.x).abs() < 0.08
                 && (n.y - l.y).abs() < l.h * 2.5
             {
-                cands.push(self.best(&format!("{} {}", l.text, n.text)).map(|(id, s)| {
-                    (
-                        Card {
-                            id,
-                            x: (l.x + n.x) / 2.0,
-                            y: l.y,
-                            h: l.h,
-                        },
-                        s,
-                    )
-                }));
+                cands.push(read(&format!("{} {}", l.text, n.text), (l.x + n.x) / 2.0));
             }
             if let Some(h) = cands
                 .into_iter()
@@ -1140,7 +1118,6 @@ pub struct CaptureWatch {
     same: u32,
     /// The game level at the first scan of this run of the same hash.
     level_at_start: i64,
-    health: CaptureHealth,
 }
 
 impl CaptureWatch {
@@ -1152,8 +1129,7 @@ impl CaptureWatch {
         if mean_brightness(bgra) < BLACK_BELOW {
             self.hash = None;
             self.same = 0;
-            self.health = CaptureHealth::Black;
-            return self.health;
+            return CaptureHealth::Black;
         }
         let hash = capture_hash(bgra);
         if self.hash == Some(hash) {
@@ -1163,12 +1139,11 @@ impl CaptureWatch {
             self.same = 1;
             self.level_at_start = level;
         }
-        self.health = if self.same >= FROZEN_SCANS && level > self.level_at_start {
+        if self.same >= FROZEN_SCANS && level > self.level_at_start {
             CaptureHealth::Frozen
         } else {
             CaptureHealth::Fine
-        };
-        self.health
+        }
     }
 }
 
