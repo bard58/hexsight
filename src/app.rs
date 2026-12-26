@@ -964,24 +964,6 @@ fn lacks_key(t: coach::Trait) -> Key {
     }
 }
 
-/// The text of a stat in the pairs reason.
-fn pairs_key(s: coach::Stat) -> Key {
-    use coach::Stat as S;
-    match s {
-        S::Ap => Key::CoachPairsAp,
-        S::Ad => Key::CoachPairsAd,
-        S::AttackSpeed => Key::CoachPairsAttackSpeed,
-        S::OnHit => Key::CoachPairsOnHit,
-        S::Crit => Key::CoachPairsCrit,
-        S::Haste => Key::CoachPairsHaste,
-        S::Health => Key::CoachPairsHealth,
-        S::SelfHeal => Key::CoachPairsSelfHeal,
-        S::Shield => Key::CoachPairsShield,
-        S::AllyAid => Key::CoachPairsAllyAid,
-        S::Pen => Key::CoachPairsPen,
-    }
-}
-
 /// The texts of a coach reason, the best first. A reason with a name has a second text without
 /// it, for a row where the name does not fit. No text holds a number: the counts of tanks,
 /// healers and carries stay out.
@@ -1011,12 +993,6 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
         W::WrongReach(Reach::Unknown) => t(Key::CoachWrongReach),
         W::Early => t(Key::CoachEarly),
         W::Late => t(Key::CoachLate),
-        W::PairsWith(stat) => t(pairs_key(stat)),
-        W::Feeds(id) => named(
-            Key::CoachFeeds,
-            sd.augments.get(&id).map(|a| a.name.as_str()),
-            Key::CoachFeedsShort,
-        ),
         W::VsTanks(_) => t(Key::CoachVsTanks),
         W::VsHealers(_) => t(Key::CoachVsHealers),
         W::VsFed(id) => named(
@@ -1094,8 +1070,7 @@ fn verdict_texts(
 /// The coach of an offer (`suggest::kiwi_coach`): your champion, the facts of each card, your
 /// items, your allies, the pick screen and, in a game, the enemy team. `None` without a champion
 /// or without the static data. The enemy context comes from the poll thread, so it is missing
-/// outside a game. The cards that you took are not known (the Live Client does not give them),
-/// so none goes in. No rate goes in.
+/// outside a game. No rate goes in.
 fn card_coach(
     sd: Option<&StaticData>,
     champion: Option<i64>,
@@ -1111,7 +1086,6 @@ fn card_coach(
         champion,
         ctx,
         items: &team.items,
-        taken: &[],
         screen: u8::try_from(offer.screen).unwrap_or(0),
         allies: &team.allies,
     }))
@@ -10871,7 +10845,7 @@ mod tests {
     }
 
     #[test]
-    fn the_coach_reads_the_screen_items_and_allies_and_no_taken_card() {
+    fn the_coach_reads_the_screen_items_and_allies() {
         let sd = grade_sd();
         // Screen 2 of the offer goes in as screen 2. A screen past 255 is unknown, not a wrap.
         let team = CoachTeam {
@@ -10886,7 +10860,6 @@ mod tests {
             champion: LUX,
             ctx: None,
             items: &team.items,
-            taken: &[],
             screen: 2,
             allies: &team.allies,
         });
@@ -10900,7 +10873,6 @@ mod tests {
             champion: LUX,
             ctx: None,
             items: &team.items,
-            taken: &[],
             allies: &team.allies,
         });
         assert_eq!(far, unknown);
@@ -11211,7 +11183,7 @@ mod tests {
 
     #[test]
     fn every_coach_reason_and_verdict_fits_its_row_in_both_languages() {
-        use coach::{Stat, Trait, Verdict, Why};
+        use coach::{Trait, Verdict, Why};
         use suggest::kiwi_profile::{Dmg, Reach};
         let ctx = egui::Context::default();
         theme::setup(&ctx);
@@ -11250,23 +11222,9 @@ mod tests {
             Trait::Summons,
             Trait::Area,
         ];
-        let stats = [
-            Stat::Ap,
-            Stat::Ad,
-            Stat::AttackSpeed,
-            Stat::OnHit,
-            Stat::Crit,
-            Stat::Haste,
-            Stat::Health,
-            Stat::SelfHeal,
-            Stat::Shield,
-            Stat::AllyAid,
-            Stat::Pen,
-        ];
         let dmgs = [Dmg::Ap, Dmg::Ad, Dmg::Mixed];
         let mut whys: Vec<Why> = Vec::new();
         whys.extend(traits.iter().flat_map(|&t| [Why::Uses(t), Why::Lacks(t)]));
-        whys.extend(stats.iter().map(|&s| Why::PairsWith(s)));
         for d in dmgs {
             whys.extend([
                 Why::Damage(d),
@@ -11279,8 +11237,6 @@ mod tests {
         whys.extend([
             Why::Early,
             Why::Late,
-            Why::Feeds(1),
-            Why::Feeds(77),
             Why::VsTanks(5),
             Why::VsHealers(5),
             Why::VsFed(LUX),

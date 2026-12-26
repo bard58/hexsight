@@ -71,7 +71,6 @@ fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Coa
         champion,
         ctx: None,
         items: &[],
-        taken: &[],
         screen,
         allies: &[],
     })
@@ -346,7 +345,6 @@ fn judge_screens() {
             champion,
             ctx: Some(&ctx),
             items: &[],
-            taken: &[],
             screen,
             allies: &[],
         });

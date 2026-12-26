@@ -1,11 +1,11 @@
 //! The coach of the Mayhem card screen: a letter (S, A, B or C) and short reasons for each
 //! offered card, and a verdict for the whole screen.
 //!
-//! The inputs are the reviewed facts of each card (`kiwi_cards`), the reviewed traits of your
-//! champion (`kiwi_champs`, or the roles when the table has no row), your items, the cards that
-//! you took this game, the pick screen, your allies and, in a game, the enemy team. No rate of any
-//! card, item or champion goes in. The weights are Hexsight's own judgement: the tests pin the
-//! order of the cards, not the numbers.
+//! The inputs are the letter of each champion and card pair (`kiwi_fit`), the reviewed facts of
+//! each card (`kiwi_cards`), the reviewed traits of your champion (`kiwi_champs`, or the roles when
+//! the table has no row), your items, the pick screen, your allies and, in a game, the enemy team.
+//! No rate of any card, item or champion goes in. The weights are Hexsight's own judgement: the
+//! tests pin the order of the cards, not the numbers.
 //!
 //! The module is pure. It reads and writes nothing.
 
@@ -63,22 +63,6 @@ pub enum Trait {
     Area,
 }
 
-/// A stat that two cards share ("Pairs with your crit cards").
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stat {
-    Ap,
-    Ad,
-    AttackSpeed,
-    OnHit,
-    Crit,
-    Haste,
-    Health,
-    SelfHeal,
-    Shield,
-    AllyAid,
-    Pen,
-}
-
 /// Why a card got its letter. Each value carries only what its line of text needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
@@ -90,7 +74,7 @@ pub enum Why {
     Damage(Dmg),
     /// The card serves only the other damage type. It carries the type of the card.
     WrongDamage(Dmg),
-    /// Your items or cards decide the damage type, and the card fits it ("Your items lean AP").
+    /// Your items decide the damage type, and the card fits it ("Your items lean AP").
     Build(Dmg),
     /// The card works only at this range, and your champion has the other one.
     WrongReach(Reach),
@@ -98,10 +82,6 @@ pub enum Why {
     Early,
     /// A card that grows over time, on a late screen ("Stacks slowly: late for it").
     Late,
-    /// The card shares a stat with cards that you took ("Pairs with your crit cards").
-    PairsWith(Stat),
-    /// The card feeds a card that you took, or the other way round. It carries the id of that card.
-    Feeds(i64),
     /// The enemy has this many tanks.
     VsTanks(u8),
     /// The enemy has this many healers.
@@ -174,8 +154,6 @@ pub struct CoachInput<'a> {
     pub ctx: Option<&'a GameContext>,
     /// The item ids that you own.
     pub items: &'a [i64],
-    /// The card ids that you took this game.
-    pub taken: &'a [i64],
     /// The pick screen, 1 to 4. 0 when it is not known.
     pub screen: u8,
     /// The champion ids of your allies, without you.
@@ -196,8 +174,8 @@ const REASON_MIN: i32 = 2;
 // Base points.
 const POWER: [i32; 3] = [0, 1, 3];
 /// The most power points of a card when no fit point names a trait of your champion. Such a card
-/// also stays below `A_MIN` before the timing, the cards you took and the teams: power and general
-/// stats alone do not make an A.
+/// also stays below `A_MIN` before the timing and the teams: power and general stats alone do not
+/// make an A.
 const POWER_UNNAMED: i32 = 1;
 const RANDOM: i32 = 5;
 
@@ -251,8 +229,7 @@ const STAT_WRONG: i32 = -2;
 /// Less than one matching stat: a card for both types fits a champion of one type only a little.
 const STAT_BOTH: i32 = 2;
 
-// Build direction: gold of damage items, and a taken AP or AD card counts as this much gold.
-const BUILD_CARD_GOLD: f32 = 800.0;
+// Build direction: gold of damage items.
 const BUILD_MIN_GOLD: f32 = 800.0;
 /// A champion with one damage type follows the items only from this gold on.
 const BUILD_OVERRIDE_GOLD: f32 = 2500.0;
@@ -260,12 +237,6 @@ const BUILD_OVERRIDE_GOLD: f32 = 2500.0;
 // Timing.
 const STACKS_EARLY: i32 = 2;
 const STACKS_LATE: [i32; 2] = [-3, -5];
-
-// Cards already taken.
-const PAIR: i32 = 2;
-const PAIR_MAX: i32 = 5;
-const FEED: i32 = 2;
-const FEED_MAX: i32 = 4;
 
 // Enemy team.
 const TANKS_MIN: usize = 2;
@@ -289,32 +260,6 @@ const AID_CARRIES: i32 = 2;
 const ALLIES_KNOWN: usize = 3;
 const NO_FRONT: i32 = 3;
 
-/// The scales that make two cards a pair, with the stat that the reason names.
-const PAIRS: [(u32, Stat); 12] = [
-    (scale::CRIT, Stat::Crit),
-    (scale::ON_HIT, Stat::OnHit),
-    (scale::ATTACK_SPEED, Stat::AttackSpeed),
-    (scale::HASTE, Stat::Haste),
-    (scale::ALLY_AID, Stat::AllyAid),
-    (scale::HS_POWER, Stat::AllyAid),
-    (scale::PEN, Stat::Pen),
-    (scale::HEALTH, Stat::Health),
-    (scale::SELF_HEAL, Stat::SelfHeal),
-    (scale::SELF_SHIELD, Stat::Shield),
-    (scale::AP, Stat::Ap),
-    (scale::AD, Stat::Ad),
-];
-
-/// A need of one card and a scale of another card that feeds it.
-const FEEDS: [(u32, u32); 6] = [
-    (need::AUTOS, scale::ATTACK_SPEED),
-    (need::SPELLS, scale::HASTE),
-    (need::ULT, scale::HASTE),
-    (need::HARD_CC, scale::CC),
-    (need::CLOSE, scale::HEALTH),
-    (need::FAR, scale::RANGE),
-];
-
 /// The score of a card and its reasons with their points.
 type Scored = (i32, Option<Why>, Vec<(i32, Why)>);
 
@@ -335,12 +280,7 @@ fn coach_with(
 ) -> Coaching {
     let sd = input.sd;
     let facts = |id: i64| sd.augments.get(&id).and_then(|a| facts_of(&a.api));
-    let taken: Vec<(i64, CardFacts)> = input
-        .taken
-        .iter()
-        .filter_map(|&id| facts(id).map(|f| (id, f)))
-        .collect();
-    let me = Me::new(input, &taken);
+    let me = Me::new(input);
     let team = Team::new(input);
     let foes = Foes::new(input);
 
@@ -354,7 +294,7 @@ fn coach_with(
                 .and_then(|a| fit_of(me.t.alias, &a.api));
             (
                 id,
-                facts(id).map(|f| score(&f, &me, &taken, input.screen, &team, &foes, fit)),
+                facts(id).map(|f| score(&f, &me, input.screen, &team, &foes, fit)),
             )
         })
         .collect();
@@ -464,16 +404,16 @@ struct Me {
     t: Traits,
     /// The damage type after the build direction.
     dmg: Dmg,
-    /// True when the items or cards decided `dmg`.
+    /// True when the items decided `dmg`.
     by_build: bool,
     /// The points that your crit items add to a crit card over the crit of your champion.
     crit_gain: i32,
 }
 
 impl Me {
-    fn new(input: &CoachInput, taken: &[(i64, CardFacts)]) -> Me {
+    fn new(input: &CoachInput) -> Me {
         let mut t = traits_of(input.sd, input.champion);
-        let build = build_dmg(input.sd, input.items, taken);
+        let build = build_dmg(input.sd, input.items);
         let (dmg, by_build) = match (t.dmg, build) {
             (Dmg::Mixed, Some((d, _))) => (d, true),
             (own, Some((d, gold))) if d != own && gold >= BUILD_OVERRIDE_GOLD => (d, true),
@@ -506,17 +446,10 @@ fn owned(sd: &StaticData, items: &[i64], bit: u16) -> usize {
         .count()
 }
 
-/// The damage type that your items and taken cards lean to, with the gold behind it. `None` when
-/// they say little or lean both ways.
-fn build_dmg(sd: &StaticData, items: &[i64], taken: &[(i64, CardFacts)]) -> Option<(Dmg, f32)> {
-    let (mut ap, mut ad) = super::item_gold(sd, items);
-    for (_, f) in taken {
-        match f.dmg {
-            CardDmg::Ap => ap += BUILD_CARD_GOLD,
-            CardDmg::Ad => ad += BUILD_CARD_GOLD,
-            CardDmg::Any => {}
-        }
-    }
+/// The damage type that your items lean to, with the gold behind it. `None` when they say little or
+/// lean both ways.
+fn build_dmg(sd: &StaticData, items: &[i64]) -> Option<(Dmg, f32)> {
+    let (ap, ad) = super::item_gold(sd, items);
     if ap + ad < BUILD_MIN_GOLD {
         return None;
     }
@@ -700,14 +633,13 @@ impl Foes {
 fn score(
     f: &CardFacts,
     me: &Me,
-    taken: &[(i64, CardFacts)],
     screen: u8,
     team: &Team,
     foes: &Foes,
     fit: Option<(Grade, FitWhy)>,
 ) -> Scored {
     if let Some((grade, why)) = fit {
-        return score_fit(f, me, taken, screen, team, foes, grade, why);
+        return score_fit(f, me, screen, team, foes, grade, why);
     }
     let mut why: Vec<(i32, Why)> = Vec::new();
     if f.random {
@@ -764,7 +696,6 @@ fn score(
         why.push((p, w));
     };
     timing(f, screen, &mut add);
-    synergy(f, taken, &mut add);
     enemy(f, foes, &mut add);
     own_team(f, t, team, &mut add);
     (total, None, why)
@@ -773,12 +704,10 @@ fn score(
 /// The score of a card that the fit table has: the letter of the table sets the base points and
 /// the first reason. The fit of the card with your champion (scales, needs, power) is not used
 /// here, because the table already holds it. The context goes on top: your items, the timing,
-/// the cards you took, the enemy team and your team.
-#[allow(clippy::too_many_arguments)]
+/// the enemy team and your team.
 fn score_fit(
     f: &CardFacts,
     me: &Me,
-    taken: &[(i64, CardFacts)],
     screen: u8,
     team: &Team,
     foes: &Foes,
@@ -803,8 +732,8 @@ fn score_fit(
     };
     let mut total = base;
     let mut why: Vec<(i32, Why)> = Vec::new();
-    // The build direction: your items and cards lean to a damage type that your champion does
-    // not have on its own.
+    // The build direction: your items lean to a damage type that your champion does not have on
+    // its own.
     if me.by_build {
         let mut fit: Vec<(i32, Option<Why>)> = Vec::new();
         damage_fit(f, me, &mut fit);
@@ -822,7 +751,6 @@ fn score_fit(
         add(me.crit_gain, Why::Uses(Trait::Crit));
     }
     timing(f, screen, &mut add);
-    synergy(f, taken, &mut add);
     enemy(f, foes, &mut add);
     own_team(f, &me.t, team, &mut add);
     if gate.is_some() {
@@ -1129,43 +1057,6 @@ fn timing(f: &CardFacts, screen: u8, add: &mut dyn FnMut(i32, Why)) {
             (_, Some(i)) => add(STACKS_LATE[i], Why::Late),
             _ => {}
         }
-    }
-}
-
-fn synergy(f: &CardFacts, taken: &[(i64, CardFacts)], add: &mut dyn FnMut(i32, Why)) {
-    // Shared stats: the stat that most taken cards share names the reason.
-    let mut best: Option<(i32, Stat)> = None;
-    let mut pair = 0;
-    for &(bit, stat) in &PAIRS {
-        if f.scales & bit == 0 {
-            continue;
-        }
-        let n = taken.iter().filter(|(_, t)| t.scales & bit != 0).count() as i32;
-        if n == 0 {
-            continue;
-        }
-        pair += PAIR * n;
-        if best.is_none_or(|(b, _)| n > b) {
-            best = Some((n, stat));
-        }
-    }
-    if let Some((_, stat)) = best {
-        add(pair.min(PAIR_MAX), Why::PairsWith(stat));
-    }
-    // Feeds: a need of one card that a scale of the other serves.
-    let mut feed = 0;
-    let mut first: Option<i64> = None;
-    for (id, t) in taken {
-        let feeds = FEEDS.iter().any(|&(n, s)| {
-            (t.needs & n != 0 && f.scales & s != 0) || (f.needs & n != 0 && t.scales & s != 0)
-        });
-        if feeds {
-            feed += FEED;
-            first.get_or_insert(*id);
-        }
-    }
-    if let Some(id) = first {
-        add(feed.min(FEED_MAX), Why::Feeds(id));
     }
 }
 
