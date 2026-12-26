@@ -965,8 +965,8 @@ fn lacks_key(t: coach::Trait) -> Key {
 }
 
 /// The texts of a coach reason, the best first. A reason with a name has a second text without
-/// it, for a row where the name does not fit. No text holds a number: the counts of tanks,
-/// healers and carries stay out.
+/// it, for a row where the name does not fit. No text holds a number: the counts of tanks
+/// and carries stay out.
 fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
     use coach::Why as W;
     use suggest::kiwi_profile::{Dmg, Reach};
@@ -994,7 +994,6 @@ fn why_texts(lang: Lang, sd: &StaticData, why: coach::Why) -> Vec<String> {
         W::Early => t(Key::CoachEarly),
         W::Late => t(Key::CoachLate),
         W::VsTanks(_) => t(Key::CoachVsTanks),
-        W::VsHealers(_) => t(Key::CoachVsHealers),
         W::VsFed(id) => named(
             Key::CoachVsFed,
             sd.champions.get(&id).map(|c| c.name.as_str()),
@@ -11238,7 +11237,6 @@ mod tests {
             Why::Early,
             Why::Late,
             Why::VsTanks(5),
-            Why::VsHealers(5),
             Why::VsFed(LUX),
             Why::VsFed(7_777),
             Why::VsPoke(5),

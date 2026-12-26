@@ -706,7 +706,6 @@ table! {
     CoachEarly = "Early: time to grow it", "Erken, büyütmeye vaktin var";
     CoachLate = "Late in the game for it", "Bunun için artık geç";
     CoachVsTanks = "Good against their tanks", "Tanklara karşı etkili";
-    CoachVsHealers = "Cuts their healing", "İyileştirmeye karşı etkili";
     CoachVsFed = "Keeps you alive against {0}", "{0} karşısında hayatta tutar";
     CoachVsFedShort = "Holds up against their fed carry", "Fed rakibe karşı korur";
     CoachVsAp = "Their damage is mostly AP", "Rakip çoğunlukla AP vuruyor";

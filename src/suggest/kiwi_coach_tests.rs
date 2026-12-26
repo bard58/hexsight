@@ -672,12 +672,11 @@ fn synthetic(api: &str) -> Option<CardFacts> {
     match api {
         "melee" => Some(row(scale::AD, need::MELEE_ONLY)),
         "ranged" => Some(row(scale::AD, need::RANGED_ONLY)),
-        "antiheal" => Some(row(scale::ANTI_HEAL, 0)),
         _ => None,
     }
 }
 
-fn run_synthetic(champion: &str, cards: &[&str], ctx: Option<&GameContext>) -> Coaching {
+fn run_synthetic(champion: &str, cards: &[&str]) -> Coaching {
     let sd = sd_with(cards, &[champion]);
     let offers: Vec<i64> = (1..=cards.len() as i64).collect();
     coach_with(
@@ -685,7 +684,7 @@ fn run_synthetic(champion: &str, cards: &[&str], ctx: Option<&GameContext>) -> C
             offers: &offers,
             sd: &sd,
             champion: id_of(champion),
-            ctx,
+            ctx: None,
             items: &[],
             screen: 0,
             allies: &[],
@@ -697,32 +696,15 @@ fn run_synthetic(champion: &str, cards: &[&str], ctx: Option<&GameContext>) -> C
 
 #[test]
 fn a_melee_only_card_is_c_on_a_ranged_champion() {
-    let a = run_synthetic("Jinx", &["melee"], None);
+    let a = run_synthetic("Jinx", &["melee"]);
     assert_eq!(a.cards[0].grade, Some(Grade::C));
     assert_eq!(a.cards[0].reasons[0], Why::WrongReach(Reach::Melee));
-    let b = run_synthetic("Garen", &["ranged"], None);
+    let b = run_synthetic("Garen", &["ranged"]);
     assert_eq!(b.cards[0].grade, Some(Grade::C));
     assert_eq!(b.cards[0].reasons[0], Why::WrongReach(Reach::Ranged));
     // The right range has no cut.
-    let c = run_synthetic("Garen", &["melee"], None);
+    let c = run_synthetic("Garen", &["melee"]);
     assert!(c.cards[0].score > b.cards[0].score);
-}
-
-#[test]
-fn enemy_healers_raise_an_anti_heal_card() {
-    let calm = run_synthetic("Jinx", &["antiheal"], None).cards[0].score;
-    let healers = ctx_with(|g| g.healers = vec![101, 102]).unwrap();
-    let a = run_synthetic("Jinx", &["antiheal"], Some(&healers));
-    assert!(a.cards[0].score > calm);
-    assert_eq!(a.cards[0].reasons[0], Why::VsHealers(2));
-    // Less when your team cuts healing already.
-    let owned = ctx_with(|g| {
-        g.healers = vec![101, 102];
-        g.anti_heal = 2;
-    })
-    .unwrap();
-    let b = run_synthetic("Jinx", &["antiheal"], Some(&owned));
-    assert!(b.cards[0].score < a.cards[0].score && b.cards[0].score > calm);
 }
 
 // Fallback and unknown input.
@@ -1114,7 +1096,7 @@ fn two_enemy_tanks_raise_a_pen_card_on_the_table_path() {
 #[test]
 fn a_card_that_the_table_does_not_hold_uses_the_old_path() {
     // `synthetic` cards have no row in the fit table: the old fit decides.
-    let a = run_synthetic("Jinx", &["melee"], None);
+    let a = run_synthetic("Jinx", &["melee"]);
     assert_eq!(a.cards[0].grade, Some(Grade::C));
     assert!(a.cards[0].reasons.contains(&Why::WrongReach(Reach::Melee)));
     // A champion without a table row (no alias) uses the old path too.

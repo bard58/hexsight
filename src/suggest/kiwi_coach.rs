@@ -84,8 +84,6 @@ pub enum Why {
     Late,
     /// The enemy has this many tanks.
     VsTanks(u8),
-    /// The enemy has this many healers.
-    VsHealers(u8),
     /// This enemy champion is fed.
     VsFed(i64),
     /// The enemy damage is mostly this type.
@@ -242,10 +240,6 @@ const STACKS_LATE: [i32; 2] = [-3, -5];
 const TANKS_MIN: usize = 2;
 const PER_TANK: i32 = 2;
 const VS_TANKS_MAX: i32 = 6;
-const PER_HEALER: i32 = 2;
-const VS_HEALERS_MAX: i32 = 6;
-/// Your team cuts healing already when this many players own an item for it.
-const ANTI_HEAL_OWNED: u8 = 2;
 const VS_FED: i32 = 3;
 const VS_LEAN: i32 = 2;
 /// The enemy damage leans one way when the share of ability power is at most this, or at least
@@ -580,11 +574,9 @@ impl Team {
 #[derive(Default)]
 struct Foes {
     tanks: usize,
-    healers: usize,
     poke: usize,
     fed: Option<i64>,
     lean: Option<Dmg>,
-    anti_heal: u8,
 }
 
 impl Foes {
@@ -593,7 +585,6 @@ impl Foes {
             return Foes::default();
         };
         let mut tanks: Vec<i64> = c.tanks.clone();
-        let mut healers: Vec<i64> = c.healers.clone();
         let mut poke = 0;
         for f in c.foes.iter().filter(|f| f.champion > 0) {
             let Some(t) = known_traits(input.sd, f.champion) else {
@@ -601,9 +592,6 @@ impl Foes {
             };
             if t.tank >= 3 && !tanks.contains(&f.champion) {
                 tanks.push(f.champion);
-            }
-            if t.self_heal >= 3 && !healers.contains(&f.champion) {
-                healers.push(f.champion);
             }
             if t.poke >= 2 {
                 poke += 1;
@@ -620,11 +608,9 @@ impl Foes {
         });
         Foes {
             tanks: tanks.len(),
-            healers: healers.len(),
             poke,
             fed: c.fed.map(|f| f.champion),
             lean,
-            anti_heal: c.anti_heal,
         }
     }
 }
@@ -1066,13 +1052,6 @@ fn enemy(f: &CardFacts, foes: &Foes, add: &mut dyn FnMut(i32, Why)) {
     if s & scale::PEN != 0 && foes.tanks >= TANKS_MIN {
         let p = (PER_TANK * (foes.tanks as i32 - 1)).min(VS_TANKS_MAX);
         add(p, Why::VsTanks(n(foes.tanks)));
-    }
-    if s & scale::ANTI_HEAL != 0 && foes.healers >= 1 {
-        let mut p = (PER_HEALER * (foes.healers as i32 + 1)).min(VS_HEALERS_MAX);
-        if foes.anti_heal >= ANTI_HEAL_OWNED {
-            p /= 2;
-        }
-        add(p, Why::VsHealers(n(foes.healers)));
     }
     if s & (scale::HEALTH | scale::SELF_SHIELD) != 0 {
         if let Some(champion) = foes.fed {
