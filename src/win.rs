@@ -50,6 +50,66 @@ unsafe fn image_path(pid: u32) -> Option<PathBuf> {
     }
 }
 
+/// The TCP ports of this PC that a program listens on. `None` when Windows does not tell.
+///
+/// A connect to a closed port of 127.0.0.1 fails only after about 2 seconds, because
+/// Windows tries again. The table of listeners gives the same answer at once. It holds the
+/// listeners of every user and of elevated programs, and reading it opens no process.
+pub fn listening_ports() -> Option<Vec<u16>> {
+    use std::mem::{offset_of, size_of};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        MIB_TCP6ROW_OWNER_PID, MIB_TCPROW_OWNER_PID,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6};
+    let mut ports = listener_ports(
+        AF_INET,
+        size_of::<MIB_TCPROW_OWNER_PID>() / 4,
+        offset_of!(MIB_TCPROW_OWNER_PID, dwLocalPort) / 4,
+    )?;
+    // An IPv6 listener can take IPv4 connections too.
+    ports.extend(listener_ports(
+        AF_INET6,
+        size_of::<MIB_TCP6ROW_OWNER_PID>() / 4,
+        offset_of!(MIB_TCP6ROW_OWNER_PID, dwLocalPort) / 4,
+    )?);
+    Some(ports)
+}
+
+/// The ports of all TCP listeners of one address family. The table is a count and then the
+/// rows, all in 32-bit words: a row has `row` words, and the port is in the word `at`.
+fn listener_ports(family: u16, row: usize, at: usize) -> Option<Vec<u16>> {
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER,
+    };
+    let mut buf = vec![0u32; 2048];
+    // The table can grow between two calls: try again with more room.
+    for _ in 0..4 {
+        let mut size = (buf.len() * 4) as u32;
+        let result = unsafe {
+            GetExtendedTcpTable(
+                buf.as_mut_ptr().cast(),
+                &mut size,
+                0,
+                u32::from(family),
+                TCP_TABLE_OWNER_PID_LISTENER,
+                0,
+            )
+        };
+        match result {
+            NO_ERROR => {
+                let rows = buf.get(1..1 + buf[0] as usize * row)?;
+                // The port is in network byte order, in the low half of its word.
+                let port = |r: &[u32]| u16::from_be(r[at] as u16);
+                return Some(rows.chunks_exact(row).map(port).collect());
+            }
+            ERROR_INSUFFICIENT_BUFFER => buf = vec![0; size as usize / 4 + 256],
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// True while the virtual key is down. Works when another window has focus.
 pub fn key_down(vk: i32) -> bool {
     unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 }
@@ -742,6 +802,30 @@ mod tests {
             autostart_migration(false, true),
             AutostartMigration::Nothing
         );
+    }
+
+    #[test]
+    fn a_port_listens_only_while_a_program_listens_on_it() {
+        use std::net::TcpListener;
+        let port_listens = |port| listening_ports().map(|p| p.contains(&port));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert_eq!(port_listens(port), Some(true));
+        drop(listener);
+        assert_eq!(port_listens(port), Some(false));
+        // Port 0 is never a listener.
+        assert_eq!(port_listens(0), Some(false));
+        // A listener on all IPv6 addresses is in the other table.
+        if let Ok(listener) = TcpListener::bind("[::]:0") {
+            let port = listener.local_addr().unwrap().port();
+            assert_eq!(port_listens(port), Some(true));
+        }
+    }
+
+    #[test]
+    fn a_table_that_windows_does_not_give_is_no_answer() {
+        // No address family 9999: the caller must not read this as "nobody listens".
+        assert_eq!(listener_ports(9999, 6, 2), None);
     }
 
     #[test]

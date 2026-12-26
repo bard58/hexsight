@@ -7,6 +7,10 @@ All notable changes to this project are in this file. The format follows [Keep a
 ### Changed
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
 
+### Fixed
+- After a crash of the League Client, Hexsight no longer waits for two dead ports in each pass. A click on Reload answers at once, and the log no longer fills with timeout lines. A client that restarts, and a game that runs without the client, show within about 1 second.
+- After you close the client, Hexsight uses less of the processor: it searches the list of running programs every 30 seconds, not every 3 seconds, when it knows the League folder. A League install in a second folder can show up to 30 seconds after its start.
+
 ## [0.1.8] - 2026-12-21
 
 ### Changed
