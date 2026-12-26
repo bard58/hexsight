@@ -352,12 +352,8 @@ fn paint_form(ui: &mut Ui, series: &[f32], tip: &str) {
     let (left, right) = (r.left() + 3.0, r.right() - 3.0);
     let y = |v: f32| r.bottom() - 3.0 - v.clamp(0.0, 1.0) * (r.height() - 6.0);
     let guide = egui::Stroke::new(1.0, LABEL_3.gamma_multiply(0.5));
-    let mut x = left;
-    while x < right {
-        let to = (x + 4.0).min(right);
-        p.line_segment([pos2(x, y(0.5)), pos2(to, y(0.5))], guide);
-        x += 7.0;
-    }
+    let mid = [pos2(left, y(0.5)), pos2(right, y(0.5))];
+    p.extend(egui::Shape::dashed_line(&mid, guide, 4.0, 3.0));
     let n = series.len();
     let at = |i: usize| {
         let t = if n > 1 {
@@ -456,11 +452,6 @@ const CHOICE_COLS: usize = 3;
 const CHOICE_ICON: f32 = 56.0;
 const CHOICE_TEXT_H: f32 = 30.0;
 const CHOICE_ROW_H: f32 = CHOICE_ICON + 4.0 + CHOICE_TEXT_H + 10.0;
-
-/// The font of the champion name under an icon of the first step.
-fn choice_name_font() -> FontId {
-    FontId::new(12.0, semibold())
-}
 
 /// The tier badge on the corner of an icon of the first step, and how far it reaches
 /// out of the icon, in points.
@@ -673,16 +664,6 @@ pub struct Marks {
     pub fit: bool,
     /// The line with your own past picks of the card: your own history, not a conclusion.
     pub own: bool,
-}
-
-impl Default for Marks {
-    fn default() -> Self {
-        Self {
-            pairs: true,
-            fit: true,
-            own: true,
-        }
-    }
 }
 
 impl Settings {
@@ -1761,10 +1742,7 @@ fn position_label(lang: Lang, x: f32) -> &'static str {
 /// Name of a hotkey on the screen. `key_label` has the names that read the
 /// same in every language (F8, A, 5). Other codes show as "Key 45" / "Tuş 45".
 fn key_text(lang: Lang, vk: i32) -> String {
-    match vk {
-        0x70..=0x7B | 0x30..=0x39 | 0x41..=0x5A => key_label(vk),
-        _ => lang.fmt(Key::HotkeyCode, &[&vk]),
-    }
+    key_label(vk).unwrap_or_else(|| lang.fmt(Key::HotkeyCode, &[&vk]))
 }
 
 /// The cards that the pick screens before `screen` offered, in screen order.
@@ -1875,11 +1853,6 @@ impl WindowMode {
         )
     }
 
-    /// Does leaving this mode save the place of the overlay? Only an unlocked overlay may have moved.
-    fn saves_place_on_exit(self) -> bool {
-        self.unlocked()
-    }
-
     /// The hotkey of the overlay: it opens the overlay as a manual one, or closes it.
     fn toggled(self) -> WindowMode {
         match self {
@@ -1920,6 +1893,7 @@ impl WindowMode {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ModeChange {
     /// Save the place of the overlay first. The overlay was unlocked and is locked or gone now.
+    /// Only an unlocked overlay may have moved.
     save_place: bool,
     /// Set up the window again: the overlay opens or closes.
     switch_window: bool,
@@ -1930,7 +1904,7 @@ struct ModeChange {
 /// Pure plan for a change from `old` to `new`. No change gives the default (all false).
 fn mode_change(old: WindowMode, new: WindowMode) -> ModeChange {
     ModeChange {
-        save_place: old.saves_place_on_exit() && !new.unlocked(),
+        save_place: old.unlocked() && !new.unlocked(),
         switch_window: old.is_overlay() != new.is_overlay(),
         sync_mouse: old.is_overlay() && new.is_overlay() && old.unlocked() != new.unlocked(),
     }
@@ -2855,7 +2829,7 @@ fn mix_text(lang: Lang, ap_pct: u8) -> String {
         Key::CtxMix,
         &[
             &lang.pct(f32::from(ap_pct), 0),
-            &lang.pct(f32::from(100 - ap_pct.min(100)), 0),
+            &lang.pct(f32::from(100 - ap_pct), 0),
         ],
     )
 }
@@ -2879,8 +2853,8 @@ fn context_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> Opt
     if let Some(ap) = c.ap_pct {
         parts.push(mix_text(lang, ap));
     }
-    if c.fed.is_some() {
-        parts.push(fed_text(lang, sd, c, kind));
+    if let Some(f) = c.fed {
+        parts.push(fed_text(lang, sd, c, f, kind));
     }
     if c.healers.len() >= 2 {
         parts.push(lang.fmt(Key::CtxHealersN, &[&c.healers.len()]));
@@ -2889,11 +2863,8 @@ fn context_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> Opt
 }
 
 /// The fed enemy as words: "Fed: Caitlyn 9/1/4", with " · 3 crit items" after it when `kind` is on and
-/// the enemy has a build kind. An empty text without a fed enemy.
-fn fed_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> String {
-    let Some(f) = c.fed else {
-        return String::new();
-    };
+/// the enemy has a build kind.
+fn fed_text(lang: Lang, sd: &StaticData, c: &GameContext, f: suggest::Fed, kind: bool) -> String {
     let base = lang.fmt(
         Key::CtxFed,
         &[
@@ -2907,20 +2878,20 @@ fn fed_text(lang: Lang, sd: &StaticData, c: &GameContext, kind: bool) -> String 
     }
 }
 
-/// The build kind of the fed enemy: "3 crit items", "heals", or both joined with ", ". Only a kind
-/// with two items or more counts. `None` when the fed enemy has neither.
+/// The build kind of the fed enemy: "3 crit items", "heals", or both joined with ", ". `None` when the
+/// fed enemy has neither.
 fn kind_part(lang: Lang, c: &GameContext) -> Option<String> {
     let f = c.fed?;
     let foe = c.foes.iter().find(|x| x.champion == f.champion)?;
     let mut parts = Vec::new();
-    let (key, n) = match foe.kind {
-        suggest::FoeKind::Crit(n) => (Some(Key::CtxKindCrit), n),
-        suggest::FoeKind::Ap(n) => (Some(Key::CtxKindAp), n),
-        suggest::FoeKind::Ad(n) => (Some(Key::CtxKindAd), n),
-        suggest::FoeKind::Tank(n) => (Some(Key::CtxKindTank), n),
-        suggest::FoeKind::None => (None, 0),
+    let kind = match foe.kind {
+        suggest::FoeKind::Crit(n) => Some((Key::CtxKindCrit, n)),
+        suggest::FoeKind::Ap(n) => Some((Key::CtxKindAp, n)),
+        suggest::FoeKind::Ad(n) => Some((Key::CtxKindAd, n)),
+        suggest::FoeKind::Tank(n) => Some((Key::CtxKindTank, n)),
+        suggest::FoeKind::None => None,
     };
-    if let Some(key) = key.filter(|_| n >= 2) {
+    if let Some((key, n)) = kind {
         parts.push(lang.fmt(key, &[&n]));
     }
     if foe.heals {
@@ -2957,7 +2928,7 @@ fn names_of<'a>(sd: &'a StaticData, ids: &[i64]) -> Option<Vec<&'a str>> {
 
 /// The enemies that a rule reason is about, for their faces and names (F6). The damage rules take
 /// the two foes with the most gold of that side among those with half of their gold or more on it
-/// (a tie goes to the lower id). Anti-heal takes the healers (one healer: the fed one), the tank rule
+/// (a tie goes to the lower id). Anti-heal takes the healers, the tank rule
 /// the tanks, and the fed and killer rules their champion. A reason from the build data has none.
 fn reason_faces(r: Reason, ctx: &GameContext) -> Vec<i64> {
     let side = |ap: bool| {
@@ -2977,7 +2948,6 @@ fn reason_faces(r: Reason, ctx: &GameContext) -> Vec<i64> {
     match r {
         Reason::VsAp(_) => side(true),
         Reason::VsAd(_) => side(false),
-        Reason::AntiHeal(1) => ctx.healers.iter().take(1).copied().collect(),
         Reason::AntiHeal(_) => ctx.healers.clone(),
         Reason::VsTanks(_) => ctx.tanks.clone(),
         Reason::VsFed { champion, .. } | Reason::VsKiller { champion, .. } => vec![champion],
@@ -3101,18 +3071,11 @@ fn more_badge(face: Rect, text: Vec2) -> Rect {
 }
 
 /// How many times the killer of the recap killed you: the count of `Advice::killer` when it is that
-/// champion, else the count of the killer rule on an item, else one.
+/// champion, else one.
 fn killer_times(a: &Advice, champion: i64) -> u8 {
     a.killer
         .filter(|k| k.champion == champion)
-        .map(|k| k.times)
-        .or_else(|| {
-            a.items.iter().find_map(|p| match p.reason {
-                Reason::VsKiller { champion: c, times } if c == champion => Some(times),
-                _ => None,
-            })
-        })
-        .unwrap_or(1)
+        .map_or(1, |k| k.times)
 }
 
 /// The recap line while you are dead (F5), the fullest first: "Killed by Zed · 9/2/4 · 85% AD", then
@@ -3213,7 +3176,6 @@ fn summary_has_rows(c: &GameContext) -> bool {
         || !c.healers.is_empty()
         || !c.tanks.is_empty()
         || c.team_gold.is_some()
-        || anti_heal_text(Lang::En, c).is_some()
 }
 
 /// The text of the row "Grievous Wounds": how many allies own an item that cuts healing. The row
@@ -3594,7 +3556,7 @@ impl App {
     }
 
     /// Move to a new window mode. Every change of the mode goes through here. The exit from
-    /// the overlay (`leave`) and the lock change save the place of an unlocked overlay.
+    /// the overlay and the lock change save the place of an unlocked overlay.
     fn set_mode(&mut self, ctx: &egui::Context, new: WindowMode) {
         let old = self.mode;
         if new == old {
@@ -3602,7 +3564,7 @@ impl App {
         }
         let change = mode_change(old, new);
         if change.save_place {
-            self.leave(ctx);
+            self.save_overlay_place(ctx);
         }
         self.mode = new;
         if change.sync_mouse {
@@ -3614,15 +3576,8 @@ impl App {
         }
     }
 
-    /// The one place that saves the overlay place: leaving an unlocked overlay, or locking it again.
+    /// Remember where the overlay window sits now: leaving an unlocked overlay, or locking it again.
     /// Call it before the mode changes, while the window is still where the user left it.
-    fn leave(&mut self, ctx: &egui::Context) {
-        if self.mode.saves_place_on_exit() {
-            self.save_overlay_place(ctx);
-        }
-    }
-
-    /// Remember where the overlay window sits now.
     fn save_overlay_place(&mut self, ctx: &egui::Context) {
         if let Some(r) = ctx.input(|i| i.viewport().outer_rect) {
             self.settings.overlay_pos = Some(place_to_saved(r.min, ctx.zoom_factor()));
@@ -3633,7 +3588,6 @@ impl App {
     /// Set up the window for the mode in `self.mode`: style, level, mouse, zoom, size and place.
     fn switch_window(&mut self, ctx: &egui::Context) {
         let on = self.mode.is_overlay();
-        self.overlay_size = None;
         self.held_offer = None;
         // The overlay is hidden from screen captures, unless the user
         // wants it in recordings. Then the card reader skips its text.
@@ -4701,11 +4655,10 @@ impl App {
                 LABEL_2,
             )
         } else if let Some(e) = &v.error {
-            (
-                format!("{} · {}", lang.t(Key::OfflineData), lang.load_error(e)),
-                String::new(),
-                ORANGE,
-            )
+            let text = format!("{} · {}", lang.t(Key::OfflineData), lang.load_error(e));
+            // A text that is too long (an error with two causes) ends with "…", and the full text shows on hover.
+            tip = Some(text.clone());
+            (text, String::new(), ORANGE)
         } else if let Some(st) = &v.stats {
             let source = lang.fmt(Key::FooterSource, &[&st.source, &st.patch]);
             let games = lang.games(st.matches as u32, &fmt_n(lang, st.matches as u32));
@@ -4761,11 +4714,7 @@ impl App {
             color,
             room,
         );
-        // A text that is too long (an error with two causes) ends with "…", and the full text shows on hover.
-        if v.error.is_some() && self.page != Page::Settings {
-            tip = Some(left.clone());
-        }
-        if let Some(tip) = tip.filter(|_| self.page != Page::Settings) {
+        if let Some(tip) = tip {
             ui.interact(shown, ui.scope_id().with("footer"), Sense::hover())
                 .on_hover_text(tip);
         }
@@ -4893,7 +4842,7 @@ impl App {
                 self.team_card(ui, v);
                 self.spells_card(ui, v);
                 // The note at the right of the header says that the sets are in the shop.
-                let shop = (v.mine.is_some() && v.sets_written == v.mine)
+                let shop = (v.sets_written == v.mine)
                     .then(|| format!("{} {}", glyph::CHECK, lang.t(Key::ShopReady)));
                 section_note(
                     ui,
@@ -5120,12 +5069,11 @@ impl App {
                 let grid = choice_grid(width, choices.len());
                 let height = grid.last().map_or(0.0, |r| r.bottom()) + 4.0 + CHOICE_TEXT_H;
                 let (area, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                let (gaps, shares) = (mate_gaps(v), mix_shares(v));
+                let gaps = mate_gaps(v);
                 for (&id, at) in choices.iter().zip(&grid) {
                     let row = v.stats.as_ref().and_then(|s| s.champions.get(&id)).copied();
-                    let fills = gaps.map_or_else(Vec::new, |g| {
-                        suggest::kiwi_profile::fills(id, &g, sd, &shares)
-                    });
+                    let fills =
+                        gaps.map_or_else(Vec::new, |g| suggest::kiwi_profile::fills(id, &g, sd));
                     self.choice_cell(
                         ui,
                         sd,
@@ -5193,7 +5141,7 @@ impl App {
         // The name sits under the icon, centered, and ends with "…" in a column that is too narrow for it.
         let mut job = egui::text::LayoutJob::single_section(
             c.name.clone(),
-            egui::TextFormat::simple(choice_name_font(), LABEL),
+            egui::TextFormat::simple(FontId::new(12.0, semibold()), LABEL),
         );
         job.wrap.max_width = (col_w - 4.0).max(10.0);
         job.wrap.max_rows = 1;
@@ -5258,7 +5206,7 @@ impl App {
             self.settings.min_games,
         );
         kit::section(ui, &lang.upper(lang.t(Key::SecBench)));
-        let (gaps, shares) = (mate_gaps(v), mix_shares(v));
+        let gaps = mate_gaps(v);
         let mut asked = None;
         kit::group(ui, |ui| {
             let width = ui.available_width();
@@ -5268,9 +5216,8 @@ impl App {
                 Sense::hover(),
             );
             for (cell, at) in cells.iter().zip(&grid) {
-                let fills = gaps.map_or_else(Vec::new, |g| {
-                    suggest::kiwi_profile::fills(cell.id, &g, sd, &shares)
-                });
+                let fills =
+                    gaps.map_or_else(Vec::new, |g| suggest::kiwi_profile::fills(cell.id, &g, sd));
                 if self.bench_cell(ui, sd, cell, &fills, at.translate(area.min.to_vec2())) {
                     asked = Some(cell.id);
                 }
@@ -5493,9 +5440,7 @@ impl App {
         let Some([a, b]) = spell_suggestion(cs, sd, self.settings.min_games) else {
             return;
         };
-        let (Some(first), Some(second)) = (sd.spells.get(&a), sd.spells.get(&b)) else {
-            return;
-        };
+        let (first, second) = (&sd.spells[&a], &sd.spells[&b]);
         ui.add_space(8.0);
         kit::group(ui, |ui| {
             let (row, _) =
@@ -6126,8 +6071,7 @@ impl App {
             );
         });
         if fix {
-            let ctx = ui.ctx().clone();
-            self.fix_borderless(&ctx);
+            self.fix_borderless(ui.ctx());
         }
         if retry {
             let _ = self.h.cmd.send(Cmd::Reload);
@@ -6144,11 +6088,7 @@ impl App {
     /// turns it on. Either answer ends the question for good.
     fn answer_autostart(&mut self, yes: bool, no: bool) {
         if yes {
-            self.autostart = if crate::win::set_autostart(true) {
-                true
-            } else {
-                crate::win::autostart_enabled()
-            };
+            self.autostart = crate::win::set_autostart(true) || crate::win::autostart_enabled();
         }
         if yes || no {
             self.settings.autostart_asked = true;
@@ -6362,7 +6302,7 @@ impl App {
     /// The page never shows a win rate of an augment. That the games stay on this PC is said in Settings > About.
     fn games_ui(&mut self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
-        let Some(sd) = v.sd.clone() else {
+        let Some(sd) = v.sd.as_deref() else {
             return Self::loading(ui, lang.t(Key::LoadingData));
         };
         if v.history.is_empty() {
@@ -6398,17 +6338,17 @@ impl App {
                 (StatsTab::Records, lang.t(Key::TabRecords)),
             ];
             kit::segmented(ui, "stats_tab", &mut self.stats_tab, &tabs);
-            self.filter_chips(ui, &sd);
+            self.filter_chips(ui, sd);
             match (self.stats_tab, &st.extra) {
-                (StatsTab::Games, _) => self.games_tab(ui, &sd, v, &st, now, &*zone),
+                (StatsTab::Games, _) => self.games_tab(ui, sd, v, &st, now, &*zone),
                 (StatsTab::Champions, StatsExtra::Champions { counts, highlights }) => {
-                    self.champions_tab(ui, &sd, counts, highlights)
+                    self.champions_tab(ui, sd, counts, highlights)
                 }
                 (StatsTab::Augments, StatsExtra::Augments(counts)) => {
-                    self.augments_tab(ui, &sd, counts)
+                    self.augments_tab(ui, sd, counts)
                 }
                 (StatsTab::Records, StatsExtra::Records(records)) => {
-                    self.records_tab(ui, &sd, records, now, &*zone)
+                    self.records_tab(ui, sd, records, now, &*zone)
                 }
                 // The tab changed in this frame. The numbers of the new tab come in the next one.
                 _ => {}
@@ -6494,16 +6434,15 @@ impl App {
             // The last ten results, the oldest at the left and the newest at the right end (the
             // tooltip says so). A win is a filled disc and a loss a ring, so the result does not
             // depend on the color alone. The score follows the dots.
-            let recent: Vec<bool> = p.last.iter().rev().copied().collect();
-            let wins = recent.iter().filter(|w| **w).count();
-            let losses = recent.len() - wins;
+            let wins = p.last.iter().filter(|w| **w).count();
+            let losses = p.last.len() - wins;
             ui.horizontal(|ui| {
                 ui.label(caption(lang.t(Key::GamesLast10)));
                 let (r, resp) = ui.allocate_exact_size(
-                    vec2(recent.len() as f32 * RESULT_DOT_STEP, 16.0),
+                    vec2(p.last.len() as f32 * RESULT_DOT_STEP, 16.0),
                     Sense::hover(),
                 );
-                for (i, win) in recent.iter().enumerate() {
+                for (i, win) in p.last.iter().rev().enumerate() {
                     paint_result_dot(
                         ui.painter(),
                         pos2(
@@ -6688,7 +6627,7 @@ impl App {
                     lang.games(c.games, &c.games.to_string()),
                     lang.wins(c.wins)
                 );
-                let rate = c.wins as f32 / c.games.max(1) as f32;
+                let rate = c.wins as f32 / c.games as f32;
                 let rows = [
                     (
                         champ.name.as_str(),
@@ -7512,9 +7451,9 @@ impl App {
             pill_word_font(),
             LABEL,
         );
-        let hint_text = drag_hint.as_ref().map(|t| {
+        let hint_text = drag_hint.map(|t| {
             ui.painter()
-                .layout_no_wrap(t.clone(), FontId::new(12.0, bold()), ORANGE)
+                .layout_no_wrap(t, FontId::new(12.0, bold()), ORANGE)
         });
         // 16 points of room, the dot (6) and 7 more, the text, 18 points of room.
         let text_w = hint_text
@@ -7605,8 +7544,7 @@ impl App {
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
                 );
                 if self.fix_button(&mut child, v) {
-                    let ctx = ui.ctx().clone();
-                    self.fix_borderless(&ctx);
+                    self.fix_borderless(ui.ctx());
                 }
             }
         }
@@ -7621,8 +7559,7 @@ impl App {
                 &[&key_text(lang, self.settings.overlay_key)],
             );
             if click.on_hover_text(tip).clicked() {
-                let ctx = ui.ctx().clone();
-                self.set_mode(&ctx, self.mode.pill_clicked());
+                self.set_mode(ui.ctx(), self.mode.pill_clicked());
             }
         }
         Rect::from_min_max(pill.min, pos2(pill.min.x + width, bottom))
@@ -8105,16 +8042,13 @@ impl App {
     /// tooltip says so. It shows only the rows that have data.
     fn summary_card(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
-        let (Some(sd), Some(c)) = (&v.sd, v.advice.as_deref().and_then(|a| a.ctx.as_ref())) else {
+        let (Some(sd), Some(a)) = (&v.sd, v.advice.as_deref()) else {
             return;
         };
-        if !summary_has_rows(c) {
+        let Some(c) = a.ctx.as_ref().filter(|c| summary_has_rows(c)) else {
             return;
-        }
-        let tip = v
-            .advice
-            .as_deref()
-            .map_or_else(|| lang.t(Key::CtxTip).to_string(), |a| summary_tip(lang, a));
+        };
+        let tip = summary_tip(lang, a);
         kit::section(ui, &lang.upper(lang.t(Key::SecThisGame)));
         ui.scope(|ui| {
             kit::group(ui, |ui| {
@@ -8168,13 +8102,11 @@ impl App {
                         pos2(row.left(), row.center().y - SUMMARY_ICON / 2.0),
                         Vec2::splat(SUMMARY_ICON),
                     );
-                    match sd.champions.get(&f.champion) {
-                        Some(ch) => self.paint_icon(ui, &ch.icon, icon, 5),
-                        None => {
-                            ui.painter()
-                                .rect_filled(icon, CornerRadius::same(5), SURFACE_2);
-                        }
-                    }
+                    let url = sd
+                        .champions
+                        .get(&f.champion)
+                        .map_or("", |ch| ch.icon.as_str());
+                    self.paint_icon(ui, url, icon, 5);
                     let level = (f.level > 0).then(|| lang.fmt(Key::Level, &[&f.level]));
                     let level_w = level.as_ref().map_or(0.0, |t| {
                         ui.painter()
@@ -8197,7 +8129,10 @@ impl App {
                     let font = FontId::new(12.5, semibold());
                     // The kind of the fed enemy drops first when the row is too wide.
                     let text = fit_or_last(
-                        vec![fed_text(lang, sd, c, true), fed_text(lang, sd, c, false)],
+                        vec![
+                            fed_text(lang, sd, c, *f, true),
+                            fed_text(lang, sd, c, *f, false),
+                        ],
                         |t| {
                             ui.painter()
                                 .layout_no_wrap(t.to_string(), font.clone(), LABEL)
@@ -8477,13 +8412,7 @@ impl App {
         );
         let item = sd.items.get(&p.id);
         let icon = Rect::from_min_size(rect.min + vec2(5.0, 4.0), Vec2::splat(28.0));
-        match item {
-            Some(it) => self.paint_icon(ui, &it.icon, icon, 7),
-            None => {
-                ui.painter()
-                    .rect_filled(icon, CornerRadius::same(7), SURFACE_2);
-            }
-        }
+        self.paint_icon(ui, item.map_or("", |it| it.icon.as_str()), icon, 7);
         if a.has_gold && p.ready {
             // While you are dead, a pick that turns ready glows: the outline fades in and the dot
             // pulses twice, then the outline rests at a low alpha.
@@ -8556,9 +8485,9 @@ impl App {
         if let Some(cf) = a.ctx.as_ref().and_then(|c| cell_faces(lang, p.reason, c)) {
             // The faces of the enemies and a short word, when every face has its icon and all fits.
             let faces = &cf.faces;
-            let urls: Vec<String> = faces
+            let urls: Vec<&str> = faces
                 .iter()
-                .filter_map(|id| sd.champions.get(id).map(|c| c.icon.clone()))
+                .filter_map(|id| sd.champions.get(id).map(|c| c.icon.as_str()))
                 .collect();
             let loaded: Option<Vec<egui::load::Bytes>> =
                 urls.iter().map(|u| self.bytes(u)).collect();
@@ -8747,10 +8676,10 @@ mod tests {
     fn a_moved_overlay_saves_its_place_on_every_exit() {
         // Ctrl+F8, drag, then F8, or a click on the pill, or the end of the game.
         let unlocked = MANUAL.lock_toggled();
-        assert!(unlocked.saves_place_on_exit());
+        assert!(unlocked.unlocked());
         assert_eq!(unlocked.toggled(), WindowMode::Main);
         let auto_unlocked = AUTO.lock_toggled();
-        assert!(auto_unlocked.saves_place_on_exit());
+        assert!(mode_change(auto_unlocked, WindowMode::Main).save_place);
         let (after, _) = phase_mode(
             auto_unlocked,
             GameFlags {
@@ -8763,8 +8692,8 @@ mod tests {
         );
         assert_eq!(after, WindowMode::Main);
         // A locked overlay did not move: nothing to save.
-        assert!(!MANUAL.saves_place_on_exit());
-        assert!(!WindowMode::Main.saves_place_on_exit());
+        assert!(!MANUAL.unlocked());
+        assert!(!WindowMode::Main.unlocked());
     }
 
     #[test]
@@ -10509,22 +10438,21 @@ mod tests {
                 own: true,
             }
         );
-        assert_eq!(Marks::default(), s.marks());
         // An old settings.json has none of the keys: the marks load on.
         let s: Settings =
             serde_json::from_str(r#"{"tiers_only": true, "card_badges": true}"#).unwrap();
         assert!(s.top_highlight);
-        assert_eq!(s.marks(), Marks::default());
+        assert_eq!(s.marks(), Settings::default().marks());
         // A file that turned one off keeps it off, and nothing else changes.
         let s: Settings = serde_json::from_str(r#"{"top_highlight": false}"#).unwrap();
         assert!(!s.top_highlight);
-        assert_eq!(s.marks(), Marks::default());
+        assert_eq!(s.marks(), Settings::default().marks());
         let s: Settings = serde_json::from_str(r#"{"pair_hints": false}"#).unwrap();
         assert_eq!(
             s.marks(),
             Marks {
                 pairs: false,
-                ..Marks::default()
+                ..Settings::default().marks()
             }
         );
         let s: Settings = serde_json::from_str(r#"{"fit_marks": false}"#).unwrap();
@@ -10532,7 +10460,7 @@ mod tests {
             s.marks(),
             Marks {
                 fit: false,
-                ..Marks::default()
+                ..Settings::default().marks()
             }
         );
         // All three off, saved and loaded again, stay off.
@@ -15644,10 +15572,8 @@ mod tests {
                 assert_eq!(named_reason_text(lang, &tip_data(), r, &c), None, "{r:?}");
             }
         }
-        // The team rules take their lists, one healer is the fed one (the first), and the fed and
-        // killer rules take their champion.
+        // The team rules take their lists, and the fed and killer rules take their champion.
         assert_eq!(reason_faces(Reason::AntiHeal(2), &c), [6, 8]);
-        assert_eq!(reason_faces(Reason::AntiHeal(1), &c), [6]);
         assert_eq!(reason_faces(Reason::VsTanks(2), &c), [5, 3]);
         assert_eq!(
             reason_faces(
@@ -16062,11 +15988,9 @@ mod tests {
             assert_eq!(kind_part(Lang::En, &c).as_deref(), Some(en));
             assert_eq!(kind_part(Lang::Tr, &c).as_deref(), Some(tr));
         }
-        // No kind, a kind of one item, or no foe entry: no part.
-        for kind in [suggest::FoeKind::None, suggest::FoeKind::Crit(1)] {
-            c.foes[0].kind = kind;
-            assert_eq!(kind_part(Lang::En, &c), None);
-        }
+        // No kind, or no foe entry: no part.
+        c.foes[0].kind = suggest::FoeKind::None;
+        assert_eq!(kind_part(Lang::En, &c), None);
         c.foes.clear();
         assert_eq!(kind_part(Lang::En, &c), None);
     }
@@ -16118,8 +16042,8 @@ mod tests {
             let row_fits = |t: &str| text_width(&ctx, t, row_font.clone()) <= room;
             let shown = fit_or_last(
                 vec![
-                    fed_text(lang, &sd, &c, true),
-                    fed_text(lang, &sd, &c, false),
+                    fed_text(lang, &sd, &c, c.fed.unwrap(), true),
+                    fed_text(lang, &sd, &c, c.fed.unwrap(), false),
                 ],
                 row_fits,
             )
@@ -16139,7 +16063,7 @@ mod tests {
             short.foes[0].kind = suggest::FoeKind::Crit(3);
             // A short kind fits the overlay line as it is, and the English summary row. The Turkish row
             // is wider ("3 krit eşyası"), so there the kind may drop.
-            let full = fed_text(lang, &sd, &short, true);
+            let full = fed_text(lang, &sd, &short, short.fed.unwrap(), true);
             assert!(line_fits(&full), "{lang:?} {full}");
             if lang == Lang::En {
                 assert!(row_fits(&full), "{lang:?} {full}");
@@ -16197,8 +16121,6 @@ mod tests {
             champion: 6,
             times: 4,
         });
-        assert_eq!(killer_times(&a, 4), 2);
-        a.items[0].reason = Reason::Core(1);
         assert_eq!(killer_times(&a, 4), 1);
         assert_eq!(
             recap_texts(Lang::En, &sd, &a)[0],
@@ -16228,12 +16150,12 @@ mod tests {
             recap_texts(Lang::En, &sd, &ap)[0],
             "Killed by Soraka · 1/3/9 · 100% AP"
         );
-        // A repeat killer: the count from the killer rule, the score, and no share.
+        // A repeat killer: the count of the killer, the score, and no share.
         let mut repeat = dead_advice(4);
-        repeat.items[0].reason = Reason::VsKiller {
+        repeat.killer = Some(suggest::Killer {
             champion: 4,
             times: 3,
-        };
+        });
         assert_eq!(
             recap_texts(Lang::En, &sd, &repeat),
             ["Zed killed you 3 times · 9/2/4", "Zed killed you 3 times"]
@@ -16279,10 +16201,10 @@ mod tests {
                 let main = fit_or_last(texts, main_fits).unwrap();
                 assert!(fits(&shown), "{lang:?} {shown}");
                 assert!(main_fits(&main), "{lang:?} {main}");
-                a.items[0].reason = Reason::VsKiller {
+                a.killer = Some(suggest::Killer {
                     champion: killer,
                     times: 12,
-                };
+                });
                 let texts = recap_texts(lang, &sd, &a);
                 let shown = fit_or_last(texts, fits).unwrap();
                 assert!(fits(&shown), "{lang:?} {shown}");

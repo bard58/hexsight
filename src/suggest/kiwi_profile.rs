@@ -166,9 +166,9 @@ pub fn team_gaps(team: &[i64], sd: &StaticData, shares: &HashMap<i64, f32>) -> G
 }
 
 /// The gaps of `gaps` that `champion` fills. It is Hexsight's own rule on roles, not a rate.
-pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData, shares: &HashMap<i64, f32>) -> Vec<Fill> {
+pub fn fills(champion: i64, gaps: &Gaps, sd: &StaticData) -> Vec<Fill> {
     let mut out = Vec::new();
-    let p = Profile::of(sd, champion, shares.get(&champion).copied());
+    let p = Profile::of(sd, champion, None);
     if gaps.short_ap() && p.dmg == Dmg::Ap {
         out.push(Fill::AddsAp);
     }
@@ -255,9 +255,9 @@ mod tests {
         let g = team_gaps(&[1, 2, 3, 4, 1], &sd, &none);
         assert_eq!((g.ap, g.known), (0, 5));
         assert!(g.short_ap() && !g.short_ad() && g.no_front());
-        assert!(fills(6, &g, &sd, &none).contains(&Fill::AddsAp));
-        assert!(!fills(1, &g, &sd, &none).contains(&Fill::AddsAp));
-        assert_eq!(fills(5, &g, &sd, &none), vec![Fill::Front]);
+        assert!(fills(6, &g, &sd).contains(&Fill::AddsAp));
+        assert!(!fills(1, &g, &sd).contains(&Fill::AddsAp));
+        assert_eq!(fills(5, &g, &sd), vec![Fill::Front]);
     }
 
     #[test]
@@ -267,7 +267,7 @@ mod tests {
         let g = team_gaps(&[1, 2, 5, 4, 1], &sd, &none);
         assert_eq!(g.front, 1);
         assert!(!g.no_front());
-        assert!(!fills(5, &g, &sd, &none).contains(&Fill::Front));
+        assert!(!fills(5, &g, &sd).contains(&Fill::Front));
     }
 
     #[test]
@@ -278,7 +278,7 @@ mod tests {
         assert_eq!(g.known, 1);
         // One champion is not a team: no gap is clear yet.
         assert!(!g.any());
-        assert!(fills(0, &team_gaps(&[1, 2, 3, 4], &sd, &none), &sd, &none).is_empty());
+        assert!(fills(0, &team_gaps(&[1, 2, 3, 4], &sd, &none), &sd).is_empty());
     }
 
     #[test]
@@ -288,7 +288,7 @@ mod tests {
         let g = team_gaps(&[1, 4, 6, 7, 5], &sd, &none);
         assert!(!g.any());
         for id in 1..=7 {
-            assert!(fills(id, &g, &sd, &none).is_empty());
+            assert!(fills(id, &g, &sd).is_empty());
         }
     }
 

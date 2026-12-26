@@ -86,13 +86,13 @@ pub fn vk_for_key(key: egui::Key) -> Option<i32> {
     }
 }
 
-/// Name of a hotkey on the screen: "F8", "A", "5". Other codes show as "Key 45".
-pub fn key_label(vk: i32) -> String {
-    match vk {
+/// Name of a hotkey on the screen: "F8", "A", "5". `None` for other codes.
+pub fn key_label(vk: i32) -> Option<String> {
+    Some(match vk {
         0x70..=0x7B => format!("F{}", vk - 0x6F),
         0x30..=0x39 | 0x41..=0x5A => char::from(vk as u8).to_string(),
-        _ => format!("Key {vk}"),
-    }
+        _ => return None,
+    })
 }
 
 /// Screen rect of a window in pixels: left, top, right, bottom.
@@ -634,20 +634,20 @@ mod tests {
         codes.dedup();
         assert_eq!(codes.len(), 48);
         for vk in codes {
-            assert!(!key_label(vk).starts_with("Key "), "{vk}");
+            assert!(key_label(vk).is_some(), "{vk}");
         }
     }
 
     #[test]
     fn hotkeys_have_a_name_on_the_screen() {
-        assert_eq!(key_label(0x77), "F8");
-        assert_eq!(key_label(0x78), "F9");
-        assert_eq!(key_label(0x70), "F1");
-        assert_eq!(key_label(0x7B), "F12");
-        assert_eq!(key_label(0x41), "A");
-        assert_eq!(key_label(0x35), "5");
+        assert_eq!(key_label(0x77).as_deref(), Some("F8"));
+        assert_eq!(key_label(0x78).as_deref(), Some("F9"));
+        assert_eq!(key_label(0x70).as_deref(), Some("F1"));
+        assert_eq!(key_label(0x7B).as_deref(), Some("F12"));
+        assert_eq!(key_label(0x41).as_deref(), Some("A"));
+        assert_eq!(key_label(0x35).as_deref(), Some("5"));
         // Insert is not in the set. A hand-edited settings file can still use it.
-        assert_eq!(key_label(0x2D), "Key 45");
+        assert_eq!(key_label(0x2D), None);
     }
 
     #[test]
