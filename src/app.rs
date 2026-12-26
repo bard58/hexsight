@@ -10734,11 +10734,9 @@ mod tests {
 
     #[test]
     fn the_overlay_plate_is_near_opaque_and_has_a_light_edge() {
-        // Locked: 250 of 255 (before 230). Unlocked: fully opaque (before 250).
+        // Locked: near opaque. Unlocked: fully opaque.
         assert_eq!(overlay_fill(false).a(), 250);
         assert_eq!(overlay_fill(true).a(), 255);
-        // The outline is white at 80 (before 22). The shadow is soft: 6 points down, 18 points of
-        // blur, black at 110 of 255 (before a solid black rect, 3 points down, at 130).
         assert_eq!(overlay_edge().color, Color32::from_white_alpha(80));
         assert_eq!(
             overlay_shadow(),
@@ -11754,9 +11752,8 @@ mod tests {
         Arc::new((0..n).map(game).collect())
     }
 
-    /// The most points that the Settings page may need with its folds closed (before the compact
-    /// layout: about 1450). The test below measures the page in both languages. The card letter row
-    /// raised it from 1040.
+    /// The most points that the Settings page may need with its folds closed. The test below
+    /// measures the page in both languages.
     const SETTINGS_CLOSED_MAX_H: f32 = 1060.0;
 
     #[test]
@@ -12653,7 +12650,7 @@ mod tests {
             choices,
             ..Default::default()
         };
-        // `sets_written` and the details still name Swain of the game before.
+        // `sets_written` still names Swain of the game before.
         View {
             phase: Phase::ChampSelect,
             cs: Some(cs),
@@ -13148,7 +13145,7 @@ mod tests {
                 texts.iter().any(|t| t == open) && !texts.iter().any(|t| t == fix),
                 "{lang:?}: {texts:?}"
             );
-            // The Settings page shows it with the card reading rows.
+            // The Settings page shows it with the card reading rows: one more than with the tools folded.
             let v = View {
                 window_mode: Some(0),
                 read: ReadView {
@@ -13159,11 +13156,12 @@ mod tests {
             };
             let mut app = test_app(Settings::default(), lang);
             app.page = Page::Settings;
-            app.tools_open = true;
-            assert!(
-                window_texts(&mut app, &v, None).iter().any(|t| t == fix),
-                "{lang:?}"
-            );
+            let mut fixes = |open: bool| {
+                app.tools_open = open;
+                let texts = window_texts(&mut app, &v, Some(10_000.0));
+                texts.iter().filter(|t| *t == fix).count()
+            };
+            assert_eq!(fixes(true), fixes(false) + 1, "{lang:?}");
             // The warning banner at the top of the page has the fix too, so it shows with the tools folded.
             app.tools_open = false;
             let folded = window_texts(&mut app, &v, None);
