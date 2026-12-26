@@ -6,6 +6,7 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Changed
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
+- Reading the cards uses less processor time: the title band is resized row by row with SSE2 instructions. The resized image has the same bytes as before.
 
 ## [0.1.8] - 2026-12-21
 
