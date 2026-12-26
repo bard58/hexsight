@@ -191,8 +191,6 @@ const CARD_HOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 const PILL_W: f32 = 162.0;
 const PILL_H: f32 = 40.0;
 
-/// The fonts of the pill. The name is bold (before semibold), and the word has the
-/// full white of the labels (before the grey LABEL_2).
 fn pill_name_font() -> FontId {
     FontId::new(13.0, bold())
 }
@@ -214,13 +212,12 @@ fn pill_word(lang: Lang, phase: Phase, level: i64, picks_done: usize) -> String 
 }
 
 /// The plate of the overlay (the strip, the pill, the hint box): near opaque so the
-/// game never shows through the text (alpha 250 of 255, before 230). It is fully
-/// opaque while the overlay is unlocked (before 250).
+/// game never shows through the text, and fully opaque while the overlay is unlocked.
 fn overlay_fill(unlocked: bool) -> Color32 {
     Color32::from_rgba_unmultiplied(22, 22, 26, if unlocked { 255 } else { 250 })
 }
 
-/// The thin light outline of the overlay (white at 80 of 255, before 22).
+/// The thin light outline of the overlay.
 fn overlay_edge() -> egui::Stroke {
     egui::Stroke::new(1.0, Color32::from_white_alpha(80))
 }
@@ -2173,7 +2170,7 @@ fn window_mode_label(lang: Lang, mode: Option<i32>) -> &'static str {
     })
 }
 
-/// The word for a capture that is fine, black, or frozen.
+/// The word for the state of the capture.
 fn capture_key(h: CaptureHealth) -> Key {
     match h {
         CaptureHealth::Fine => Key::CaptureOk,
@@ -2184,7 +2181,7 @@ fn capture_key(h: CaptureHealth) -> Key {
     }
 }
 
-/// The one-line hint for a black or a frozen capture. `None` for a fine capture.
+/// The one-line hint for a capture that is not fine. `None` for a fine capture.
 fn capture_hint(lang: Lang, h: CaptureHealth) -> Option<&'static str> {
     match h {
         CaptureHealth::Fine => None,
@@ -2868,10 +2865,10 @@ fn champion_name(sd: &StaticData, id: i64) -> &str {
     sd.champions.get(&id).map_or("", |c| c.name.as_str())
 }
 
-/// The context line of the overlay card: "70% AP · Fed: Zed 9/2/4 · 3 crit items · 2 healers". A part
-/// that does not exist is left out. `None` when no part exists. One healer is no part: the line says
-/// "healers" in the plural only, and the rule that uses healers starts at two. This is the full line;
-/// the window drops the kind part when the line is too wide (`context_text`).
+/// The context line of the overlay card: "70% AP · 30% AD · Fed: Zed 9/2/4 · 3 crit items · 2 healers".
+/// A part that does not exist is left out. `None` when no part exists. One healer is no part: the line
+/// says "healers" in the plural only. This is the full line; the window drops the kind part when the
+/// line is too wide (`context_text`).
 fn context_line(lang: Lang, sd: &StaticData, c: &GameContext) -> Option<String> {
     context_text(lang, sd, c, true)
 }
@@ -4290,10 +4287,6 @@ impl App {
 }
 
 impl App {
-    /// Debug capture (HEXSIGHT_VIEW=badges): the badges in the main window, over
-    /// three fake cards. The window acts as the game. The same code places the
-    /// badges as over the real game. The window over the game cannot be captured
-    /// while the PC is locked, so this shows what it draws.
     /// The coach of an offer for a view: your champion (or `debug_champ`), your items and allies,
     /// and the enemy team of the advice.
     fn coach_of(&self, v: &View, offer: &Offer) -> Option<coach::Coaching> {
@@ -4306,6 +4299,10 @@ impl App {
         )
     }
 
+    /// Debug capture (HEXSIGHT_VIEW=badges): the badges in the main window, over
+    /// three fake cards. The window acts as the game. The same code places the
+    /// badges as over the real game. The window over the game cannot be captured
+    /// while the PC is locked, so this shows what it draws.
     fn badge_preview(&self, ui: &mut Ui, v: &View) {
         let full = ui.max_rect();
         let ppp = ui.ctx().pixels_per_point();
@@ -4556,7 +4553,6 @@ impl App {
                 17.0,
             ));
         }
-        // The other pages have only the way back: no close button there.
         if self.page != Page::Main {
             return;
         }
@@ -4853,7 +4849,6 @@ impl App {
                 pos2(r.left(), top),
                 pos2(r.right(), top + room),
             ));
-            // A fade at the bottom edge of the area shows that the page goes on below it.
             paint_scroll_fade(
                 ui.painter(),
                 Rect::from_min_max(
@@ -5076,7 +5071,6 @@ impl App {
                     });
                 });
                 ui.add_space(4.0);
-                // Decline at the left, Accept at the right, in equal parts of the row.
                 let button = vec2(
                     (ui.available_width() - ui.spacing().item_spacing.x) / 2.0,
                     TRADE_BUTTON_H,
@@ -5565,7 +5559,6 @@ impl App {
                 return;
             }
             const ICON: f32 = 26.0;
-            // The column of the styles is as wide as the widest style label.
             let font = FontId::new(12.0, semibold());
             let styles: Vec<String> = cs
                 .builds
@@ -5664,9 +5657,9 @@ impl App {
     }
 
     /// A pick screen in the main window (second monitor): the offered cards in screen
-    /// order. A row shows the name, the Hexsight letter and its reason (without a reason,
-    /// where the card sits). The header shows the level. Two marks are on by
-    /// default and the player can turn each one off in Settings. "Highlight top-tier
+    /// order. A row shows the name, the Hexsight letter and its first reason (without a reason,
+    /// where the card sits). The header shows the level, and the verdict line is under it. Two
+    /// marks are on by default and the player can turn each one off in Settings. "Highlight top-tier
     /// cards" gives a card with the letter S the green frame. "Show pair
     /// hints" adds a line that says a card pairs well with an earlier card *if* the
     /// player took it: Hexsight never knows that. No view shows an augment win rate.
@@ -5758,7 +5751,6 @@ impl App {
         });
     }
 
-    /// One row of the pick card.
     fn pick_row(&self, ui: &mut Ui, sd: &StaticData, c: &PickCell) {
         let lang = self.lang;
         let Some(aug) = sd.augments.get(&c.id) else {
@@ -6366,8 +6358,8 @@ impl App {
     /// under them. Only the tab that shows is computed and drawn: Games (the recent games, the
     /// newest `GAMES_FIRST`, and "Show all" lists up to `GAMES_MAX`), Champions (the most played
     /// and the most wins among the champions with three games, and your champions with the switch
-    /// "All champions") and Augments (your own picks and wins as counts). The page never shows a
-    /// win rate of an augment. That the games stay on this PC is said in Settings > About.
+    /// "All champions"), Augments (your own picks and wins as counts) and Records (your best numbers).
+    /// The page never shows a win rate of an augment. That the games stay on this PC is said in Settings > About.
     fn games_ui(&mut self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let Some(sd) = v.sd.clone() else {
@@ -6742,7 +6734,6 @@ impl App {
             ui.painter()
                 .rect_filled(r, CornerRadius::same(8), SURFACE_2);
         }
-        // The icon sits at the left edge of the row.
         let ir = Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), Vec2::splat(36.0));
         self.paint_icon(ui, &champ.icon, ir, 9);
         let x = ir.right() + 12.0;
@@ -6762,9 +6753,6 @@ impl App {
             .clicked()
     }
 
-    /// The Augments tab: your own augments with "N picks, M wins". Counts only: no rate, no
-    /// color for a good or a bad result, and the most picked first. A row with few picks is
-    /// dimmed. A tap on a row filters the games by that augment.
     /// The Records tab: your best numbers in the games that pass the period and the filter.
     /// Each row names the champion and the day of the game that set the record.
     fn records_tab(
@@ -6822,6 +6810,9 @@ impl App {
         });
     }
 
+    /// The Augments tab: your own augments with "N picks, M wins". Counts only: no rate, no
+    /// color for a good or a bad result, and the most picked first. A row with few picks is
+    /// dimmed. A tap on a row filters the games by that augment.
     fn augments_tab(&mut self, ui: &mut Ui, sd: &StaticData, counts: &[hstats::AugmentCount]) {
         let lang = self.lang;
         kit::section(ui, &lang.upper(lang.t(Key::AugmentsTitle)));
@@ -7069,7 +7060,7 @@ impl App {
                     );
                     kit::hairline(ui, 0.0);
                     // The switch says "hide", and the setting says "show in captures": they are opposites.
-                    // The new value works from the next time the panel opens (`set_overlay`).
+                    // The new value works from the next time the panel opens (`switch_window`).
                     let mut hide = !self.settings.overlay_in_captures;
                     if kit::toggle_tip(
                         ui,
@@ -7258,7 +7249,6 @@ impl App {
         }
         ui.add_space(4.0);
         ui.add(egui::Label::new(caption(lang.t(Key::AboutText))).wrap());
-        // Where the games are kept: the My games page used to say it under the list.
         ui.add_space(4.0);
         ui.add(egui::Label::new(caption(lang.t(Key::GamesSavedNote))).wrap());
         if let Some(key) = portable_line(crate::cache::place()) {
@@ -7305,8 +7295,7 @@ impl App {
     }
 
     /// The card reading tools, folded under their title: what the reader did, the fix for
-    /// Fullscreen, the hint for a bad capture, and the button that saves the last scan. The
-    /// rows about the overlay (the unlock key, its place, the badges) are in the Overlay group.
+    /// Fullscreen, the hint for a bad capture, and the button that saves the last scan.
     fn tools_ui(&mut self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         if fold_header(ui, lang.t(Key::GroupAdvanced), self.tools_open) {
@@ -7379,7 +7368,7 @@ impl App {
 /// Height of a cell of the overlay strip, in points.
 const CELL_H: f32 = 80.0;
 
-/// The room at the left and right of a cell, in points (before: 10).
+/// The room at the left and right of a cell, in points.
 const CELL_PAD: f32 = 8.0;
 
 /// The letter badge in the top right corner of a cell, in points.
@@ -7390,7 +7379,7 @@ const CELL_BADGE: f32 = 30.0;
 const CELL_TOP_Y: f32 = 31.0;
 
 /// The fonts of the overlay strip. The texts are bold or semibold and light. The
-/// badge is the biggest mark of a cell, so the labels are 11.5 points (before: 10.5 and 11).
+/// badge is the biggest mark of a cell, so the labels are 11.5 points.
 fn strip_name_font() -> FontId {
     FontId::new(13.0, bold())
 }
@@ -7407,7 +7396,7 @@ fn cell_pair_font() -> FontId {
     FontId::new(11.5, bold())
 }
 
-/// The font of the orange hint lines of the overlay: a bad capture, and Fullscreen (before: 10.5).
+/// The font of the orange hint lines of the overlay: a bad capture, and Fullscreen.
 fn hint_font() -> FontId {
     FontId::new(11.5, bold())
 }
@@ -7818,8 +7807,7 @@ fn cell_badge_rect(cell: Rect) -> Rect {
 // ---------------------------------------------------------------------------
 // Suggestions in the windows
 
-/// Height of a cell of the advice card of the overlay, in points (before: 46). The name is
-/// 11.5 points and the reason 11, so the cell needs 10 points more.
+/// Height of a cell of the advice card of the overlay, in points.
 const ADVICE_CELL_H: f32 = 56.0;
 
 /// The gap between the cells of the advice card, in points.
@@ -7938,11 +7926,6 @@ impl App {
         )
     }
 
-    /// The card "Next items": up to three items from the build of your champion, with the reason of each
-    /// and a chip that says if you have the gold. It suggests and decides nothing: Hexsight buys nothing.
-    /// A reason that comes from a rule of Hexsight is in the brighter ink and says so in its tooltip.
-    /// The build style is the note at the right of the section header (`section_note`), and
-    /// the note "From build data and Hexsight's own rules" is the tooltip of the card.
     /// The recap line above "Next items" while you are dead (F5): who killed you, with the score and the
     /// damage share of the killer when they fit. Nothing while alive.
     fn recap_row(&self, ui: &mut Ui, v: &View) {
@@ -7972,6 +7955,11 @@ impl App {
         );
     }
 
+    /// The card "Next items": up to three items from the build of your champion, with the reason of each
+    /// and a chip that says if you have the gold. It suggests and decides nothing: Hexsight buys nothing.
+    /// A reason that comes from a rule of Hexsight is in the brighter ink and says so in its tooltip.
+    /// The build style is the note at the right of the section header (`section_note`), and
+    /// the note "From build data and Hexsight's own rules" is the tooltip of the card.
     fn items_card(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         ui.scope(|ui| {
@@ -8371,8 +8359,7 @@ impl App {
     /// the context line, and up to three item cells. It shows only when `advice_visible` says so, and
     /// never while the pick strip shows. The overlay lets the mouse pass in a game, so there is no
     /// tooltip: the name and the reason are in the cell. A reason from a rule of Hexsight has the
-    /// brighter ink (the card has no footnote any more; the tooltip of the card in the main window
-    /// says it).
+    /// brighter ink, and the tooltip of the card in the main window says that it is a rule.
     fn overlay_advice(&self, ui: &mut Ui, v: &View) {
         let lang = self.lang;
         let (Some(sd), Some(a)) = (&v.sd, v.advice.as_deref()) else {
@@ -8630,7 +8617,7 @@ impl App {
     }
 }
 
-/// The fonts of a cell of the advice card (before: 10.5 and 10).
+/// The fonts of a cell of the advice card.
 fn advice_name_font() -> FontId {
     FontId::new(11.5, semibold())
 }
