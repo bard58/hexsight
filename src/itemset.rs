@@ -267,12 +267,11 @@ mod tests {
     use super::*;
     use crate::model::{Build, Champion};
 
-    fn build(name: &str, items: &[i64], starters: &[i64], win_rate: f32) -> Build {
+    fn build(name: &str, items: &[i64], starters: &[i64]) -> Build {
         Build {
             name: name.into(),
             items: items.to_vec(),
             starters: starters.to_vec(),
-            win_rate,
             ..Default::default()
         }
     }
@@ -291,9 +290,9 @@ mod tests {
         );
         let cs = ChampStats {
             builds: vec![
-                build("tank", &[3068, 3075, 3110], &[1054, 2003], 0.6),
-                build("ap", &[3020, 3157], &[1056], 0.55),
-                build("mage", &[3089], &[], 0.5),
+                build("tank", &[3068, 3075, 3110], &[1054, 2003]),
+                build("ap", &[3020, 3157], &[1056]),
+                build("mage", &[3089], &[]),
             ],
             ..Default::default()
         };
@@ -390,7 +389,7 @@ mod tests {
         );
         // A build with no name has no trailing space in the title.
         assert_eq!(
-            set_json(Lang::En, 3, 0, &build("", &[1], &[], 0.5), &sd)["title"],
+            set_json(Lang::En, 3, 0, &build("", &[1], &[]), &sd)["title"],
             "Hexsight - Galio"
         );
     }
@@ -439,10 +438,7 @@ mod tests {
         assert_eq!(styles, ["Tank", "AP", "Mage"]);
         // The labels of the styles.
         let mut other = cs.clone();
-        other.builds = vec![
-            build("bruiser", &[1], &[], 0.5),
-            build("on hit", &[2], &[], 0.5),
-        ];
+        other.builds = vec![build("bruiser", &[1], &[]), build("on hit", &[2], &[])];
         assert_eq!(
             sets(Lang::Tr, 3, &other, &sd)[0].1["title"],
             "Hexsight - Galio Dövüşçü"
@@ -719,7 +715,7 @@ mod tests {
     #[test]
     fn blocks_without_items_are_left_out_and_the_rest_keeps_its_order() {
         let (sd, _) = sample();
-        let mut b = build("tank", &[3068, 3075], &[1054, 2003], 0.6);
+        let mut b = build("tank", &[3068, 3075], &[1054, 2003]);
         b.skills = "W>Q>E".into();
         b.starters_alt = vec![2003, 1054]; // the same items in another order: not a second option
         b.later = vec![3075, 3157, 3157];
@@ -744,7 +740,7 @@ mod tests {
         assert_eq!(block_ids(&v, 3), ["3089"]);
         // A build with nothing at all has no block.
         assert!(
-            set_json(Lang::En, 3, 0, &build("ap", &[], &[], 0.5), &sd)["blocks"]
+            set_json(Lang::En, 3, 0, &build("ap", &[], &[]), &sd)["blocks"]
                 .as_array()
                 .unwrap()
                 .is_empty()

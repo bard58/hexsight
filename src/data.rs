@@ -231,7 +231,6 @@ pub fn load_static(
         .ok_or_else(|| LoadError::Names(loc.clone()))?
     };
     out.augments = parse_augments(&english, &local, &kiwi_names);
-    out.kiwi = out.augments.keys().copied().collect();
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
     let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
@@ -840,7 +839,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
             name: a["key"].as_str().unwrap_or("").replace('_', " "),
             items: core,
             starters,
-            win_rate: f(&p["winRate"]),
             starters_alt,
             boots_skipped: boots_ranked
                 .first()

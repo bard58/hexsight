@@ -13438,7 +13438,6 @@ mod tests {
             my_champion: 1,
             team,
             bench: (2..2 + bench).collect(),
-            bench_enabled: true,
             trades,
             choices: Vec::new(),
         }
@@ -13456,7 +13455,6 @@ mod tests {
                 name: ["Tank", "AP", "AD"][i].into(),
                 items: (3001..=3006).collect(),
                 starters: vec![],
-                win_rate: 0.5,
                 ..Default::default()
             })
             .collect();
@@ -13811,7 +13809,6 @@ mod tests {
         let cs = crate::lcu::ChampSelect {
             my_champion: 1,
             bench: vec![7, 6, 5, 4, 3, 2],
-            bench_enabled: true,
             ..Default::default()
         };
         View {

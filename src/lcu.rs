@@ -310,7 +310,6 @@ pub struct ChampSelect {
     pub my_champion: i64,
     pub team: Vec<Mate>,
     pub bench: Vec<i64>,
-    pub bench_enabled: bool,
     pub trades: Vec<Trade>,
     /// The champions that the client offers for the first step, while the player has
     /// none yet (`my_champion` is 0). Empty when the client offers none, and once the
@@ -444,10 +443,6 @@ fn parse_champ_select(s: &Value) -> Option<ChampSelect> {
             });
         }
     }
-    out.bench_enabled = s
-        .get("benchEnabled")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false);
     if let Some(b) = s.get("benchChampions").and_then(|v| v.as_array()) {
         out.bench = b
             .iter()
@@ -661,7 +656,6 @@ mod tests {
     fn the_session_has_the_team_the_bench_and_the_trades() {
         let cs = parse_champ_select(&serde_json::from_str(SESSION).unwrap()).unwrap();
         assert_eq!(cs.my_champion, 51);
-        assert!(cs.bench_enabled);
         assert_eq!(cs.bench, vec![103, 157]);
         // A teammate without a champion (cell 3) is not listed. The cells stay with the champions.
         assert_eq!(
@@ -812,7 +806,7 @@ mod tests {
         )
         .unwrap();
         let cs = parse_champ_select(&s).unwrap();
-        assert!(cs.trades.is_empty() && cs.bench.is_empty() && !cs.bench_enabled);
+        assert!(cs.trades.is_empty() && cs.bench.is_empty());
         assert_eq!(cs.my_champion, 5);
         // Without the own cell, or without the team, there is no champ select to show.
         assert!(parse_champ_select(&Value::Null).is_none());

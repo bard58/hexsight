@@ -1,6 +1,6 @@
 //! Internal data model. Data sources map their JSON into these types.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, Default)]
 pub struct Augment {
@@ -75,9 +75,6 @@ pub struct Build {
     pub items: Vec<i64>,
     /// The top starting set. A repeated id is a repeated buy (two potions).
     pub starters: Vec<i64>,
-    /// Not shown anywhere now: the item sets carry no rate. Kept with the data.
-    #[allow(dead_code)]
-    pub win_rate: f32,
     /// The next starting set that differs from the top one. Empty when none.
     pub starters_alt: Vec<i64>,
     /// Real boots, most picked first. The "no boots" choice (id 0) is not in the list.
@@ -265,7 +262,6 @@ pub struct StaticData {
     pub roles: HashMap<i64, Vec<String>>,
     /// Summoner spells, by id. Empty when the list did not download: the spell card then stays away.
     pub spells: HashMap<i64, Item>,
-    pub kiwi: HashSet<i64>,
 }
 
 /// ARAM Mayhem queues (2400 and variants, plus Classic Mayhem 2450/3280).

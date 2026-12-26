@@ -34,14 +34,12 @@ fn real_data(dir: &str) -> StaticData {
     let lists = read(dir, "lists.json");
     let cherry = read(dir, "cherry.json");
     let names = data::parse_kiwi_names(&lists);
-    let mut sd = StaticData {
+    StaticData {
         champions: data::parse_champions(&champs),
         roles: data::parse_roles(&champs),
         augments: data::parse_augments(&cherry, &cherry, &names),
         ..Default::default()
-    };
-    sd.kiwi = sd.augments.keys().copied().collect();
-    sd
+    }
 }
 
 /// The same champions under new ids and new aliases, so the table misses them and the coach
@@ -49,7 +47,6 @@ fn real_data(dir: &str) -> StaticData {
 fn without_table(sd: &StaticData) -> StaticData {
     let mut out = StaticData {
         augments: sd.augments.clone(),
-        kiwi: sd.kiwi.clone(),
         ..Default::default()
     };
     for (id, c) in &sd.champions {
