@@ -748,6 +748,7 @@ pub fn fold(s: &str) -> String {
     out
 }
 
+/// The edit distance, cell by cell. `Pattern::distance` uses it for long texts.
 fn levenshtein(a: &[char], b: &[char]) -> usize {
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut cur = vec![0; b.len() + 1];
@@ -762,15 +763,80 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
-/// Similarity 0..1 between two folded strings.
-pub fn similarity(a: &str, b: &str) -> f32 {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let n = a.len().max(b.len());
-    if n == 0 {
-        return 0.0;
+/// A text that is compared with many names. A text of up to 64 characters has a
+/// bit for each position in which a character occurs. One comparison then takes
+/// a few steps for each character of the name and allocates nothing.
+struct Pattern {
+    text: Vec<char>,
+    ascii: [u64; 128],
+    other: Vec<(char, u64)>,
+}
+
+impl Pattern {
+    fn new(text: &str) -> Pattern {
+        let mut p = Pattern {
+            text: text.chars().collect(),
+            ascii: [0; 128],
+            other: Vec::new(),
+        };
+        if p.text.len() > 64 {
+            return p;
+        }
+        for (i, &c) in p.text.iter().enumerate() {
+            if let Some(bits) = p.ascii.get_mut(c as usize) {
+                *bits |= 1 << i;
+            } else if let Some(o) = p.other.iter_mut().find(|o| o.0 == c) {
+                o.1 |= 1 << i;
+            } else {
+                p.other.push((c, 1 << i));
+            }
+        }
+        p
     }
-    1.0 - levenshtein(&a, &b) as f32 / n as f32
+
+    /// The positions of `c` in the text, one bit for each.
+    fn places(&self, c: char) -> u64 {
+        match self.ascii.get(c as usize) {
+            Some(bits) => *bits,
+            None => self.other.iter().find(|o| o.0 == c).map_or(0, |o| o.1),
+        }
+    }
+
+    /// The edit distance (Levenshtein) between the text and `name`, with the
+    /// bit-parallel method of Myers in the form of Hyyrö (2003). Each step is
+    /// one column of the table of `levenshtein`. The bits say where a cell is one
+    /// more (`up`) or one less (`down`) than the cell above it.
+    fn distance(&self, name: &[char]) -> usize {
+        let len = self.text.len();
+        if len == 0 || len > 64 {
+            return levenshtein(&self.text, name);
+        }
+        let last = 1u64 << (len - 1);
+        let (mut up, mut down, mut distance) = (!0u64, 0u64, len);
+        for &c in name {
+            let same = self.places(c);
+            let diagonal = (((same & up).wrapping_add(up)) ^ up) | same | down;
+            // The same for a cell and the cell to its left.
+            let right_up = down | !(diagonal | up);
+            let right_down = up & diagonal;
+            distance += usize::from(right_up & last != 0);
+            distance -= usize::from(right_down & last != 0);
+            // The top row counts up by one in each column.
+            let right_up = (right_up << 1) | 1;
+            up = (right_down << 1) | !(diagonal | right_up);
+            down = right_up & diagonal;
+        }
+        distance
+    }
+
+    /// Similarity 0..1 between the text and a name, both folded.
+    fn similarity(&self, name: &[char]) -> f32 {
+        let n = self.text.len().max(name.len());
+        if n == 0 {
+            return 0.0;
+        }
+        1.0 - self.distance(name) as f32 / n as f32
+    }
 }
 
 /// Fold, then merge letters the English OCR engine confuses on game fonts:
@@ -801,15 +867,17 @@ pub fn shape(s: &str) -> String {
 }
 
 pub struct Matcher {
-    /// (shaped name, augment id). Local and English names.
-    names: Vec<(String, i64)>,
+    /// (letters of the shaped name, augment id). Local and English names, in
+    /// order: the first of two equal scores wins.
+    names: Vec<(Vec<char>, i64)>,
 }
 
 impl Matcher {
     pub fn new<'a>(names: impl Iterator<Item = (i64, &'a str)>) -> Matcher {
-        let mut v: Vec<(String, i64)> = names
+        let mut v: Vec<(Vec<char>, i64)> = names
             .map(|(id, n)| (shape(n), id))
             .filter(|(n, _)| n.len() >= 3)
+            .map(|(n, id)| (n.chars().collect(), id))
             .collect();
         v.sort();
         v.dedup();
@@ -827,15 +895,16 @@ impl Matcher {
         if t.len() < 3 {
             return None;
         }
+        let t = Pattern::new(&t);
         let max_gap = if floor.is_some() { 0.5 } else { 0.35 };
         let mut best: Option<(i64, f32)> = None;
         for (name, id) in &self.names {
             // Skip far length differences early. Titles are whole lines.
-            let (ln, lt) = (name.chars().count() as f32, t.chars().count() as f32);
+            let (ln, lt) = (name.len() as f32, t.text.len() as f32);
             if (ln - lt).abs() / ln.max(lt) > max_gap || skip.contains(id) {
                 continue;
             }
-            let s = similarity(&t, name);
+            let s = t.similarity(name);
             // Short names must be near exact. Long names allow more OCR noise.
             let need = floor.unwrap_or(match ln as usize {
                 0..7 => 0.9,
@@ -1374,6 +1443,171 @@ mod tests {
             at,
             vec![(1, 0.47, 0.031), (2, 0.48, 0.029), (4, 0.49, 0.03)]
         );
+    }
+
+    /// `Matcher::best_with` as it was before `Pattern`: a full table for each
+    /// comparison. The answers of today must be equal to these.
+    fn plain_best(
+        names: &[(Vec<char>, i64)],
+        text: &str,
+        floor: Option<f32>,
+        skip: &[i64],
+    ) -> Option<(i64, f32)> {
+        let t = shape(text);
+        if t.len() < 3 {
+            return None;
+        }
+        let t: Vec<char> = t.chars().collect();
+        let max_gap = if floor.is_some() { 0.5 } else { 0.35 };
+        let mut best: Option<(i64, f32)> = None;
+        for (name, id) in names {
+            let (ln, lt) = (name.len() as f32, t.len() as f32);
+            if (ln - lt).abs() / ln.max(lt) > max_gap || skip.contains(id) {
+                continue;
+            }
+            let s = 1.0 - levenshtein(&t, name) as f32 / t.len().max(name.len()) as f32;
+            let need = floor.unwrap_or(match name.len() {
+                0..7 => 0.9,
+                7..15 => 0.78,
+                _ => 0.72,
+            });
+            if s >= need && best.is_none_or(|b| s > b.1) {
+                best = Some((*id, s));
+            }
+        }
+        best
+    }
+
+    /// Numbers without a pattern, the same in each run.
+    fn random(seed: &mut u64, below: usize) -> usize {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed >> 33) as usize % below
+    }
+
+    const LETTERS: [&str; 5] = [
+        "ab",
+        "abcdefghiklmnoprstuvyz' 01",
+        "abcçdefgğhıijklmnoöprsştuüvyzİ",
+        "가나다라마바사아자차카타파하 ",
+        "海克斯大乱斗符文a强化",
+    ];
+
+    fn random_text(seed: &mut u64, letters: &str, len: usize) -> String {
+        let letters: Vec<char> = letters.chars().collect();
+        (0..len)
+            .map(|_| letters[random(seed, letters.len())])
+            .collect()
+    }
+
+    /// Up to `edits` letters of `text` change, go away or come in.
+    fn garble(seed: &mut u64, text: &str, letters: &str, edits: usize) -> String {
+        let letters: Vec<char> = letters.chars().collect();
+        let mut t: Vec<char> = text.chars().collect();
+        for _ in 0..random(seed, edits + 1) {
+            let c = letters[random(seed, letters.len())];
+            let at = random(seed, t.len() + 1);
+            match random(seed, 3) {
+                0 => t.insert(at, c),
+                1 if at < t.len() => t[at] = c,
+                _ if at < t.len() => drop(t.remove(at)),
+                _ => {}
+            }
+        }
+        t.into_iter().collect()
+    }
+
+    #[test]
+    fn the_fast_distance_is_the_plain_distance() {
+        let mut seed = 7;
+        let lengths = [0, 1, 2, 7, 15, 31, 62, 63, 64, 65, 66, 100, 130];
+        for letters in LETTERS {
+            for a in lengths {
+                let text = random_text(&mut seed, letters, a);
+                let pattern = Pattern::new(&text);
+                let mut names: Vec<String> =
+                    lengths.map(|b| random_text(&mut seed, letters, b)).into();
+                names.extend((0..6).map(|_| garble(&mut seed, &text, letters, 9)));
+                for name in names {
+                    let b: Vec<char> = name.chars().collect();
+                    let want = levenshtein(&pattern.text, &b);
+                    assert_eq!(pattern.distance(&b), want, "{text:?} and {name:?}");
+                }
+            }
+        }
+        assert_eq!(Pattern::new("kitten").distance(&['s', 'i', 't']), 4);
+    }
+
+    #[test]
+    fn the_matcher_answers_as_the_plain_algorithm() {
+        let mut seed = 11;
+        let mut names: Vec<(i64, String)> = Vec::new();
+        for letters in LETTERS {
+            for len in [1, 2, 3, 6, 7, 8, 14, 15, 20, 45, 64, 65, 90] {
+                let name = random_text(&mut seed, letters, len);
+                // A name that is close to the first one, and two augments
+                // with one name: both give equal scores.
+                let near = garble(&mut seed, &name, letters, 2);
+                let id = names.len() as i64;
+                names.extend([(id + 2, name.clone()), (id + 1, name), (id, near)]);
+            }
+        }
+        let m = Matcher::new(names.iter().map(|(id, n)| (*id, n.as_str())));
+        let mut plain: Vec<(String, i64)> = names
+            .iter()
+            .map(|(id, n)| (shape(n), *id))
+            .filter(|(n, _)| n.len() >= 3)
+            .collect();
+        plain.sort();
+        plain.dedup();
+        let plain: Vec<(Vec<char>, i64)> = plain
+            .into_iter()
+            .map(|(n, id)| (n.chars().collect(), id))
+            .collect();
+
+        let mut texts: Vec<String> = ["", " ", "...", "a", "ab", "가", "海", "ş", "€$#"]
+            .map(String::from)
+            .into();
+        for letters in LETTERS {
+            for len in [1, 3, 10, 64, 65] {
+                texts.push(random_text(&mut seed, letters, len));
+            }
+            for _ in 0..30 {
+                let name = names[random(&mut seed, names.len())].1.clone();
+                let edits = 1 + name.chars().count() / 3;
+                texts.push(garble(&mut seed, &name, letters, edits));
+            }
+        }
+        let mut found = 0;
+        for text in &texts {
+            let first = plain_best(&plain, text, None, &[]);
+            let skip: Vec<i64> = first.iter().map(|f| f.0).collect();
+            found += skip.len();
+            for (floor, skip) in [
+                (None, &[][..]),
+                (None, &skip),
+                (Some(THIRD_CARD_BAR), &[]),
+                (Some(THIRD_CARD_BAR), &skip),
+            ] {
+                let (got, want) = (
+                    m.best_with(text, floor, skip),
+                    plain_best(&plain, text, floor, skip),
+                );
+                assert_eq!(got, want, "{text:?}, bar {floor:?}, without {skip:?}");
+            }
+        }
+        // The texts must reach both answers.
+        assert!(found > 80 && found < texts.len() - 30, "{found} found");
+    }
+
+    #[test]
+    fn the_first_name_in_order_wins_a_tie() {
+        // Two ids for one name, and two names at the same distance.
+        let m = Matcher::new([(8, "Goliath"), (3, "Goliath")].into_iter());
+        assert_eq!(m.best("Goliath"), Some((3, 1.0)));
+        let m = Matcher::new([(1, "Goliathy"), (2, "Goliathx")].into_iter());
+        assert_eq!(m.best("Goliath"), Some((2, 0.875)));
     }
 
     #[test]
