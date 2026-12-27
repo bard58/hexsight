@@ -2,7 +2,7 @@
 //! - poll thread: League client state and live game state, about once a second.
 //! - data thread: static data and the stats index (network, with retries).
 //! - fetch thread: per-champion stats on demand.
-//! - icon thread: icon downloads.
+//! - icon threads: icon downloads (see `icons.rs`).
 //! - ocr thread: reads the offered augment cards while a pick is due.
 //! - key thread: global hotkeys.
 //! - history thread: saves the games of the player (waits without work most of the time).
@@ -10,6 +10,7 @@
 use crate::data::{self, LoadError, NoStats, Stats};
 use crate::history::{self, Game};
 use crate::i18n::{Key, Lang};
+use crate::icons::{self, Icons};
 use crate::lcu::{self, ChampSelect, Lcu, LiveClient, Phase, TradeCall};
 use crate::model::{ChampStats, StaticData, is_mayhem};
 use crate::ocr::{
@@ -19,7 +20,7 @@ use crate::suggest::{self, Advice, MyStats, Roster};
 use crate::{cache, update, win};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -102,6 +103,10 @@ const GAME_ID_TRIES: u32 = 30;
 /// The stats of a champion that did not load (`NoStats::Transient`) are tried
 /// again after this pause. A missing champion waits for the next stats index.
 const STATS_RETRY: Duration = Duration::from_secs(60);
+
+/// The pauses after a failed try for another champion (bench, team, enemy), in seconds. After the
+/// last one, the champion waits for a new request. Each is shorter than `STATS_RETRY`.
+const FETCH_AGAIN: [u64; 4] = [5, 10, 20, 40];
 
 /// With no request, the fetch thread looks at the own champion this often. Its
 /// stats then load in every phase, also while the window draws nothing.
@@ -548,10 +553,8 @@ impl Shared {
                     self.shop_sets = self.shop_sets.outdated(id);
                 }
                 self.failed.remove(&id);
-                if let Some(c) = self.my_champion
-                    && matches!(self.failed.get(&c), Some((_, NoStats::Transient)))
-                {
-                    self.failed.remove(&c);
+                if let Some(c) = self.my_champion {
+                    self.end_pause(c);
                 }
             }
             Err(why) => {
@@ -559,6 +562,21 @@ impl Shared {
             }
         }
         true
+    }
+
+    /// The own champion is known, and the window has no stats of it yet, also no old ones. The
+    /// icons then step back for the stats (see `Icons::page_load`).
+    fn own_stats_wait(&self) -> bool {
+        self.my_champion.is_some_and(|c| {
+            c > 0 && !self.details.contains_key(&c) && !self.old_details.contains_key(&c)
+        })
+    }
+
+    /// Let a champion that did not load try again now. A missing one stays missing.
+    fn end_pause(&mut self, id: i64) {
+        if matches!(self.failed.get(&id), Some((_, NoStats::Transient))) {
+            self.failed.remove(&id);
+        }
     }
 
     /// Show the stats index of old saved files until the first load of the index ends.
@@ -700,7 +718,7 @@ pub enum HistoryJob {
 pub struct Handles {
     pub shared: Arc<Mutex<Shared>>,
     pub cmd: Sender<Cmd>,
-    pub icon: Sender<String>,
+    pub icons: Arc<Icons>,
     pub want: Sender<i64>,
 }
 
@@ -722,38 +740,30 @@ pub fn start(ctx: egui::Context, keys: Keys, scan_always: bool, last_locale: Str
     let _ = reread_history(&history::path(), &shared);
     let (cmd_tx, cmd_rx) = channel();
     let (hist_tx, hist_rx) = channel();
-    let (icon_tx, icon_rx) = channel();
-    let (warm_tx, warm_rx) = channel();
+    let icons = Arc::new(Icons::default());
     let (want_tx, want_rx) = channel();
     let (data_tx, data_rx) = channel();
     // Each thread has a name. A line of crash.log says which thread failed.
     let spawn = |name: &str, f: Box<dyn FnOnce() + Send>| {
         let _ = std::thread::Builder::new().name(name.to_string()).spawn(f);
     };
-    // The data thread sends the augment icons to warm up. They have their own
-    // queue, so a request from the UI never waits behind 249 downloads. The
-    // empty URL wakes the icon thread when it sleeps.
-    let wake = icon_tx.clone();
-    let warm: Box<dyn Fn(Vec<String>) + Send> = Box::new(move |urls| {
-        for url in urls {
-            let _ = warm_tx.send(url);
-        }
-        let _ = wake.send(String::new());
-    });
     let (s, c, w, d) = (shared.clone(), ctx.clone(), want_tx.clone(), data_tx);
     spawn(
         "poll",
         Box::new(move || poll_loop(s, c, cmd_rx, w, d, hist_tx)),
     );
-    let (s, c, w) = (shared.clone(), ctx.clone(), want_tx.clone());
+    let (s, c, w, i) = (shared.clone(), ctx.clone(), want_tx.clone(), icons.clone());
     spawn(
         "data",
-        Box::new(move || data_loop(s, c, data_rx, w, warm, last_locale)),
+        Box::new(move || data_loop(s, c, data_rx, w, i, last_locale)),
     );
-    let (s, c) = (shared.clone(), ctx.clone());
-    spawn("fetch", Box::new(move || fetch_loop(s, c, want_rx)));
-    let (s, c) = (shared.clone(), ctx.clone());
-    spawn("icon", Box::new(move || icon_loop(s, c, icon_rx, warm_rx)));
+    let (s, c, i) = (shared.clone(), ctx.clone(), icons.clone());
+    spawn("fetch", Box::new(move || fetch_loop(s, c, want_rx, i)));
+    let web = cache::web_agent_for(icons::WORKERS);
+    for _ in 0..icons::WORKERS {
+        let (s, c, i, web) = (shared.clone(), ctx.clone(), icons.clone(), web.clone());
+        spawn("icon", Box::new(move || icons::icon_loop(s, c, i, web)));
+    }
     let (s, c) = (shared.clone(), ctx.clone());
     spawn("ocr", Box::new(move || ocr_loop(s, c)));
     let (s, c) = (shared.clone(), ctx.clone());
@@ -781,7 +791,7 @@ pub fn start(ctx: egui::Context, keys: Keys, scan_always: bool, last_locale: Str
     Handles {
         shared,
         cmd: cmd_tx,
-        icon: icon_tx,
+        icons,
         want: want_tx,
     }
 }
@@ -887,7 +897,7 @@ fn data_loop(
     ctx: egui::Context,
     rx: Receiver<DataCmd>,
     want: Sender<i64>,
-    warm: Box<dyn Fn(Vec<String>) + Send>,
+    icons: Arc<Icons>,
     first_locale: String,
 ) {
     let web = cache::web_agent();
@@ -910,7 +920,7 @@ fn data_loop(
     // stays until the load below replaces it.
     if let Some((sd, young)) = data::saved_static(&want_loc) {
         if young {
-            warm(new_icons(&sd, &mut warmed));
+            icons.warm(new_icons(&sd, &mut warmed));
             loaded_loc = Some(want_loc.clone());
         }
         shared.lock().unwrap().static_data = Some(Arc::new(sd));
@@ -960,7 +970,7 @@ fn data_loop(
         if loaded_loc.as_deref() != Some(want_loc.as_str()) && now >= static_retry {
             match data::load_static(&web, &want_loc, refresh.force()) {
                 Ok(sd) => {
-                    warm(new_icons(&sd, &mut warmed));
+                    icons.warm(new_icons(&sd, &mut warmed));
                     // The same data stays in place: the card reader keeps its last reading.
                     let shown = shared.lock().unwrap().static_data.clone();
                     if shown.as_deref() != Some(&sd) {
@@ -978,6 +988,9 @@ fn data_loop(
         }
         if now >= next_stats {
             let before = SystemTime::now();
+            // The tiers go before the augment icons of the warm-up.
+            let own = shared.lock().unwrap().own_stats_wait();
+            let mut page = icons.page_load(own);
             match Stats::load(&web, refresh.force()) {
                 Ok(st) => {
                     let st = Arc::new(st);
@@ -985,6 +998,9 @@ fn data_loop(
                     shared.lock().unwrap().store_stats(st, &want);
                     next_stats = now + STATS_EVERY;
                     refresh = refresh.stats_loaded();
+                    if shared.lock().unwrap().own_stats_wait() {
+                        page.hand_over();
+                    }
                 }
                 Err(e) => {
                     shared.lock().unwrap().error = Some(e);
@@ -2403,8 +2419,14 @@ pub(crate) fn wants_choices(session_champion: i64, queue: Option<i64>) -> bool {
 /// stays wanted until its details load: the thread looks at it every
 /// `FETCH_TICK`, so a failed try runs again after `STATS_RETRY` in every phase
 /// (the own champion stays until the next champ select), without a request
-/// from the window.
-fn fetch_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<i64>) {
+/// from the window. Another champion that failed tries again after the pauses of
+/// `FETCH_AGAIN`. The icon warm-up steps back while this thread loads.
+fn fetch_loop(
+    shared: Arc<Mutex<Shared>>,
+    ctx: egui::Context,
+    rx: Receiver<i64>,
+    icons: Arc<Icons>,
+) {
     let web = cache::web_agent();
     // Requests in order. A request that is in the queue already is not added again.
     let mut queue: VecDeque<i64> = VecDeque::new();
@@ -2413,18 +2435,28 @@ fn fetch_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<i64>)
             queue.push_back(id);
         }
     };
+    let mut again = Again::default();
+    // It lives from the first load to the end of the queue, so no gap between two files opens
+    // the warm-up.
+    let mut page = None;
     loop {
         for id in rx.try_iter() {
             add(&mut queue, id);
         }
+        for id in again.due(Instant::now()) {
+            shared.lock().unwrap().end_pause(id);
+            add(&mut queue, id);
+        }
         let (next, early) = {
             let s = shared.lock().unwrap();
-            (
-                s.next_fetch(&mut queue).zip(s.stats.clone()),
-                s.early.is_some(),
-            )
+            let next = s
+                .next_fetch(&mut queue)
+                .zip(s.stats.clone())
+                .map(|(id, stats)| (id, stats, s.my_champion == Some(id), s.own_stats_wait()));
+            (next, s.early.is_some())
         };
-        let Some((id, stats)) = next else {
+        let Some((id, stats, own, wait)) = next else {
+            page = None;
             // Nothing to load: wait for a request, or look at the own champion again.
             match rx.recv_timeout(FETCH_TICK) {
                 Ok(id) => add(&mut queue, id),
@@ -2434,11 +2466,22 @@ fn fetch_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<i64>)
             continue;
         };
         let kept = if early {
+            // The saved file comes from the disk: no guard, and no other try.
             let got = stats.saved_champion(id);
             shared.lock().unwrap().store_early_fetch(&stats, id, got)
         } else {
-            let got = stats.champion(&web, id);
-            shared.lock().unwrap().store_fetch(&stats, id, got)
+            page.get_or_insert_with(|| icons.page_load(false));
+            let got = {
+                let _own = (own && wait).then(|| icons.page_load(true));
+                stats.champion(&web, id)
+            };
+            // The own champion has its own pause (see `Shared::wants_fetch`).
+            let failed = !own && matches!(got, Err(NoStats::Transient));
+            let kept = shared.lock().unwrap().store_fetch(&stats, id, got);
+            if kept {
+                again.result(id, failed, Instant::now());
+            }
+            kept
         };
         if !kept {
             // The index changed during the download. Ask again with the new one.
@@ -2449,50 +2492,29 @@ fn fetch_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<i64>)
     }
 }
 
-fn icon_loop(
-    shared: Arc<Mutex<Shared>>,
-    ctx: egui::Context,
-    rx: Receiver<String>,
-    warm_rx: Receiver<String>,
-) {
-    let web = cache::web_agent();
-    // Last try per URL. A failed download can try again after 60 seconds.
-    let mut tried: HashMap<String, Instant> = HashMap::new();
-    // Icons to load before the UI asks. They wait while a request from the UI waits.
-    let mut warm: VecDeque<String> = VecDeque::new();
-    loop {
-        warm.extend(warm_rx.try_iter());
-        let url = match rx.try_recv() {
-            Ok(url) => url,
-            Err(TryRecvError::Disconnected) => return,
-            Err(TryRecvError::Empty) => match warm.pop_front() {
-                Some(url) => url,
-                // Nothing to load: sleep until the next request or the next warm-up.
-                None => match rx.recv() {
-                    Ok(url) => url,
-                    Err(_) => return,
-                },
-            },
-        };
-        if url.is_empty()
-            || tried
-                .get(&url)
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
-        {
-            continue;
+/// The champions that did not load and try again without a new request.
+#[derive(Default)]
+struct Again {
+    /// The failed tries of a champion since its last request.
+    tries: HashMap<i64, usize>,
+    due: Vec<(Instant, i64)>,
+}
+
+impl Again {
+    fn result(&mut self, id: i64, failed: bool, now: Instant) {
+        let n = self.tries.remove(&id).unwrap_or(0);
+        if failed && let Some(&pause) = FETCH_AGAIN.get(n) {
+            self.tries.insert(id, n + 1);
+            self.due.push((now + Duration::from_secs(pause), id));
         }
-        if shared.lock().unwrap().icons.contains_key(&url) {
-            continue;
-        }
-        tried.insert(url.clone(), Instant::now());
-        if let Some(bytes) = cache::get(&web, &url, Duration::from_secs(30 * 24 * 3600)) {
-            shared
-                .lock()
-                .unwrap()
-                .icons
-                .insert(url, egui::load::Bytes::from(bytes));
-            ctx.request_repaint();
-        }
+    }
+
+    /// The champions whose pause is over. They leave the list.
+    fn due(&mut self, now: Instant) -> Vec<i64> {
+        self.due
+            .extract_if(.., |(at, _)| *at <= now)
+            .map(|(_, id)| id)
+            .collect()
     }
 }
 
@@ -4314,6 +4336,57 @@ mod tests {
         s.old_details.insert(74, Arc::new(ChampStats::default()));
         assert!(s.store_fetch(&index, 74, Ok(ChampStats::default())));
         assert!(s.failed.is_empty() && s.old_details.is_empty() && s.details.contains_key(&74));
+    }
+
+    #[test]
+    fn the_own_stats_wait_only_until_they_show_for_the_first_time() {
+        assert!(!with_stats(None).own_stats_wait(), "no own champion");
+        let mut s = with_stats(Some(74));
+        s.stats = None;
+        assert!(s.own_stats_wait(), "before the index");
+        s.stats = with_stats(None).stats;
+        assert!(s.own_stats_wait(), "before the file");
+        let index = s.stats.clone().unwrap();
+        assert!(s.store_fetch(&index, 74, Err(NoStats::Transient)));
+        assert!(s.own_stats_wait(), "a failed file is no file");
+        assert!(s.store_fetch(&index, 74, Ok(ChampStats::default())));
+        assert!(!s.own_stats_wait());
+        // A refresh of the index keeps the old details on the screen.
+        s.old_details = std::mem::take(&mut s.details);
+        assert!(!s.own_stats_wait());
+        // Another champion is new.
+        s.my_champion = Some(5);
+        assert!(s.own_stats_wait());
+    }
+
+    #[test]
+    fn another_champion_that_failed_tries_again_a_few_times() {
+        let mut s = with_stats(Some(74));
+        let index = s.stats.clone().unwrap();
+        let (mut again, mut now) = (Again::default(), Instant::now());
+        for pause in FETCH_AGAIN {
+            assert!(pause < STATS_RETRY.as_secs());
+            assert!(s.store_fetch(&index, 5, Err(NoStats::Transient)));
+            assert!(!s.wants_fetch(5));
+            again.result(5, true, now);
+            let at = now + Duration::from_secs(pause);
+            assert!(again.due(at - Duration::from_millis(1)).is_empty());
+            assert_eq!(again.due(at), [5]);
+            assert!(again.due(at).is_empty(), "one try for each pause");
+            s.end_pause(5);
+            assert!(s.wants_fetch(5));
+            now = at;
+        }
+        // The last try failed: the champion waits for a new request, which starts from the front.
+        again.result(5, true, now);
+        assert!(again.due.is_empty() && again.tries.is_empty());
+        // A load that works, a missing file and the own champion need no try here.
+        again.result(5, true, now);
+        again.result(5, false, now + Duration::from_secs(5));
+        assert!(again.tries.is_empty());
+        s.failed.insert(6, (now, NoStats::Missing));
+        s.end_pause(6);
+        assert_eq!(s.no_stats(6), Some(NoStats::Missing));
     }
 
     #[test]

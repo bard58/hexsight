@@ -237,10 +237,18 @@ pub(crate) fn key(url: &str) -> String {
 /// Agent for the web hosts. It starts no thread per request (see `net`). The user agent names
 /// the public repo (`update::REPO`), as PRIVACY.md says.
 pub fn web_agent() -> ureq::Agent {
+    web_agent_for(1)
+}
+
+/// Like `web_agent`, for `threads` threads that share it and ask one host. ureq keeps only three
+/// idle connections for each host. With more threads it would close and open connections all the
+/// time, and each new one costs the host a TLS handshake.
+pub fn web_agent_for(threads: usize) -> ureq::Agent {
     crate::net::agent(
         ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(user_agent())
+            .max_idle_connections_per_host(threads.max(3))
             .build(),
     )
 }
@@ -549,8 +557,8 @@ fn get_in(
 /// A body that fails the `valid_body` check is not stored. It counts as a
 /// failed download. After a failed download, return stale bytes when they
 /// exist and pass the check.
-pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration) -> Option<Vec<u8>> {
-    get_checked(agent, url, max_age, false, |b| valid_body(url, b, false)).ok()
+pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration) -> Result<Vec<u8>, Failure> {
+    get_checked(agent, url, max_age, false, |b| valid_body(url, b, false))
 }
 
 /// Like `get`. The bytes must also parse as JSON.
@@ -917,6 +925,11 @@ mod tests {
 
     /// A local server that answers one request with `body` and this HTTP status.
     fn serve_status(status: u16, body: &'static [u8]) -> String {
+        serve_part(status, body, body.len())
+    }
+
+    /// Like `serve_status`, but the connection drops after the first `sent` bytes of the body.
+    fn serve_part(status: u16, body: &'static [u8], sent: usize) -> String {
         use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -937,7 +950,7 @@ mod tests {
                 body.len()
             );
             let _ = s.write_all(head.as_bytes());
-            let _ = s.write_all(body);
+            let _ = s.write_all(&body[..sent]);
         });
         format!("http://127.0.0.1:{port}/stats/all/champion-details/74.json")
     }
@@ -1159,6 +1172,72 @@ mod tests {
         );
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_connection_that_drops_in_the_middle_of_an_icon_stores_nothing() {
+        // The first half has the PNG signature, so only the length shows that the file is cut.
+        const ICON: &[u8] = b"\x89PNG\r\n\x1a\n0123456789abcdef";
+        let folder = temp_dir("cache-cut-icon");
+        let png = |b: &[u8]| valid_body("https://example.test/a.png", b, false);
+        for sent in [8, 16, ICON.len() - 1] {
+            let url = serve_part(200, ICON, sent);
+            assert!(png(&ICON[..sent]));
+            let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, png);
+            assert_eq!(got.bytes, None, "{sent}");
+            assert_eq!(got.failed.map(|f| f.why), Some(Fail::Body), "{sent}");
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "{sent}");
+        }
+        // The next try gets the whole icon and stores it.
+        let url = serve_once(ICON);
+        let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, png);
+        assert_eq!(got.bytes.as_deref(), Some(ICON));
+        assert_eq!(std::fs::read(folder.join(key(&url))).unwrap(), ICON);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn threads_that_share_an_agent_keep_one_connection_each() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+        const THREADS: usize = crate::icons::WORKERS;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.png", listener.local_addr().unwrap());
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = connections.clone();
+        // A server that keeps each connection open for the next request.
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let (mut req, mut buf) = (Vec::new(), [0u8; 1024]);
+                    while let Ok(n @ 1..) = s.read(&mut buf) {
+                        req.extend_from_slice(&buf[..n]);
+                        if req.ends_with(b"\r\n\r\n") {
+                            req.clear();
+                            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                        }
+                    }
+                });
+            }
+        });
+        let agent = web_agent_for(THREADS);
+        let round = Barrier::new(THREADS);
+        std::thread::scope(|s| {
+            for _ in 0..THREADS {
+                s.spawn(|| {
+                    for _ in 0..5 {
+                        round.wait();
+                        let mut r = agent.get(&url).call().unwrap();
+                        // All connections are in use at the same time, and then all are idle.
+                        round.wait();
+                        assert_eq!(r.body_mut().read_to_vec().unwrap(), b"ok");
+                    }
+                });
+            }
+        });
+        assert_eq!(connections.load(Ordering::SeqCst), THREADS);
     }
 
     #[test]

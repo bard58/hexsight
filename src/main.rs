@@ -10,6 +10,7 @@ mod e2e;
 mod history;
 mod hstats;
 mod i18n;
+mod icons;
 mod itemset;
 mod kit;
 mod lcu;

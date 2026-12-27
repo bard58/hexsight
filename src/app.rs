@@ -3596,7 +3596,7 @@ impl App {
         }
         let b = self.h.shared.lock().unwrap().icons.get(url).cloned();
         if b.is_none() {
-            let _ = self.h.icon.send(url.to_string());
+            self.h.icons.ask(url);
         }
         b
     }
@@ -12323,12 +12323,11 @@ mod tests {
     /// An app with a receiver for the calls it sends to the worker.
     fn test_app_rx(settings: Settings, lang: Lang) -> (App, std::sync::mpsc::Receiver<Cmd>) {
         let (cmd, sent) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
         let (want, _) = std::sync::mpsc::channel();
         let h = Handles {
             shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
             cmd,
-            icon,
+            icons: Default::default(),
             want,
         };
         (App::assemble(h, settings, None, lang, None), sent)
