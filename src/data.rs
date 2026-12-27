@@ -10,7 +10,7 @@ use crate::model::*;
 use serde_json::Value;
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Why a data load failed. The window turns it into text in the language of
 /// the interface (`Lang::load_error`), so the footer follows the setting.
@@ -304,12 +304,45 @@ pub(crate) fn parse_augments(
 // ---------------------------------------------------------------------------
 // Stats index: patch, champion tier list, and where to find per-champion files.
 
+/// The champion tier list of an aramkit version.
+fn rankings_url(data_path: &str) -> String {
+    format!("{ARAMKIT}/{data_path}/stats/all/champion-rankings.json")
+}
+
+/// The stats of one champion in an aramkit version.
+fn details_url(data_path: &str, id: i64) -> String {
+    format!("{ARAMKIT}/{data_path}/stats/all/champion-details/{id}.json")
+}
+
+/// What an aramkit stats file is, from its first bytes. Both kinds are compact JSON:
+/// `{"champion":{"id":157,` and `{"rows":[{"id":157,`. No other file that Hexsight downloads
+/// starts like that. `None` for anything else, also for another layout of the same data.
+#[derive(Debug, PartialEq, Eq)]
+enum StatsFile {
+    Rankings,
+    Details(i64),
+}
+
+fn stats_file(head: &[u8]) -> Option<StatsFile> {
+    if head.starts_with(br#"{"rows":[{"id":"#) {
+        return Some(StatsFile::Rankings);
+    }
+    let rest = head.strip_prefix(br#"{"champion":{"id":"#)?;
+    // The comma proves that the number is complete.
+    let end = rest.iter().position(|b| *b == b',')?;
+    let id = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
+    Some(StatsFile::Details(id))
+}
+
 pub struct Stats {
     pub patch: String,
     pub matches: u64,
     pub source: &'static str,
     pub champions: HashMap<i64, ChampRow>,
     data_path: String,
+    /// The data path of every version in the aramkit index. The index can name an older one
+    /// as the latest again. Empty for the fallback source.
+    listed: Vec<String>,
     /// Fallback source keeps all champions in one table.
     hex: Option<HashMap<i64, Value>>,
 }
@@ -324,6 +357,7 @@ impl Stats {
             source: "aramkit",
             champions,
             data_path: String::new(),
+            listed: Vec::new(),
             hex: None,
         }
     }
@@ -374,11 +408,12 @@ impl Stats {
             .ok_or_else(bad_index)?;
         let data_path = ver["dataPath"].as_str().ok_or_else(bad_index)?.to_string();
 
-        let ranks = get(
-            &format!("{ARAMKIT}/{data_path}/stats/all/champion-rankings.json"),
-            STATS_AGE,
-        )
-        .ok_or(LoadError::Download(Key::FileAramkitChampions))?;
+        let listed = arr(&idx["versions"])
+            .filter_map(|v| Some(v["dataPath"].as_str()?.to_string()))
+            .collect();
+
+        let ranks = get(&rankings_url(&data_path), STATS_AGE)
+            .ok_or(LoadError::Download(Key::FileAramkitChampions))?;
         let mut champions = HashMap::new();
         for r in arr(&ranks["rows"]) {
             if let Some(id) = r["id"].as_i64() {
@@ -399,6 +434,7 @@ impl Stats {
             source: "aramkit",
             champions,
             data_path,
+            listed,
             hex: None,
         })
     }
@@ -441,7 +477,31 @@ impl Stats {
             source: "aramhex",
             champions,
             data_path: String::new(),
+            listed: Vec::new(),
             hex,
+        })
+    }
+
+    /// Delete the aramkit files in `folder` (the cache folder) of the versions that the index
+    /// does not list any more. Each new version has new URLs, so nothing reads them again.
+    /// `before` is a time before this load: a second copy of Hexsight can have a newer index,
+    /// and its new files must stay. Does nothing for the fallback source or without a tier
+    /// list: the aramkit files on disk can then be the last good data.
+    pub fn delete_old_versions(
+        &self,
+        folder: &std::path::Path,
+        before: SystemTime,
+    ) -> (usize, u64) {
+        if self.listed.is_empty() || self.champions.is_empty() {
+            return (0, 0);
+        }
+        cache::cleanup_dead(folder, before, |head| {
+            let kind = stats_file(head)?;
+            let url = |path: &String| match kind {
+                StatsFile::Rankings => rankings_url(path),
+                StatsFile::Details(id) => details_url(path, id),
+            };
+            Some(self.listed.iter().map(url).collect())
         })
     }
 
@@ -1392,6 +1452,7 @@ mod tests {
             source: "aramhex",
             champions: HashMap::new(),
             data_path: String::new(),
+            listed: Vec::new(),
             hex: Some(hex),
         };
         let agent = cache::web_agent();
@@ -1564,6 +1625,152 @@ mod tests {
         assert_eq!(st.data_date(), None);
         let st = st.with_data_path("data/16.21-20261028-630a0df07f2a");
         assert_eq!(st.data_date(), Some((2026, 10, 28)));
+    }
+
+    // ---- The clean-up of old stats versions. A temp folder stands in for the cache.
+
+    const NEW: &str = "data/16.24-20261225-eb63a9af5022";
+    const OLD_PATCH: &str = "data/16.23-20261209-679f8ff296a6";
+    const GONE: &str = "data/16.24-20261224-0123456789ab";
+
+    fn cache_folder(tag: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("hexsight-test-data-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Store `body` as the cache file of `url`.
+    fn store(folder: &std::path::Path, url: &str, body: &str) {
+        std::fs::write(folder.join(cache::key(url)), body).unwrap();
+    }
+
+    fn has(folder: &std::path::Path, url: &str) -> bool {
+        folder.join(cache::key(url)).is_file()
+    }
+
+    /// The tier list and two champion files of one version.
+    fn store_version(folder: &std::path::Path, path: &str) {
+        store(
+            folder,
+            &rankings_url(path),
+            r#"{"rows":[{"id":157,"rank":1}]}"#,
+        );
+        for id in [157, 74] {
+            let body = format!(r#"{{"champion":{{"id":{id},"stats":{{}}}},"augments":{{}}}}"#);
+            store(folder, &details_url(path, id), &body);
+        }
+    }
+
+    fn has_version(folder: &std::path::Path, path: &str) -> [bool; 3] {
+        [
+            has(folder, &rankings_url(path)),
+            has(folder, &details_url(path, 157)),
+            has(folder, &details_url(path, 74)),
+        ]
+    }
+
+    fn aramkit_stats(listed: &[&str]) -> Stats {
+        let mut st = Stats::of_champions(HashMap::from([(157, ChampRow::default())]));
+        st.data_path = listed[0].into();
+        st.listed = listed.iter().map(|p| p.to_string()).collect();
+        st
+    }
+
+    fn soon() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn a_stats_file_is_known_by_its_first_bytes() {
+        let details = |s: &str| stats_file(s.as_bytes());
+        assert_eq!(
+            details(r#"{"champion":{"id":157,"stats":{"#),
+            Some(StatsFile::Details(157))
+        );
+        assert_eq!(
+            details(r#"{"rows":[{"id":157,"rank":1"#),
+            Some(StatsFile::Rankings)
+        );
+        // Static data, the indexes, the fallback source, a cut number, and another layout.
+        for other in [
+            "",
+            r#"[{"id":157,"name":"Yasuo"}]"#,
+            r#"{"latest":"16.24","versions":[]}"#,
+            r#"{"path":"data/16.24","patch":"16.24"}"#,
+            r#"{"157":{"rank":1,"win_rate":0.5}}"#,
+            r#"{"tag_name":"v0.1.8"}"#,
+            r#"{"champion":{"id":157"#,
+            r#"{"champion":{"id":"157","stats""#,
+            r#"{ "champion": {"id":157,"#,
+            r#"{"rows":[]}"#,
+        ] {
+            assert_eq!(details(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_versions_of_the_index_stay_and_the_others_go() {
+        let folder = cache_folder("versions");
+        for path in [NEW, OLD_PATCH, GONE] {
+            store_version(&folder, path);
+        }
+        // The files that an offline start needs, an icon, and the fallback source.
+        let others = [
+            (format!("{ARAMKIT}/data/versions.json"), "{\"latest\":1}"),
+            (format!("{CDRAGON}/tr_tr/v1/items.json"), "[{\"id\":1}]"),
+            (format!("{CDRAGON}/default/a.png"), "{\"rows\":[{\"id\":1"),
+            (format!("{ARAMHEX}/x/heroes.json"), "{\"157\":{}}"),
+        ];
+        for (url, body) in &others {
+            store(&folder, url, body);
+        }
+        let (files, _) = aramkit_stats(&[NEW, OLD_PATCH]).delete_old_versions(&folder, soon());
+        assert_eq!(files, 3);
+        assert_eq!(has_version(&folder, NEW), [true; 3]);
+        assert_eq!(has_version(&folder, OLD_PATCH), [true; 3]);
+        assert_eq!(has_version(&folder, GONE), [false; 3]);
+        for (url, _) in &others {
+            assert!(has(&folder, url), "{url}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_fallback_source_and_an_empty_tier_list_delete_nothing() {
+        let folder = cache_folder("fallback");
+        store_version(&folder, GONE);
+        // The fallback source lists no aramkit version.
+        let mut hex = aramkit_stats(&[""]);
+        hex.listed.clear();
+        assert_eq!(hex.delete_old_versions(&folder, soon()), (0, 0));
+        // The new version came without a row: a broken upload.
+        let mut empty = aramkit_stats(&[NEW]);
+        empty.champions.clear();
+        assert_eq!(empty.delete_old_versions(&folder, soon()), (0, 0));
+        assert_eq!(has_version(&folder, GONE), [true; 3]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_hostile_version_never_reaches_a_file_outside_the_cache() {
+        let base = cache_folder("hostile");
+        let folder = base.join("cache");
+        std::fs::create_dir(&folder).unwrap();
+        // Files next to the cache folder: the settings, and a file that looks like dead stats.
+        std::fs::write(base.join("settings.json"), "{}").unwrap();
+        store_version(&base, GONE);
+        store_version(&folder, GONE);
+        let absolute = base.to_string_lossy().into_owned();
+        let bad = ["..", r"..\..", "../..", r"C:\", "CON", "", &absolute];
+        let (files, _) = aramkit_stats(&bad).delete_old_versions(&folder, soon());
+        // The version text only makes hashes, so the dead files in the cache go and no other.
+        assert_eq!(files, 3);
+        assert!(base.join("settings.json").is_file());
+        assert_eq!(has_version(&base, GONE), [true; 3]);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
