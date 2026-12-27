@@ -25,6 +25,10 @@ All notable changes to this project are in this file. The format follows [Keep a
 - When another program holds the file of your saved games at the start, Hexsight no longer writes a new list over it. It keeps the new games in memory, reads the file again, and saves the old and the new games together.
 - When the settings file cannot be read, Hexsight keeps a copy as `settings.bad.json` before it writes the defaults.
 
+### Fixed
+- After a crash of the League Client, Hexsight no longer waits for two dead ports in each pass. A click on Reload answers at once, and the log no longer fills with timeout lines. A client that restarts, and a game that runs without the client, show within about 1 second.
+- After you close the client, Hexsight uses less of the processor: it searches the list of running programs every 30 seconds, not every 3 seconds, when it knows the League folder. A League install in a second folder can show up to 30 seconds after its start.
+
 ## [0.1.8] - 2026-12-21
 
 ### Changed

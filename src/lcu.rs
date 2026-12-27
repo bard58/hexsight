@@ -6,7 +6,7 @@
 use base64::Engine;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug)]
 pub struct Lockfile {
@@ -17,7 +17,14 @@ pub struct Lockfile {
 pub struct Lcu {
     agent: ureq::Agent,
     install_dir: Option<PathBuf>,
+    /// The time of the last search for the install folder.
+    searched: Option<Instant>,
     lock: Option<Lockfile>,
+    /// The client answered the last read with data. While it is false, a request first checks
+    /// that a program listens on the port of the lockfile.
+    answered: bool,
+    /// The ports that programs listen on, as `usable_lock` read them, and the time of that.
+    ports: Option<(Instant, Vec<u16>)>,
     /// The error of the last failed request, for the log. It holds no password.
     last_error: Option<String>,
 }
@@ -41,7 +48,10 @@ impl Lcu {
         Self {
             agent: local_agent(),
             install_dir: None,
+            searched: None,
             lock: None,
+            answered: false,
+            ports: None,
             last_error: None,
         }
     }
@@ -66,22 +76,61 @@ impl Lcu {
 
     /// Find the lockfile. Returns false when the client is not running.
     pub fn refresh_lock(&mut self) -> bool {
-        if self.install_dir.is_none() {
+        self.lock = None;
+        self.read_lock();
+        let folder_exists = self.install_dir.as_deref().is_some_and(Path::is_dir);
+        if self.lock.is_none() && search_due(self.searched.map(|t| t.elapsed()), folder_exists) {
+            // No folder yet, or the client can have moved.
+            self.searched = Some(Instant::now());
             self.install_dir = find_install_dir();
-        }
-        let Some(dir) = &self.install_dir else {
-            self.lock = None;
-            return false;
-        };
-        self.lock = read_lockfile(&dir.join("lockfile"));
-        if self.lock.is_none() {
-            // The client can move. Search again next time.
-            self.install_dir = find_install_dir();
-            if let Some(dir) = &self.install_dir {
-                self.lock = read_lockfile(&dir.join("lockfile"));
-            }
+            self.read_lock();
         }
         self.lock.is_some()
+    }
+
+    /// Read the lockfile of the known install folder. A missing lockfile clears the old one.
+    fn read_lock(&mut self) {
+        if let Some(dir) = &self.install_dir {
+            self.lock = read_lockfile(&dir.join("lockfile"));
+        }
+    }
+
+    /// The lockfile for the next request. `None` when no request can get an answer.
+    ///
+    /// After a crash of the client its lockfile stays, and a request to that dead port costs
+    /// the whole timeout. So while the client has not answered, read the lockfile again (the
+    /// client can have restarted on a new port), and look whether a program listens on the
+    /// port. The port decides, not the process id of the lockfile: Windows reuses the ids,
+    /// and Hexsight cannot always read the name of an elevated process. When Windows does
+    /// not tell, send the request.
+    fn usable_lock(&mut self) -> Option<Lockfile> {
+        if !self.answered {
+            self.read_lock();
+        }
+        let lock = self.lock.clone()?;
+        if !self.answered {
+            self.ports = crate::win::listening_ports().map(|p| (Instant::now(), p));
+            if self
+                .ports
+                .as_ref()
+                .is_some_and(|(_, p)| !p.contains(&lock.port))
+            {
+                self.last_error = Some("no program listens on this port".into());
+                return None;
+            }
+        }
+        Some(lock)
+    }
+
+    /// False only when it is sure that no game answers: no program listens on the port of
+    /// the game API (`LiveClient`), so a request would wait for its whole timeout. A list of
+    /// ports that the same pass read for the client serves here too, because reading it is
+    /// the largest part of a pass without a client.
+    pub fn game_can_answer(&self) -> bool {
+        match &self.ports {
+            Some((at, p)) if at.elapsed() < Duration::from_millis(100) => p.contains(&GAME_PORT),
+            _ => crate::win::listening_ports().is_none_or(|p| p.contains(&GAME_PORT)),
+        }
     }
 
     fn auth(lock: &Lockfile) -> String {
@@ -93,7 +142,7 @@ impl Lcu {
     }
 
     pub fn get(&mut self, path: &str) -> Option<Value> {
-        let lock = self.lock.clone()?;
+        let lock = self.usable_lock()?;
         let url = format!("https://127.0.0.1:{}{}", lock.port, path);
         match self
             .agent
@@ -101,7 +150,10 @@ impl Lcu {
             .header("Authorization", Self::auth(&lock))
             .call()
         {
-            Ok(mut r) => r.body_mut().read_json::<Value>().ok(),
+            Ok(mut r) => {
+                self.answered = true;
+                r.body_mut().read_json::<Value>().ok()
+            }
             Err(e) => {
                 self.last_error = Some(e.to_string());
                 // Refused connection: the client closed or restarted. Find it again.
@@ -118,7 +170,7 @@ impl Lcu {
     }
 
     pub fn send(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<(), String> {
-        let lock = self.lock.clone().ok_or(NOT_CONNECTED)?;
+        let lock = self.usable_lock().ok_or(NOT_CONNECTED)?;
         let url = format!("https://127.0.0.1:{}{}", lock.port, path);
         let auth = Self::auth(&lock);
         let res = match (method, body) {
@@ -153,12 +205,11 @@ impl Lcu {
     /// old port can stay silent. So read the lockfile again: a new port or
     /// password replaces the old one, and a missing lockfile clears it.
     fn after_failure(&mut self, refused: bool) {
+        self.answered = false;
         if refused {
             self.lock = None;
-            return;
-        }
-        if let Some(dir) = &self.install_dir {
-            self.lock = read_lockfile(&dir.join("lockfile"));
+        } else {
+            self.read_lock();
         }
     }
 }
@@ -205,6 +256,17 @@ fn read_lockfile(path: &Path) -> Option<Lockfile> {
         port: parts[2].parse().ok()?,
         password: parts[3].to_string(),
     })
+}
+
+/// Is it time to search for the install folder again? A search takes a snapshot of all
+/// processes, which costs about 100 times more than reading the lockfile. Without a folder
+/// (a first start, or a moved install) the search runs every 3 seconds. With one, the
+/// lockfile in it shows the client, so the search only has to find a second install.
+/// `since` is the time since the last search.
+fn search_due(since: Option<Duration>, folder_exists: bool) -> bool {
+    // A bit less than 3 seconds, so that the third pass of one second is not too early.
+    let every = if folder_exists { 30_000 } else { 2_900 };
+    since.is_none_or(|t| t >= Duration::from_millis(every))
 }
 
 /// Look for the League install folder: running process first, then known places.
@@ -570,6 +632,9 @@ pub fn set_borderless(lcu: &mut Lcu) -> Result<(), String> {
 
 // ---------------------------------------------------------------------------
 // Live Client Data API (in game, port 2999, no auth).
+
+/// The port of the game API.
+const GAME_PORT: u16 = 2999;
 
 pub struct LiveClient {
     agent: ureq::Agent,
@@ -950,9 +1015,123 @@ mod tests {
         let old = silent.local_addr().unwrap().port();
         let dir = client_dir("silent", 65134);
         let mut lcu = lcu_on(&dir, old);
+        // The client answered on the old port before.
+        lcu.answered = true;
         assert!(lcu.get("/lol-gameflow/v1/gameflow-phase").is_none());
         assert_eq!(lcu.port(), Some(65134));
         drop(silent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A port that nothing listens on.
+    fn dead_port() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    }
+
+    /// A server that takes one connection, closes it, and tells so. It speaks no TLS, so a
+    /// request to it fails, but it shows that Hexsight asked.
+    fn one_visit() -> (u16, std::sync::mpsc::Receiver<()>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            if l.accept().is_ok() {
+                let _ = tx.send(());
+            }
+        });
+        (port, rx)
+    }
+
+    const PHASE: &str = "/lol-gameflow/v1/gameflow-phase";
+
+    #[test]
+    fn a_stale_lockfile_costs_no_timeout() {
+        // The client crashed: its lockfile stays, and nothing listens on the port.
+        let port = dead_port();
+        let dir = client_dir("stale", port);
+        let mut lcu = lcu_on(&dir, port);
+        let start = Instant::now();
+        for _ in 0..3 {
+            assert!(lcu.get(PHASE).is_none());
+            assert_eq!(lcu.send("POST", "/x", None), Err(NOT_CONNECTED.to_string()));
+        }
+        assert!(start.elapsed() < Duration::from_millis(1000));
+        // The lockfile stays in use: the poll loop counts the misses as before.
+        assert_eq!(lcu.port(), Some(port));
+        assert!(lcu.last_error().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_client_that_restarts_on_a_new_port_is_asked_in_the_same_pass() {
+        let old = dead_port();
+        let dir = client_dir("restart", old);
+        let mut lcu = lcu_on(&dir, old);
+        assert!(lcu.get(PHASE).is_none());
+        // The new client writes its lockfile. The next request goes to the new port.
+        let (new, visited) = one_visit();
+        client_dir("restart", new);
+        assert!(lcu.get(PHASE).is_none());
+        assert_eq!(lcu.port(), Some(new));
+        assert!(visited.recv_timeout(Duration::from_secs(5)).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_port_that_listens_is_asked_whatever_the_process_id_says() {
+        // The lockfile names a process that is not the client (the mock client, or an id
+        // that Windows gave to another program). The port listens, so the client is asked.
+        let (port, visited) = one_visit();
+        let dir = client_dir("pid", port);
+        std::fs::write(
+            dir.join("lockfile"),
+            format!("LeagueClient:4:{port}:newpass:https"),
+        )
+        .unwrap();
+        let mut lcu = lcu_on(&dir, port);
+        assert!(lcu.get(PHASE).is_none());
+        assert!(visited.recv_timeout(Duration::from_secs(5)).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_ports_of_the_same_pass_tell_whether_a_game_can_answer() {
+        let mut lcu = Lcu::new();
+        lcu.ports = Some((Instant::now(), vec![135, GAME_PORT]));
+        assert!(lcu.game_can_answer());
+        lcu.ports = Some((Instant::now(), vec![135]));
+        assert!(!lcu.game_can_answer());
+    }
+
+    #[test]
+    fn a_known_folder_is_searched_rarely_and_a_missing_one_often() {
+        let s = Duration::from_secs;
+        // The first pass always searches.
+        assert!(search_due(None, false) && search_due(None, true));
+        // No folder, or a folder that is gone (a moved install): every third pass.
+        assert!(!search_due(Some(s(2)), false));
+        assert!(search_due(Some(Duration::from_millis(2_995)), false));
+        // A known folder: every 30 seconds.
+        assert!(!search_due(Some(s(29)), true));
+        assert!(search_due(Some(s(30)), true));
+    }
+
+    #[test]
+    fn a_client_that_starts_later_is_found_without_a_search() {
+        let dir = client_dir("later", 65134);
+        let lockfile = dir.join("lockfile");
+        let text = std::fs::read_to_string(&lockfile).unwrap();
+        std::fs::remove_file(&lockfile).unwrap();
+        let mut lcu = Lcu::new();
+        lcu.install_dir = Some(dir.clone());
+        // The last search is new, so the next one is far away.
+        lcu.searched = Some(Instant::now());
+        assert!(!lcu.refresh_lock());
+        assert_eq!(lcu.install_dir(), Some(dir.as_path()));
+        std::fs::write(&lockfile, text).unwrap();
+        assert!(lcu.refresh_lock());
+        assert_eq!(lcu.port(), Some(65134));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

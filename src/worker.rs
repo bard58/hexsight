@@ -1258,6 +1258,8 @@ fn poll_loop(
     let live = LiveClient::new();
     let mut phase = Phase::Offline;
     let mut misses = 0;
+    // The last time that the client named its phase.
+    let mut answered_at = Instant::now();
     let mut queue: Option<i64> = None;
     let mut queue_read = false;
     let mut locale_sent = false;
@@ -1296,11 +1298,16 @@ fn poll_loop(
             match lcu::phase(&mut lcu) {
                 Some(p) => {
                     misses = 0;
+                    answered_at = Instant::now();
                     p
                 }
                 None => {
                     misses += 1;
-                    if misses >= 4 { Phase::Offline } else { phase }
+                    if client_gone(phase, misses, answered_at.elapsed()) {
+                        Phase::Offline
+                    } else {
+                        phase
+                    }
                 }
             }
         } else {
@@ -1308,14 +1315,16 @@ fn poll_loop(
         };
         // The game API answers while a game runs, also when Hexsight cannot reach the client
         // (a restart of the client, or a client that does not answer). Ask it then, and in a
-        // game whose queue the client did not name yet.
-        let game_mode =
-            if now_phase == Phase::Offline || (now_phase == Phase::InGame && queue.is_none()) {
-                live.get("gamestats")
-                    .map(|g| g["gameMode"].as_str().unwrap_or("").to_string())
-            } else {
-                None
-            };
+        // game whose queue the client did not name yet. While the client is closed, ask only
+        // when a program listens on the port of the game API: no game answers without one.
+        let game_mode = if (now_phase == Phase::Offline && lcu.game_can_answer())
+            || (now_phase == Phase::InGame && queue.is_none())
+        {
+            live.get("gamestats")
+                .map(|g| g["gameMode"].as_str().unwrap_or("").to_string())
+        } else {
+            None
+        };
         if now_phase == Phase::Offline && game_mode.is_some() {
             now_phase = Phase::InGame;
         }
@@ -1567,7 +1576,9 @@ fn poll_loop(
         let period = match phase {
             Phase::ChampSelect => Duration::from_millis(700),
             Phase::InGame => Duration::from_millis(1000),
-            Phase::Offline => Duration::from_secs(3),
+            // A pass without a client and a game is cheap. It must see the start of a game
+            // soon: the request that waited on the closed port saw it within the wait.
+            Phase::Offline => Duration::from_millis(1000),
             _ => Duration::from_millis(1500),
         };
         // Wait for the rest of the period on the command channel: a command runs at once, and
@@ -2209,6 +2220,14 @@ pub(crate) fn queue_from_mode(phase: Phase, queue: Option<i64>, mode: Option<&st
         (Phase::InGame, None, Some("KIWI")) => Some(MAYHEM_QUEUE),
         _ => queue,
     }
+}
+
+/// Is the client gone, after `misses` failed phase requests in a row and `silent` since its
+/// last answer? In a game, also wait 12 seconds: the client can crash while the game loads,
+/// and the game API answers only after that. The requests to a dead port fail at once, so the
+/// misses alone would end the game in the middle of its loading screen.
+pub(crate) fn client_gone(phase: Phase, misses: u32, silent: Duration) -> bool {
+    misses >= 4 && (phase != Phase::InGame || silent >= Duration::from_secs(12))
 }
 
 /// One line about the client connection for the log. The poll loop writes it when it changes.
@@ -5417,6 +5436,18 @@ WindowMode=2
     fn a_champion_that_the_live_game_named_is_known_only_in_a_game() {
         assert_eq!(GameState::None.with_champ_known(), GameState::None);
         assert!(!GameState::None.champ_known());
+    }
+
+    #[test]
+    fn a_client_that_crashes_in_the_loading_screen_keeps_the_game_for_a_while() {
+        let s = Duration::from_secs;
+        // Outside a game, four misses are enough. One slow answer is not.
+        assert!(!client_gone(Phase::Lobby, 3, s(60)));
+        assert!(client_gone(Phase::Lobby, 4, s(4)));
+        // In a game, the misses of a dead port come fast: the time counts too.
+        assert!(!client_gone(Phase::InGame, 9, s(11)));
+        assert!(client_gone(Phase::InGame, 9, s(12)));
+        assert!(!client_gone(Phase::InGame, 3, s(60)));
     }
 
     const TEST_WAIT: Duration = Duration::from_millis(400);
