@@ -74,6 +74,10 @@ pub struct Report {
     /// Heals and shields on allies.
     pub team_help: u32,
     pub gold: u32,
+    /// The largest multi kill (1 single, 2 double, ...). 0 for no kill.
+    /// No page shows this value. Version 0.1.8 cannot read a report without it.
+    #[serde(default)]
+    pub multi: u8,
     /// Your place among the 10 for damage, damage taken, help and gold.
     /// 1 is the highest value (for damage taken it is the most damage taken).
     /// A tie gives the better place. 0 means unknown (no help fields).
@@ -268,6 +272,7 @@ struct Line {
     help: Option<u32>,
     gold: u32,
     deaths: u32,
+    multi: u8,
 }
 
 /// One player, or `None` when a field is missing. The fields for heals and shields
@@ -287,6 +292,7 @@ fn line_of(p: &Value) -> Option<Line> {
             .then(|| heal.unwrap_or(0).saturating_add(shield.unwrap_or(0))),
         gold: num("goldEarned")?,
         deaths: num("deaths")?,
+        multi: s["largestMultiKill"].as_u64().unwrap_or(0).min(255) as u8,
     })
 }
 
@@ -330,6 +336,7 @@ fn parse_report(people: &[Value], me_at: usize) -> Option<Report> {
         taken: me.taken,
         team_help: help_of(me),
         gold: me.gold,
+        multi: me.multi,
         places: [
             place_of(&all, me.damage, |l| l.damage),
             place_of(&all, me.taken, |l| l.taken),
@@ -778,7 +785,9 @@ mod tests {
         let old = r#"{"id": 5, "date": "2026-10-05T10:00:00Z", "queue": 2400, "champion": 157, "augments": [1, 2], "win": true, "kills": 1, "deaths": 2, "assists": 3, "report": {"damage": 9, "taken": 8, "team_help": 7, "gold": 6, "multi": 2, "places": [1, 2, 3, 4], "tips": 1}}"#;
         let g: Game = serde_json::from_str(old).unwrap();
         assert_eq!(g.secs, 0);
-        // The report still has the key `multi`, and it loads.
+        // Keep the original value when we save the game again.
+        assert_eq!(g.report.as_ref().unwrap().multi, 2);
+        assert_eq!(serde_json::to_value(&g).unwrap()["report"]["multi"], 2);
         assert_eq!(g.report.map(|r| (r.gold, r.tips)), Some((6, 1)));
         assert_eq!(g.id, 5);
     }
@@ -798,6 +807,7 @@ mod tests {
             (r.damage, r.taken, r.team_help, r.gold),
             (30000, 30000, 600, 9500)
         );
+        assert_eq!(r.multi, 3);
         // Damage and damage taken tie with one player: the better place counts.
         // Help is fifth. Gold is fourth, and a tie below does not cost a place.
         assert_eq!(r.places, [1, 1, 5, 4]);
@@ -870,6 +880,16 @@ mod tests {
     }
 
     #[test]
+    fn saving_a_report_without_multi_adds_zero() {
+        let game = parse_game(&mayhem_game(), "puuid-me").unwrap();
+        let mut saved = serde_json::to_value(game).unwrap();
+        saved["report"].as_object_mut().unwrap().remove("multi");
+        let game: Game = serde_json::from_value(saved).unwrap();
+        assert_eq!(game.report.as_ref().unwrap().multi, 0);
+        assert_eq!(serde_json::to_value(game).unwrap()["report"]["multi"], 0);
+    }
+
+    #[test]
     fn the_saved_report_holds_no_names() {
         let g = parse_game(&mayhem_game(), "puuid-me").unwrap();
         let text = serde_json::to_string(&g).unwrap();
@@ -886,7 +906,7 @@ mod tests {
             .keys()
             .cloned()
             .collect::<Vec<_>>();
-        assert_eq!(keys.len(), 6, "{keys:?}");
+        assert_eq!(keys.len(), 7, "{keys:?}");
     }
 
     #[test]
