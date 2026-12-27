@@ -5,7 +5,11 @@ All notable changes to this project are in this file. The format follows [Keep a
 ## [Unreleased]
 
 ### Changed
+- The icons load up to 6 at a time, so the augment icons of the first start are ready several times sooner. An icon that no view waits for draws no new frame, so the first start also uses less processor time.
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
+
+### Fixed
+- An icon, or the stats of a bench, team or enemy champion, that fails to download now tries again on its own, a few times with a growing pause. Before, it could stay away for the whole session.
 
 ## [0.1.8] - 2026-12-21
 

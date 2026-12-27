@@ -3825,7 +3825,7 @@ impl App {
         }
         let b = self.h.shared.lock().unwrap().icons.get(url).cloned();
         if b.is_none() {
-            let _ = self.h.icon.send(url.to_string());
+            self.h.icons.ask(url);
         }
         b
     }
@@ -13035,12 +13035,11 @@ mod tests {
     /// An app with no thread and no window, for the tests that paint a view.
     fn test_app(settings: Settings, lang: Lang) -> App {
         let (cmd, _) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
         let (want, _) = std::sync::mpsc::channel();
         let h = Handles {
             shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
             cmd,
-            icon,
+            icons: Default::default(),
             want,
         };
         App::assemble(h, settings, None, lang, None)
@@ -13790,12 +13789,11 @@ mod tests {
     /// An app with a receiver for the calls it sends to the worker.
     fn test_app_rx(settings: Settings, lang: Lang) -> (App, std::sync::mpsc::Receiver<Cmd>) {
         let (cmd, sent) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
         let (want, _) = std::sync::mpsc::channel();
         let h = Handles {
             shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
             cmd,
-            icon,
+            icons: Default::default(),
             want,
         };
         (App::assemble(h, settings, None, lang, None), sent)
@@ -14917,12 +14915,11 @@ mod tests {
     #[test]
     fn the_fix_is_sent_only_by_a_click_and_once() {
         let (cmd, sent) = std::sync::mpsc::channel();
-        let (icon, _) = std::sync::mpsc::channel();
         let (want, _) = std::sync::mpsc::channel();
         let h = Handles {
             shared: Arc::new(std::sync::Mutex::new(worker::Shared::default())),
             cmd,
-            icon,
+            icons: Default::default(),
             want,
         };
         let mut app = App::assemble(h, Settings::default(), None, Lang::En, None);
