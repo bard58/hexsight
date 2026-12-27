@@ -8,6 +8,7 @@ use crate::cache;
 use crate::i18n::Key;
 use crate::model::*;
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -31,6 +32,24 @@ const ARAMKIT: &str = "https://data.aramkit.com";
 const ARAMHEX: &str = "https://raw.githubusercontent.com/czgreat/aramhex-data/main";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 const STATS_AGE: Duration = Duration::from_secs(6 * 3600);
+
+/// How a loader gets a JSON file: the URL, and the age after which a saved file is old.
+type GetJson<'a> = &'a dyn Fn(&str, Duration) -> Option<Value>;
+
+/// Run a loader on the saved files only, at any age, without the network. The flag is true
+/// when every file is there and young: a normal load would then give the same data.
+fn from_disk<T>(
+    saved: impl Fn(&str, Duration) -> Option<(Value, bool)>,
+    load: impl FnOnce(GetJson) -> Result<T, LoadError>,
+) -> Option<(T, bool)> {
+    let fresh = Cell::new(true);
+    let out = load(&|url, max_age| {
+        let file = saved(url, max_age);
+        fresh.set(fresh.get() && file.as_ref().is_some_and(|f| f.1));
+        file.map(|f| f.0)
+    });
+    Some((out.ok()?, fresh.get()))
+}
 
 /// CDragon folder name for a client locale: "en_US" -> "default", "tr_TR" -> "tr_tr".
 pub fn cdragon_locale(locale: &str) -> String {
@@ -66,8 +85,8 @@ fn u(v: &Value) -> u32 {
 }
 
 /// Name and icon of each entry, by id. `None` when the file did not download.
-fn icon_list(agent: &ureq::Agent, url: &str, force: bool) -> Option<HashMap<i64, Item>> {
-    let v = cache::get_json(agent, url, DAY, force)?;
+fn icon_list(get: GetJson, url: &str) -> Option<HashMap<i64, Item>> {
+    let v = get(url, DAY)?;
     Some(parse_items(&v).0)
 }
 
@@ -174,64 +193,51 @@ pub fn load_static(
     locale: &str,
     force: bool,
 ) -> Result<StaticData, LoadError> {
+    static_from(locale, &|url, max_age| {
+        cache::get_json(agent, url, max_age, force)
+    })
+}
+
+/// The static data of the saved files, at any age (see `from_disk`).
+pub fn saved_static(locale: &str) -> Option<(StaticData, bool)> {
+    from_disk(cache::saved_json, |get| static_from(locale, get))
+}
+
+fn static_from(locale: &str, get: GetJson) -> Result<StaticData, LoadError> {
     let loc = cdragon_locale(locale);
     let mut out = StaticData::default();
 
-    let champs = cache::get_json(
-        agent,
-        &format!("{CDRAGON}/{loc}/v1/champion-summary.json"),
-        DAY,
-        force,
-    )
-    .ok_or(LoadError::Download(Key::FileChampions))?;
+    let champs = get(&format!("{CDRAGON}/{loc}/v1/champion-summary.json"), DAY)
+        .ok_or(LoadError::Download(Key::FileChampions))?;
     out.champions = parse_champions(&champs);
     out.roles = parse_roles(&champs);
 
     // The KIWI list is the exact Mayhem augment set. Its entries end with the augmentNameId.
-    let lists = cache::get_json(
-        agent,
-        &format!("{CDRAGON}/default/v1/augment-lists.json"),
-        DAY,
-        force,
-    )
-    .ok_or(LoadError::Download(Key::FileAugmentSet))?;
+    let lists = get(&format!("{CDRAGON}/default/v1/augment-lists.json"), DAY)
+        .ok_or(LoadError::Download(Key::FileAugmentSet))?;
     let kiwi_names = parse_kiwi_names(&lists);
 
-    let english = cache::get_json(
-        agent,
-        &format!("{CDRAGON}/default/v1/cherry-augments.json"),
-        DAY,
-        force,
-    )
-    .ok_or(LoadError::Download(Key::FileAugmentList))?;
+    let english = get(&format!("{CDRAGON}/default/v1/cherry-augments.json"), DAY)
+        .ok_or(LoadError::Download(Key::FileAugmentList))?;
     // Names in the client language are required. English names cannot match the
     // text that OCR reads from a localized card, so a failed download is an error.
     let downloaded;
     let local = if loc == "default" {
         &english
     } else {
-        downloaded = cache::get_json(
-            agent,
-            &format!("{CDRAGON}/{loc}/v1/cherry-augments.json"),
-            DAY,
-            force,
-        )
-        .ok_or_else(|| LoadError::Names(loc.clone()))?;
+        downloaded = get(&format!("{CDRAGON}/{loc}/v1/cherry-augments.json"), DAY)
+            .ok_or_else(|| LoadError::Names(loc.clone()))?;
         &downloaded
     };
     out.augments = parse_augments(&english, local, &kiwi_names);
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
-    let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
+    let item_file = get(&format!("{CDRAGON}/{loc}/v1/items.json"), DAY)
         .ok_or(LoadError::Download(Key::FileItems))?;
     (out.items, out.item_info) = parse_items(&item_file);
     // The spell names are an extra. Without them the spell card stays away, and the rest works.
-    out.spells = icon_list(
-        agent,
-        &format!("{CDRAGON}/{loc}/v1/summoner-spells.json"),
-        force,
-    )
-    .unwrap_or_default();
+    out.spells =
+        icon_list(get, &format!("{CDRAGON}/{loc}/v1/summoner-spells.json")).unwrap_or_default();
     Ok(out)
 }
 
@@ -337,19 +343,27 @@ impl Stats {
 
     /// `force` downloads the index files again, also when the cached file is young.
     pub fn load(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
-        match Self::load_aramkit(agent, force) {
+        Self::load_from(&|url, max_age| cache::get_json(agent, url, max_age, force))
+    }
+
+    /// The stats index of the saved files, at any age (see `from_disk`).
+    pub fn saved() -> Option<(Stats, bool)> {
+        from_disk(cache::saved_json, Self::load_from)
+    }
+
+    fn load_from(get: GetJson) -> Result<Stats, LoadError> {
+        match Self::load_aramkit(get) {
             Ok(s) => Ok(s),
-            Err(e1) => Self::load_aramhex(agent, force)
-                .map_err(|e2| LoadError::Both(Box::new(e1), Box::new(e2))),
+            Err(e1) => {
+                Self::load_aramhex(get).map_err(|e2| LoadError::Both(Box::new(e1), Box::new(e2)))
+            }
         }
     }
 
-    fn load_aramkit(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
-        let idx = cache::get_json(
-            agent,
+    fn load_aramkit(get: GetJson) -> Result<Stats, LoadError> {
+        let idx = get(
             &format!("{ARAMKIT}/data/versions.json"),
             Duration::from_secs(1800),
-            force,
         )
         .ok_or(LoadError::Download(Key::FileAramkitIndex))?;
         // The index must name the newest version and the path of its data.
@@ -360,11 +374,9 @@ impl Stats {
             .ok_or_else(bad_index)?;
         let data_path = ver["dataPath"].as_str().ok_or_else(bad_index)?.to_string();
 
-        let ranks = cache::get_json(
-            agent,
+        let ranks = get(
             &format!("{ARAMKIT}/{data_path}/stats/all/champion-rankings.json"),
             STATS_AGE,
-            force,
         )
         .ok_or(LoadError::Download(Key::FileAramkitChampions))?;
         let mut champions = HashMap::new();
@@ -391,31 +403,16 @@ impl Stats {
         })
     }
 
-    fn load_aramhex(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
-        let latest = cache::get_json(
-            agent,
-            &format!("{ARAMHEX}/latest.json"),
-            Duration::from_secs(1800),
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramhexIndex))?;
+    fn load_aramhex(get: GetJson) -> Result<Stats, LoadError> {
+        let latest = get(&format!("{ARAMHEX}/latest.json"), Duration::from_secs(1800))
+            .ok_or(LoadError::Download(Key::FileAramhexIndex))?;
         let path = latest["path"]
             .as_str()
             .ok_or(LoadError::Invalid(Key::FileAramhexIndex))?;
-        let heroes = cache::get_json(
-            agent,
-            &format!("{ARAMHEX}/{path}/heroes.json"),
-            STATS_AGE,
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramhexChampions))?;
-        let table = cache::get_json(
-            agent,
-            &format!("{ARAMHEX}/{path}/hero_augments.json"),
-            STATS_AGE,
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramhexAugments))?;
+        let heroes = get(&format!("{ARAMHEX}/{path}/heroes.json"), STATS_AGE)
+            .ok_or(LoadError::Download(Key::FileAramhexChampions))?;
+        let table = get(&format!("{ARAMHEX}/{path}/hero_augments.json"), STATS_AGE)
+            .ok_or(LoadError::Download(Key::FileAramhexAugments))?;
         let mut champions = HashMap::new();
         for (k, v) in heroes.as_object().into_iter().flatten() {
             if let Ok(id) = k.parse::<i64>() {
@@ -448,23 +445,58 @@ impl Stats {
         })
     }
 
-    /// Full stats for one champion. Downloads one file (aramkit) on first use.
+    /// Full stats for one champion. Downloads one file (aramkit) on first use. A saved file
+    /// of a version that never changes answers at any age.
     pub fn champion(&self, agent: &ureq::Agent, id: i64) -> Result<ChampStats, NoStats> {
         if let Some(hex) = &self.hex {
-            let row = self.champions.get(&id).copied().unwrap_or_default();
-            return hex
-                .get(&id)
-                .and_then(|t| hex_champion(t, row))
-                .ok_or(NoStats::Missing);
+            return self.hex_details(hex, id).ok_or(NoStats::Missing);
         }
-        let url = format!(
-            "{ARAMKIT}/{}/stats/all/champion-details/{id}.json",
-            self.data_path
-        );
+        if never_changes(&self.data_path)
+            && let Some(cs) = self.saved_champion(id)
+        {
+            return Ok(cs);
+        }
+        let url = self.details_url(id);
         match cache::get_json_why(agent, &url, STATS_AGE, false) {
             Ok(d) => Ok(kit_champion(&d)),
             Err(f) => Err(no_stats(f.why, self.champions.contains_key(&id))),
         }
+    }
+
+    /// True when both read the champion files of one aramkit version. These files never
+    /// change, so the details of one index are right for the other.
+    pub fn same_version(&self, other: &Stats) -> bool {
+        self.data_path == other.data_path && never_changes(&self.data_path)
+    }
+
+    fn details_url(&self, id: i64) -> String {
+        format!(
+            "{ARAMKIT}/{}/stats/all/champion-details/{id}.json",
+            self.data_path
+        )
+    }
+
+    fn hex_details(&self, hex: &HashMap<i64, Value>, id: i64) -> Option<ChampStats> {
+        let row = self.champions.get(&id).copied().unwrap_or_default();
+        hex.get(&id).and_then(|t| hex_champion(t, row))
+    }
+
+    /// The stats of one champion from its saved file, at any age, without the network.
+    pub fn saved_champion(&self, id: i64) -> Option<ChampStats> {
+        self.champion_from(cache::saved_json, id)
+    }
+
+    fn champion_from(
+        &self,
+        saved: impl Fn(&str, Duration) -> Option<(Value, bool)>,
+        id: i64,
+    ) -> Option<ChampStats> {
+        if let Some(hex) = &self.hex {
+            return self.hex_details(hex, id);
+        }
+        let (d, _) = saved(&self.details_url(id), STATS_AGE)?;
+        // A file that no refresh replaces must be the file of this champion.
+        (d["champion"]["id"].as_i64() == Some(id)).then(|| kit_champion(&d))
     }
 }
 
@@ -489,6 +521,18 @@ pub fn version_date(version: &str) -> Option<(i64, u32, u32)> {
         && crate::history::civil_from_days(crate::history::days_from_civil(year, month, day))
             == date)
         .then_some(date)
+}
+
+/// True for the data path of one aramkit version: a real date and a hash
+/// ("data/16.21-20261025-56d26ac2ef6f"). New data gets a new path, and the server marks the
+/// files under it as `immutable`. Any other path can get new data in place.
+fn never_changes(data_path: &str) -> bool {
+    let hash = data_path
+        .rsplit('/')
+        .next()
+        .and_then(|v| v.split('-').nth(2));
+    version_date(data_path).is_some()
+        && hash.is_some_and(|h| h.len() >= 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Why `Stats::champion` gave no stats.
@@ -1357,6 +1401,134 @@ mod tests {
             heimer.augments.iter().map(|a| a.games).collect::<Vec<_>>(),
             vec![500]
         );
+    }
+
+    // ---- The saved files without the network. A map stands in for the cache folder.
+
+    const V1: &str = "data/16.23-20261209-679f8ff296a6";
+    const V2: &str = "data/16.24-20261225-eb63a9af5022";
+
+    /// The saved files: the URL, the JSON, and if the file is young.
+    type Files = HashMap<String, (Value, bool)>;
+
+    fn on_disk(files: &Files) -> impl Fn(&str, Duration) -> Option<(Value, bool)> + '_ {
+        |url, _| files.get(url).cloned()
+    }
+
+    /// The index and the tier list of `path`.
+    fn index_files(path: &str, young: bool) -> Files {
+        let index = serde_json::json!({"latest": "16.24", "versions": [
+            {"version": "16.24", "dataPath": path, "allMatches": 5}
+        ]});
+        let rows = serde_json::json!({"rows": [{"id": 22, "tier": "S", "sampleCount": 9}]});
+        HashMap::from([
+            (format!("{ARAMKIT}/data/versions.json"), (index, young)),
+            (
+                format!("{ARAMKIT}/{path}/stats/all/champion-rankings.json"),
+                (rows, young),
+            ),
+        ])
+    }
+
+    #[test]
+    fn the_saved_index_loads_at_any_age_and_says_if_it_is_young() {
+        let saved = |files: &Files| from_disk(on_disk(files), Stats::load_from);
+        let mut files = index_files(V2, true);
+        let (st, young) = saved(&files).unwrap();
+        assert!(young && st.champions.contains_key(&22));
+        // One old file is enough: the data shows, and a load must follow.
+        files
+            .get_mut(&format!("{ARAMKIT}/data/versions.json"))
+            .unwrap()
+            .1 = false;
+        assert!(!saved(&files).unwrap().1);
+        // A power cut after the index: the tier list is not there, so nothing shows.
+        files.retain(|url, _| url.ends_with("versions.json"));
+        assert!(saved(&files).is_none());
+        assert!(saved(&Files::new()).is_none());
+    }
+
+    #[test]
+    fn a_young_fallback_without_the_main_source_still_asks_the_network() {
+        let row = serde_json::json!({"22": {"rank": 1, "games": 9, "win_rate": 0.5}});
+        let latest = serde_json::json!({"path": "p", "patch": "16.24"});
+        let files = HashMap::from([
+            (format!("{ARAMHEX}/latest.json"), (latest, true)),
+            (format!("{ARAMHEX}/p/heroes.json"), (row, true)),
+            (
+                format!("{ARAMHEX}/p/hero_augments.json"),
+                (serde_json::json!({}), true),
+            ),
+        ]);
+        let (st, young) = from_disk(on_disk(&files), Stats::load_from).unwrap();
+        assert_eq!((st.source, young), ("aramhex", false));
+    }
+
+    #[test]
+    fn saved_static_data_without_the_spells_is_not_young() {
+        let list = |s: &str| (serde_json::from_str::<Value>(s).unwrap(), true);
+        let url = |n: &str| format!("{CDRAGON}/default/v1/{n}.json");
+        let mut files = HashMap::from([
+            (
+                url("champion-summary"),
+                list(r#"[{"id":22,"name":"Ashe","alias":"Ashe"}]"#),
+            ),
+            (url("augment-lists"), list("[]")),
+            (url("cherry-augments"), list("[]")),
+            (url("items"), list("[]")),
+            (url("summoner-spells"), list("[]")),
+        ]);
+        let saved = |files: &Files| from_disk(on_disk(files), |get| static_from("en_US", get));
+        assert!(saved(&files).unwrap().1);
+        // The spells are an extra: the rest shows, and the load gets them.
+        files.remove(&url("summoner-spells"));
+        let (sd, young) = saved(&files).unwrap();
+        assert!(!young && sd.champions.contains_key(&22));
+        files.remove(&url("items"));
+        assert!(saved(&files).is_none());
+    }
+
+    #[test]
+    fn a_saved_champion_must_be_the_champion_of_its_url() {
+        let st = Stats::of_champions(HashMap::new()).with_data_path(V2);
+        let file = |json: &str| {
+            HashMap::from([(
+                st.details_url(22),
+                (serde_json::from_str(json).unwrap(), false),
+            )])
+        };
+        let good = file(r#"{"champion":{"id":22}}"#);
+        assert!(st.champion_from(on_disk(&good), 22).is_some());
+        // Not saved, another champion, or an error text with status 200.
+        assert!(st.champion_from(on_disk(&good), 23).is_none());
+        for bad in [r#"{"champion":{"id":23}}"#, r#"{"error":"later"}"#, "[]"] {
+            assert!(st.champion_from(on_disk(&file(bad)), 22).is_none(), "{bad}");
+        }
+        // Another version has another file.
+        let other = Stats::of_champions(HashMap::new()).with_data_path(V1);
+        assert!(other.champion_from(on_disk(&good), 22).is_none());
+    }
+
+    #[test]
+    fn only_the_files_of_a_real_version_never_change() {
+        assert!(never_changes(V1) && never_changes(V2));
+        for path in [
+            "",
+            "data/latest",
+            "data/16.24",
+            "data/16.24-20261225",
+            "data/16.24-20261225-",
+            "data/16.24-20261225-abc",
+            "data/16.24-20261225-latest00",
+            "data/16.24-20261325-eb63a9af5022",
+            "data/16.24-20261225-eb63a9af5022/live",
+        ] {
+            assert!(!never_changes(path), "{path:?}");
+        }
+        let st = |path: &str| Stats::of_champions(HashMap::new()).with_data_path(path);
+        assert!(st(V2).same_version(&st(V2)));
+        assert!(!st(V1).same_version(&st(V2)));
+        assert!(!st("data/latest").same_version(&st("data/latest")));
     }
 
     #[test]

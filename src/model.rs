@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Augment {
     pub name: String,
     /// English name. OCR also matches it.
@@ -25,7 +25,7 @@ pub enum Rarity {
     Unknown,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Champion {
     pub id: i64,
     pub name: String,
@@ -33,7 +33,7 @@ pub struct Champion {
     pub icon: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub name: String,
     pub icon: String,
@@ -221,7 +221,7 @@ pub struct ChampRow {
     pub tier: u8,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct StaticData {
     pub champions: HashMap<i64, Champion>,
     /// Mayhem augments only (the KIWI list).

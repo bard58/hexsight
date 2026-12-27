@@ -412,6 +412,27 @@ fn get_checked(
     }
 }
 
+/// The saved file of `url` at any age, without the network. `None` when there is no file or
+/// it does not parse. The flag says if it is younger than `max_age`: `get_json` would then
+/// answer with this file too.
+pub fn saved_json(url: &str, max_age: Duration) -> Option<(serde_json::Value, bool)> {
+    saved_json_in(&dir(), url, max_age)
+}
+
+/// `saved_json` with the cache folder as an argument, for the tests.
+fn saved_json_in(folder: &Path, url: &str, max_age: Duration) -> Option<(serde_json::Value, bool)> {
+    let path = folder.join(key(url));
+    let value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    Some((value, is_young(&path, max_age)))
+}
+
+/// True when the file exists and is younger than `max_age`.
+fn is_young(path: &Path, max_age: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age)
+}
+
 /// Write a failed download to `hexsight.log` in the data folder. The tests
 /// never write it: they must not touch the real data folder.
 fn log_failure(url: &str, f: &Failure) {
@@ -438,11 +459,7 @@ fn get_in(
     // A cached file counts only when it passes `valid`. This also replaces a
     // bad file that an older version stored.
     let cached = || std::fs::read(&path).ok().filter(|b| valid(b));
-    let fresh = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .map(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age)
-        .unwrap_or(false);
-    if fresh
+    if is_young(&path, max_age)
         && !force
         && let Some(b) = cached()
     {
@@ -884,6 +901,24 @@ mod tests {
     }
 
     const STATS_AGE: Duration = Duration::from_secs(6 * 3600);
+
+    #[test]
+    fn a_saved_file_answers_at_any_age_and_a_broken_one_does_not() {
+        let folder = temp_dir("cache-saved");
+        let url = offline_url();
+        let young = || saved_json_in(&folder, &url, STATS_AGE).map(|f| f.1);
+        assert_eq!(young(), None);
+        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
+        assert_eq!(young(), Some(true));
+        make_stale(&folder, &url);
+        assert_eq!(young(), Some(false));
+        // A file that a power cut left empty or half written.
+        for bad in [&b""[..], &DETAILS[..40]] {
+            std::fs::write(folder.join(key(&url)), bad).unwrap();
+            assert_eq!(young(), None);
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 
     #[test]
     fn only_the_forced_call_tries_the_network_for_a_fresh_file() {

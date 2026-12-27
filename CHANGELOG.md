@@ -9,7 +9,8 @@ All notable changes to this project are in this file. The format follows [Keep a
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
 - Reading the cards uses less processor time: the title band is resized row by row with SSE2 instructions. The resized image has the same bytes as before.
 - Reading the cards uses less processor time when much text is on the screen: the card matcher compares names with a bit-parallel method. It finds the same cards with the same scores as before.
-
+- Hexsight shows the saved names, tiers and builds at once at the start, also when they are old, and gets the new data behind them. Before, a start with old data waited for each download first: about 2 seconds on a fast network, 6 seconds on a slow one, and up to 3 minutes when a server did not answer. The new data replaces the old data when it arrives, without a restart. When a new version of the stats arrives in champ select, Hexsight also writes the item sets of your champion again.
+- The saved stats of a champion no longer download again after 6 hours. The files of one aramkit version never change, and a new version has new files. A start with old data sends about half of the requests.
 - The verdict line on the pick card now describes the cards and gives no command: "X: clear best" in place of "Take X: clear best", and "X: the only good card" in place of "Keep X, reroll the others".
 
 ### Added
@@ -24,8 +25,6 @@ All notable changes to this project are in this file. The format follows [Keep a
 - When the check for a new version gets no answer from GitHub, Hexsight tries again after 5 minutes, and then with longer pauses up to an hour. Before, it waited 24 hours, and an old saved answer could hide the failure.
 - When another program holds the file of your saved games at the start, Hexsight no longer writes a new list over it. It keeps the new games in memory, reads the file again, and saves the old and the new games together.
 - When the settings file cannot be read, Hexsight keeps a copy as `settings.bad.json` before it writes the defaults.
-
-### Fixed
 - After a crash of the League Client, Hexsight no longer waits for two dead ports in each pass. A click on Reload answers at once, and the log no longer fills with timeout lines. A client that restarts, and a game that runs without the client, show within about 1 second.
 - After you close the client, Hexsight uses less of the processor: it searches the list of running programs every 30 seconds, not every 3 seconds, when it knows the League folder. A League install in a second folder can show up to 30 seconds after its start.
 
