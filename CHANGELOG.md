@@ -6,6 +6,8 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ### Changed
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
+- Hexsight shows the saved names, tiers and builds at once at the start, also when they are old, and gets the new data behind them. Before, a start with old data waited for each download first: about 2 seconds on a fast network, 6 seconds on a slow one, and up to 3 minutes when a server did not answer. The new data replaces the old data when it arrives, without a restart. When a new version of the stats arrives in champ select, Hexsight also writes the item sets of your champion again.
+- The saved stats of a champion no longer download again after 6 hours. The files of one aramkit version never change, and a new version has new files. A start with old data sends about half of the requests.
 
 ## [0.1.8] - 2026-12-21
 

@@ -270,6 +270,16 @@ impl ShopSets {
         }
     }
 
+    /// Newer stats of `champion` replaced the ones that its sets came from: write them again.
+    fn outdated(self, champion: i64) -> ShopSets {
+        match self {
+            ShopSets::Asked { champion: c, .. } | ShopSets::Written(c) if c == champion => {
+                ShopSets::None
+            }
+            other => other,
+        }
+    }
+
     /// A new champ select starts. Sets of the last one are forgotten, and a clear that failed
     /// gets one more try. A clear that runs or is done stays as it is.
     pub fn new_champ_select(self) -> ShopSets {
@@ -323,6 +333,10 @@ pub struct Shared {
     pub lang: Lang,
     pub static_data: Option<Arc<StaticData>>,
     pub stats: Option<Arc<Stats>>,
+    /// `Some` while `stats` comes from old saved files and the first load of the index still
+    /// runs. The fetch thread then reads saved files only. The list holds the champions that
+    /// it looked for, with or without a file, in order. `store_stats` asks for them again.
+    pub early: Option<Vec<i64>>,
     pub details: HashMap<i64, Arc<ChampStats>>,
     /// Details from the stats index before the last refresh. The UI shows them
     /// until the new details of that champion arrive.
@@ -497,6 +511,7 @@ impl Shared {
         id > 0
             && self.stats.is_some()
             && !self.details.contains_key(&id)
+            && !self.early.as_ref().is_some_and(|e| e.contains(&id))
             && match self.failed.get(&id) {
                 None => true,
                 Some(&(_, NoStats::Missing)) => false,
@@ -538,7 +553,9 @@ impl Shared {
         match got {
             Ok(cs) => {
                 self.details.insert(id, Arc::new(cs));
-                self.old_details.remove(&id);
+                if self.old_details.remove(&id).is_some() {
+                    self.shop_sets = self.shop_sets.outdated(id);
+                }
                 self.failed.remove(&id);
                 if let Some(c) = self.my_champion
                     && matches!(self.failed.get(&c), Some((_, NoStats::Transient)))
@@ -551,6 +568,50 @@ impl Shared {
             }
         }
         true
+    }
+
+    /// Show the stats index of old saved files until the first load of the index ends.
+    fn store_early_stats(&mut self, new: Stats, want: &Sender<i64>) {
+        self.stats = Some(Arc::new(new));
+        self.early = Some(Vec::new());
+        if let Some(c) = self.my_champion {
+            let _ = want.send(c);
+        }
+    }
+
+    /// Keep what the saved file of one champion gave while the index is `early`. `None` leaves
+    /// no mark in `failed`: the champion waits for the index. The answer is false when the
+    /// index changed meanwhile, as in `store_fetch`.
+    fn store_early_fetch(&mut self, from: &Arc<Stats>, id: i64, got: Option<ChampStats>) -> bool {
+        if !self.stats.as_ref().is_some_and(|x| Arc::ptr_eq(x, from)) {
+            return false;
+        }
+        if let Some(early) = &mut self.early {
+            early.push(id);
+        }
+        if let Some(cs) = got {
+            self.details.insert(id, Arc::new(cs));
+        }
+        true
+    }
+
+    /// Keep a stats index that loaded. The own champion is asked for first, then the
+    /// champions that the fetch thread looked for with the `early` index.
+    fn store_stats(&mut self, new: Arc<Stats>, want: &Sender<i64>) {
+        // The details of the same version stay right. Of another version, keep the old
+        // details. The UI shows them until the new ones arrive, so the overlay never
+        // flashes "Loading".
+        if !self.stats.as_ref().is_some_and(|x| x.same_version(&new)) {
+            let old = std::mem::take(&mut self.details);
+            self.old_details.extend(old);
+        }
+        self.stats = Some(new);
+        self.failed.clear();
+        self.error = None;
+        let early = self.early.take().unwrap_or_default();
+        for c in self.my_champion.into_iter().chain(early) {
+            let _ = want.send(c);
+        }
     }
 
     /// Keep new advice. Returns true when it differs from the old one, so the window draws again
@@ -733,6 +794,18 @@ pub fn start(ctx: egui::Context, keys: Keys, scan_always: bool, last_locale: Str
     }
 }
 
+/// The stats index loads again after this time.
+const STATS_EVERY: Duration = Duration::from_secs(3 * 3600);
+
+/// The augment icon URLs that are not in `warmed` yet. They go into it.
+fn new_icons(sd: &StaticData, warmed: &mut HashSet<String>) -> Vec<String> {
+    sd.augments
+        .values()
+        .map(|a| a.icon.clone())
+        .filter(|u| !u.is_empty() && warmed.insert(u.clone()))
+        .collect()
+}
+
 /// The forced refresh of the data thread. The refresh button starts it. While it is on, the
 /// static data and the stats index download again, also when the cached file is young. It ends
 /// when both loads worked. A load that fails keeps it on, and the retry every 60 seconds is
@@ -798,7 +871,8 @@ impl Refresh {
 }
 
 /// Static data (client language) and the stats index. Runs apart from the
-/// poll thread, so slow downloads never freeze champ select. After the static
+/// poll thread, so slow downloads never freeze champ select. The saved files show
+/// first, whatever their age, and the downloads run behind them. After the static
 /// data loads, it hands all augment icon URLs to `warm` once, so the first
 /// pick screen shows icons and not grey squares.
 fn data_loop(
@@ -824,6 +898,27 @@ fn data_loop(
     let mut refresh = Refresh::default();
     let mut first = true;
     let mut warmed: HashSet<String> = HashSet::new();
+    // The saved files show before any download. Young data is as good as a load. Old data
+    // stays until the load below replaces it.
+    if let Some((sd, young)) = data::saved_static(&want_loc) {
+        if young {
+            warm(new_icons(&sd, &mut warmed));
+            loaded_loc = Some(want_loc.clone());
+        }
+        shared.lock().unwrap().static_data = Some(Arc::new(sd));
+        ctx.request_repaint();
+    }
+    if let Some((st, young)) = Stats::saved() {
+        let mut s = shared.lock().unwrap();
+        if young {
+            s.store_stats(Arc::new(st), &want);
+            next_stats = Instant::now() + STATS_EVERY;
+        } else {
+            s.store_early_stats(st, &want);
+        }
+        drop(s);
+        ctx.request_repaint();
+    }
     loop {
         // Wake on a command, else check every 5 seconds.
         let wait = if first {
@@ -857,13 +952,12 @@ fn data_loop(
         if loaded_loc.as_deref() != Some(want_loc.as_str()) && now >= static_retry {
             match data::load_static(&web, &want_loc, refresh.force()) {
                 Ok(sd) => {
-                    let urls = sd
-                        .augments
-                        .values()
-                        .map(|a| a.icon.clone())
-                        .filter(|u| !u.is_empty() && warmed.insert(u.clone()));
-                    warm(urls.collect());
-                    shared.lock().unwrap().static_data = Some(Arc::new(sd));
+                    warm(new_icons(&sd, &mut warmed));
+                    // The same data stays in place: the card reader keeps its last reading.
+                    let shown = shared.lock().unwrap().static_data.clone();
+                    if shown.as_deref() != Some(&sd) {
+                        shared.lock().unwrap().static_data = Some(Arc::new(sd));
+                    }
                     loaded_loc = Some(want_loc.clone());
                     refresh = refresh.static_loaded();
                 }
@@ -877,19 +971,9 @@ fn data_loop(
         if now >= next_stats {
             match Stats::load(&web, refresh.force()) {
                 Ok(st) => {
-                    let mut s = shared.lock().unwrap();
-                    s.stats = Some(Arc::new(st));
-                    // Keep the old details. The UI shows them until the new
-                    // ones arrive, so the overlay never flashes "Loading".
-                    let old = std::mem::take(&mut s.details);
-                    s.old_details.extend(old);
-                    s.failed.clear();
-                    s.error = None;
-                    next_stats = now + Duration::from_secs(3 * 3600);
+                    shared.lock().unwrap().store_stats(Arc::new(st), &want);
+                    next_stats = now + STATS_EVERY;
                     refresh = refresh.stats_loaded();
-                    if let Some(c) = s.my_champion {
-                        let _ = want.send(c);
-                    }
                 }
                 Err(e) => {
                     shared.lock().unwrap().error = Some(e);
@@ -2357,9 +2441,12 @@ fn fetch_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<i64>)
         for id in rx.try_iter() {
             add(&mut queue, id);
         }
-        let next = {
+        let (next, early) = {
             let s = shared.lock().unwrap();
-            s.next_fetch(&mut queue).zip(s.stats.clone())
+            (
+                s.next_fetch(&mut queue).zip(s.stats.clone()),
+                s.early.is_some(),
+            )
         };
         let Some((id, stats)) = next else {
             // Nothing to load: wait for a request, or look at the own champion again.
@@ -2370,8 +2457,13 @@ fn fetch_loop(shared: Arc<Mutex<Shared>>, ctx: egui::Context, rx: Receiver<i64>)
             }
             continue;
         };
-        let got = stats.champion(&web, id);
-        let kept = shared.lock().unwrap().store_fetch(&stats, id, got);
+        let kept = if early {
+            let got = stats.saved_champion(id);
+            shared.lock().unwrap().store_early_fetch(&stats, id, got)
+        } else {
+            let got = stats.champion(&web, id);
+            shared.lock().unwrap().store_fetch(&stats, id, got)
+        };
         if !kept {
             // The index changed during the download. Ask again with the new one.
             queue.push_front(id);
@@ -4188,6 +4280,113 @@ mod tests {
         let new = s.stats.clone().unwrap();
         assert!(s.store_fetch(&new, 74, Err(NoStats::Transient)));
         assert_eq!(s.next_fetch(&mut queue), Some(5));
+    }
+
+    // ---- The saved files show first, and the load of the index follows.
+
+    const V1: &str = "data/16.23-20261209-679f8ff296a6";
+    const V2: &str = "data/16.24-20261225-eb63a9af5022";
+
+    fn index(path: &str) -> Stats {
+        Stats::of_champions(HashMap::new()).with_data_path(path)
+    }
+
+    /// The saved index of `V1`. The own champion 74 and the bench champion 5 have a saved
+    /// file, the bench champion 6 has none.
+    fn early_start(want: &Sender<i64>) -> Shared {
+        let mut s = Shared {
+            my_champion: Some(74),
+            ..Default::default()
+        };
+        s.store_early_stats(index(V1), want);
+        let mut queue = VecDeque::from([5, 6]);
+        let from = s.stats.clone().unwrap();
+        for (id, saved) in [(74, true), (5, true), (6, false)] {
+            assert_eq!(s.next_fetch(&mut queue), Some(id));
+            assert!(s.store_early_fetch(&from, id, saved.then(ChampStats::default)));
+        }
+        // Nothing is asked twice, also when the poll thread asks for the champion again.
+        queue.extend([74, 5, 6]);
+        assert_eq!(s.next_fetch(&mut queue), None);
+        s
+    }
+
+    #[test]
+    fn a_champion_without_a_saved_file_waits_for_the_index_without_a_mark() {
+        let (want, asked) = channel();
+        let mut s = early_start(&want);
+        assert!(s.failed.is_empty() && s.no_stats(6).is_none());
+        assert!(s.details.contains_key(&74) && s.details.contains_key(&5));
+        // The own champion too: no request goes out for it before the index loads.
+        s.my_champion = Some(6);
+        assert_eq!(s.next_fetch(&mut VecDeque::new()), None);
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), vec![74]);
+    }
+
+    #[test]
+    fn the_same_version_keeps_the_details_and_loads_only_what_is_missing() {
+        let (want, asked) = channel();
+        let mut s = early_start(&want);
+        asked.try_iter().for_each(drop);
+        s.store_stats(Arc::new(index(V1)), &want);
+        assert!(s.early.is_none() && s.old_details.is_empty());
+        assert!(s.details.contains_key(&74) && s.details.contains_key(&5));
+        let mut queue: VecDeque<i64> = asked.try_iter().collect();
+        assert_eq!(s.next_fetch(&mut queue), Some(6));
+        assert!(!s.wants_fetch(74) && !s.wants_fetch(5));
+    }
+
+    #[test]
+    fn a_new_version_replaces_every_champion_and_the_old_ones_show_until_then() {
+        let (want, asked) = channel();
+        let mut s = early_start(&want);
+        asked.try_iter().for_each(drop);
+        let old = s.stats.clone().unwrap();
+        s.shop_sets = ShopSets::Written(74);
+        s.store_stats(Arc::new(index(V2)), &want);
+        assert!(s.details.is_empty());
+        assert!(s.old_details.contains_key(&74) && s.old_details.contains_key(&5));
+        // A read of a saved file that ends now belongs to the old index.
+        assert!(!s.store_early_fetch(&old, 74, Some(ChampStats::default())));
+        assert!(s.details.is_empty());
+        let mut queue: VecDeque<i64> = asked.try_iter().collect();
+        let new = s.stats.clone().unwrap();
+        for id in [74, 5, 6] {
+            assert_eq!(s.next_fetch(&mut queue), Some(id));
+            assert!(s.store_fetch(&new, id, Ok(ChampStats::default())));
+        }
+        assert!(s.old_details.is_empty() && s.details.len() == 3);
+        // The item sets came from the old details, so the window writes them again.
+        assert_eq!(s.shop_sets, ShopSets::None);
+    }
+
+    #[test]
+    fn a_failed_load_of_the_index_leaves_the_saved_data_in_place() {
+        let (want, _asked) = channel();
+        let mut s = early_start(&want);
+        // The error arm of `data_loop` sets only the error.
+        s.error = Some(LoadError::Download(Key::FileAramkitIndex));
+        assert!(s.stats.is_some() && s.early.is_some() && s.details.len() == 2);
+        s.store_stats(Arc::new(index(V1)), &want);
+        assert!(s.error.is_none() && s.details.len() == 2);
+    }
+
+    #[test]
+    fn a_refresh_of_a_source_without_versions_loads_the_details_again() {
+        let (want, _asked) = channel();
+        let mut s = with_stats(Some(74));
+        s.details.insert(74, Arc::new(ChampStats::default()));
+        s.store_stats(Arc::new(Stats::of_champions(HashMap::new())), &want);
+        assert!(s.wants_fetch(74) && s.old_details.contains_key(&74));
+    }
+
+    #[test]
+    fn newer_stats_ask_for_the_item_sets_of_their_champion_only() {
+        let asked = ShopSets::None.ask(74);
+        assert_eq!(asked.outdated(74), ShopSets::None);
+        assert_eq!(asked.outdated(5), asked);
+        assert_eq!(ShopSets::Written(5).outdated(74), ShopSets::Written(5));
+        assert_eq!(ShopSets::Cleared.outdated(74), ShopSets::Cleared);
     }
 
     #[test]
