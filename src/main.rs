@@ -19,6 +19,7 @@ mod net;
 mod ocr;
 mod suggest;
 mod theme;
+mod tray;
 mod update;
 mod win;
 mod worker;

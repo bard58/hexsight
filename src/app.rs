@@ -545,6 +545,7 @@ pub struct App {
     seen_overlay: u32,
     seen_lock: u32,
     hwnd: Option<isize>,
+    tray: Option<crate::tray::Tray>,
     /// The old exe of an update was deleted, or there is none to delete.
     old_exe_cleaned: bool,
     /// Debug capture (env HEXSIGHT_SHOT): start time and whether it was requested.
@@ -3504,6 +3505,7 @@ impl App {
             s.history.first().map(|g| g.id)
         };
         let mut app = Self::assemble(h, settings, hwnd, lang, seen_game);
+        app.tray = hwnd.and_then(|h| crate::tray::Tray::start(h, lang, cc.egui_ctx.clone()));
         app.debug_setup();
         app
     }
@@ -3525,6 +3527,7 @@ impl App {
             seen_overlay: 0,
             seen_lock: 0,
             hwnd,
+            tray: None,
             old_exe_cleaned: false,
             started: std::time::Instant::now(),
             shot_sent: false,
@@ -3991,7 +3994,7 @@ impl eframe::App for App {
             );
         }
         if std::mem::take(&mut self.start_minimized) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            self.minimize(ctx);
         }
         // The zoom of a new mode is active one frame after the request. The
         // window gets its size and place then.
@@ -4011,6 +4014,9 @@ impl eframe::App for App {
         {
             let minimized = ctx.input(|i| i.viewport().minimized) == Some(true);
             // Before the lock below: the toast takes it too.
+            if let Some(tray) = &mut self.tray {
+                tray.sync(minimized, self.lang);
+            }
             self.tell_on_return(minimized);
             // The main window shows in a game: a scan that covers it would show Hexsight.
             let in_window = phase == Phase::InGame && !self.mode.is_overlay() && !minimized;
@@ -4049,8 +4055,8 @@ impl eframe::App for App {
                 );
             }
         }
-        // The new version runs after an update: keep the settings and end this copy.
-        if restart {
+        // Save settings before an update or a quit from the tray.
+        if restart || self.tray.as_ref().is_some_and(crate::tray::Tray::quit) {
             self.settings.save();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
@@ -4675,8 +4681,15 @@ impl App {
     /// (or the start of a game) brings the window back. The toast "Hexsight keeps running" does
     /// not show now, because nobody sees a toast in a minimized window: `tell_on_return` shows it.
     fn hide_window(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        self.minimize(ctx);
         self.hide = Hide::Asked;
+    }
+
+    fn minimize(&mut self, ctx: &egui::Context) {
+        if let Some(tray) = &mut self.tray {
+            tray.request_hide();
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
     }
 
     /// Runs once per `logic` pass. The first time in a run that the window comes back from a hide,

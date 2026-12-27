@@ -78,7 +78,9 @@ table! {
     PhaseInGame = "In game", "Oyunda";
     PhasePostGame = "Post-game", "Maç sonu";
     // The X of the main page hides the window. The app keeps running.
-    TipClose = "Minimize the window. Hexsight keeps running.", "Pencereyi küçült. Hexsight çalışmaya devam eder.";
+    TipClose = "Hide window. Hexsight keeps running.", "Pencereyi gizle. Hexsight çalışmaya devam eder.";
+    TrayOpen = "Open Hexsight", "Hexsight’ı aç";
+    TrayQuit = "Quit", "Çıkış";
     TipSettings = "Settings", "Ayarlar";
     TipBack = "Back", "Geri";
     HotkeyCode = "Key {0}", "Tuş {0}";
@@ -503,8 +505,8 @@ table! {
     ClientNoAnswer = "League didn't answer", "League yanıt vermedi";
     Reloading = "Downloading fresh data", "Veriler yeniden indiriliyor";
     // The toast when the X hides the window (the first time in a run).
-    HiddenToast = "Hexsight keeps running. It comes back in champ select.",
-        "Hexsight arka planda çalışıyor. Şampiyon seçiminde geri gelir.";
+    HiddenToast = "Hexsight keeps running when you close the window.",
+        "Pencereyi kapatınca Hexsight arka planda çalışıyor.";
     // The note at the right of the build header, with a check mark, when the item sets are in the shop.
     ShopReady = "In shop", "Mağazada";
     ItemSetFailed = "Couldn't add item set: {0}", "Eşya seti eklenemedi: {0}";
