@@ -12,7 +12,7 @@ Hexsight is a free, open-source Windows overlay for League. At each augment pick
 - **Get set:** Summoner spell suggestions and item sets written into the in-game shop.
 - **In game:** Next-item tips and a short enemy summary: damage mix, the fed enemy, and the healers.
 - **My games:** Your game history stays on your PC.
-- **One exe, about 6 MB:** No installer, no account, no ads, no telemetry. Average CPU use in real games: 0.3 to 0.4 %.
+- **One exe, about 7 MB:** No installer, no account, no ads, no telemetry. Average CPU use in real games: 0.3 to 0.4 %.
 
 **[Download Hexsight for Windows](https://github.com/bard58/hexsight/releases)**
 
@@ -40,7 +40,7 @@ Hexsight is a free, open-source Windows overlay for League. At each augment pick
 
 | Measure | Result |
 |---|---|
-| Size | About 6 MB, one exe |
+| Size | About 7 MB, one exe |
 | CPU in real games | 0.3 to 0.4 % of all cores, on average |
 | GPU | About 0 % |
 
@@ -127,7 +127,7 @@ No. Riot's developer policy lists them as not approved. Hexsight shows no augmen
 Yes. The data sources allow non-commercial use only, so Hexsight has no ads, no paid tier, and no donation button.
 
 **How do I quit Hexsight? The X button only hides the window.**
-The X button minimizes Hexsight, and it keeps running in the background. It comes back by itself when an ARAM champ select starts. To quit, use "Quit Hexsight" in Settings, press Alt+F4 while the Hexsight window is in front, or right-click its taskbar button and select **Close window**.
+The X button hides Hexsight in the Windows notification area, and it keeps running in the background. Click its icon to open the window. If you do not see the icon, select the arrow next to the clock. The window comes back by itself when an ARAM champ select starts. To quit, right-click the icon and select **Quit**, use "Quit Hexsight" in Settings, or press Alt+F4 while the Hexsight window is in front.
 
 **Where is my data? How do I delete it?**
 In `%LOCALAPPDATA%\Hexsight`. The portable zip keeps it in the `Hexsight-data` folder next to the exe (see [Portable](#portable)). Delete that folder to delete your settings, cache, and history. [PRIVACY.md](PRIVACY.md) lists every file and registry value.

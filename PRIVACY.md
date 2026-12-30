@@ -2,7 +2,7 @@
 
 English | [Türkçe](#türkçe)
 
-Version: Hexsight 0.1.8. Last updated: 2026-12-27.
+Version: Hexsight 0.1.9. Last updated: 2026-12-30.
 
 **Short version.** Hexsight keeps your data on your PC. The developer collects nothing. There is no account, no telemetry, no crash report, and no ads.
 
@@ -73,7 +73,7 @@ We show the date of each change at the top of this file. If Hexsight ever adds d
 
 ## Türkçe
 
-Sürüm: Hexsight 0.1.8. Son güncelleme: 2026-12-27.
+Sürüm: Hexsight 0.1.9. Son güncelleme: 2026-12-30.
 
 **Kısaca.** Hexsight verini bilgisayarında tutar. Geliştirici hiçbir şey toplamaz. Hesap, telemetri, çökme raporu ve reklam yok.
 

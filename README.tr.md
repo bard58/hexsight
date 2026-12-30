@@ -12,7 +12,7 @@ Hexsight, League'de Şamata oynarken kullanabileceğin ücretsiz, açık kaynakl
 - **Maça hazırlanırken:** Sihirdar büyüsü önerilerini gör, eşya setlerin oyun içi mağazada hazır olsun.
 - **Oyun içinde:** Sıradaki eşya önerilerini ve rakip takımın kısa özetini gör: hasar dağılımı, kim öne geçmiş, kim can yeniliyor.
 - **Maçlarım:** Kendi maç geçmişini takip et, kayıtlar bilgisayarında kalır.
-- **Yaklaşık 6 MB, tek exe:** Kurulum, hesap, reklam ve telemetri yok. Gerçek maçlarda ölçülen ortalama işlemci kullanımı %0,3 ile %0,4.
+- **Yaklaşık 7 MB, tek exe:** Kurulum, hesap, reklam ve telemetri yok. Gerçek maçlarda ölçülen ortalama işlemci kullanımı %0,3 ile %0,4.
 
 **[Windows için Hexsight'ı indir](https://github.com/bard58/hexsight/releases)**
 
@@ -40,7 +40,7 @@ Hexsight, League'de Şamata oynarken kullanabileceğin ücretsiz, açık kaynakl
 
 | Ölçü | Sonuç |
 |---|---|
-| Boyut | Yaklaşık 6 MB, tek exe |
+| Boyut | Yaklaşık 7 MB, tek exe |
 | Oyun içi işlemci kullanımı | Ortalama tüm çekirdeklerin %0,3 ile %0,4'ü |
 | Ekran kartı | Yaklaşık %0 |
 
@@ -123,8 +123,8 @@ Hayır. Riot'un geliştirici politikası bunları onaylanmayan kullanımlar aras
 **Gerçekten ücretsiz mi?**
 Evet. Veri kaynakları yalnızca ticari olmayan kullanıma izin veriyor, bu yüzden Hexsight'ta reklam, ücretli sürüm ve bağış düğmesi yok.
 
-**Hexsight'ı nasıl kapatırım? X düğmesi yalnızca küçültüyor.**
-X düğmesi pencereyi küçültür, Hexsight arka planda çalışmaya devam eder. ARAM şampiyon seçimi başlayınca kendiliğinden geri gelir. Kapatmak için Ayarlar'daki "Hexsight’tan çık" düğmesini kullan, pencere öndeyken Alt+F4'e bas ya da görev çubuğundaki düğmesine sağ tıklayıp **Pencereyi kapat**'ı seç.
+**Hexsight'ı nasıl kapatırım? X düğmesi yalnızca gizliyor.**
+X düğmesi pencereyi saatin yanındaki bildirim alanına gizler, Hexsight arka planda çalışmaya devam eder. Pencereyi açmak için simgesine tıkla. Simgeyi göremezsen saatin yanındaki oka bas. ARAM şampiyon seçimi başlayınca pencere kendiliğinden geri gelir. Kapatmak için simgeye sağ tıklayıp **Çıkış**'ı seç, Ayarlar'daki "Hexsight’tan çık" düğmesini kullan ya da pencere öndeyken Alt+F4'e bas.
 
 **Verilerim nerede? Nasıl silerim?**
 `%LOCALAPPDATA%\Hexsight` klasöründe. Taşınabilir zip ise verileri exe'nin yanındaki `Hexsight-data` klasöründe tutar ([Taşınabilir sürüm](#taşınabilir-sürüm) bölümüne bak). O klasörü silersen ayarların, önbellek ve geçmiş de gider. Her dosya ve kayıt defteri değeri [PRIVACY.md](PRIVACY.md) dosyasında yazıyor.

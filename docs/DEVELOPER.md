@@ -604,7 +604,7 @@ The same list names apps that dictate player decisions. For this reason, the pic
 
 By default, Cargo writes the build output to the `target` folder in the source folder. For another folder, set the environment variable `CARGO_TARGET_DIR`, for example to `C:\cache\hexsight-target`.
 
-The release profile builds a small exe: `opt-level = "s"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true`. The exe is 6.06 MB.
+The release profile builds a small exe: `opt-level = "s"`, `lto = true`, `codegen-units = 1`, `panic = "abort"`, and `strip = true`. The exe of 0.1.9 is 6.88 MB (7,216,640 bytes).
 
 The script `build.rs` adds `assets\icon.ico`, the product name, and the file description to the exe with the `winresource` crate. If this step fails, the build still works and Cargo prints a warning. The compiler also includes two PNG files in the exe: `assets\icon-64.png` is the window icon, and `assets\logo-mark.png` (the logo mark for dark backgrounds, 64 px) is the app mark in the title bar and the overlay.
 
