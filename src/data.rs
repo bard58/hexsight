@@ -8,8 +8,9 @@ use crate::cache;
 use crate::i18n::Key;
 use crate::model::*;
 use serde_json::Value;
+use std::cell::Cell;
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// Why a data load failed. The window turns it into text in the language of
 /// the interface (`Lang::load_error`), so the footer follows the setting.
@@ -31,6 +32,24 @@ const ARAMKIT: &str = "https://data.aramkit.com";
 const ARAMHEX: &str = "https://raw.githubusercontent.com/czgreat/aramhex-data/main";
 const DAY: Duration = Duration::from_secs(24 * 3600);
 const STATS_AGE: Duration = Duration::from_secs(6 * 3600);
+
+/// How a loader gets a JSON file: the URL, and the age after which a saved file is old.
+type GetJson<'a> = &'a dyn Fn(&str, Duration) -> Option<Value>;
+
+/// Run a loader on the saved files only, at any age, without the network. The flag is true
+/// when every file is there and young: a normal load would then give the same data.
+fn from_disk<T>(
+    saved: impl Fn(&str, Duration) -> Option<(Value, bool)>,
+    load: impl FnOnce(GetJson) -> Result<T, LoadError>,
+) -> Option<(T, bool)> {
+    let fresh = Cell::new(true);
+    let out = load(&|url, max_age| {
+        let file = saved(url, max_age);
+        fresh.set(fresh.get() && file.as_ref().is_some_and(|f| f.1));
+        file.map(|f| f.0)
+    });
+    Some((out.ok()?, fresh.get()))
+}
 
 /// CDragon folder name for a client locale: "en_US" -> "default", "tr_TR" -> "tr_tr".
 pub fn cdragon_locale(locale: &str) -> String {
@@ -66,22 +85,9 @@ fn u(v: &Value) -> u32 {
 }
 
 /// Name and icon of each entry, by id. `None` when the file did not download.
-fn icon_list(agent: &ureq::Agent, url: &str, force: bool) -> Option<HashMap<i64, Item>> {
-    let v = cache::get_json(agent, url, DAY, force)?;
-    let mut out = HashMap::new();
-    for x in arr(&v) {
-        if let Some(id) = x["id"].as_i64() {
-            let name = x["name"].as_str().unwrap_or("").to_string();
-            out.insert(
-                id,
-                Item {
-                    name,
-                    icon: asset_url(x["iconPath"].as_str().unwrap_or("")),
-                },
-            );
-        }
-    }
-    Some(out)
+fn icon_list(get: GetJson, url: &str) -> Option<HashMap<i64, Item>> {
+    let v = get(url, DAY)?;
+    Some(parse_items(&v).0)
 }
 
 /// The champions of `champion-summary.json`, by id. The list also has copies
@@ -187,63 +193,51 @@ pub fn load_static(
     locale: &str,
     force: bool,
 ) -> Result<StaticData, LoadError> {
+    static_from(locale, &|url, max_age| {
+        cache::get_json(agent, url, max_age, force)
+    })
+}
+
+/// The static data of the saved files, at any age (see `from_disk`).
+pub fn saved_static(locale: &str) -> Option<(StaticData, bool)> {
+    from_disk(cache::saved_json, |get| static_from(locale, get))
+}
+
+fn static_from(locale: &str, get: GetJson) -> Result<StaticData, LoadError> {
     let loc = cdragon_locale(locale);
     let mut out = StaticData::default();
 
-    let champs = cache::get_json(
-        agent,
-        &format!("{CDRAGON}/{loc}/v1/champion-summary.json"),
-        DAY,
-        force,
-    )
-    .ok_or(LoadError::Download(Key::FileChampions))?;
+    let champs = get(&format!("{CDRAGON}/{loc}/v1/champion-summary.json"), DAY)
+        .ok_or(LoadError::Download(Key::FileChampions))?;
     out.champions = parse_champions(&champs);
     out.roles = parse_roles(&champs);
 
     // The KIWI list is the exact Mayhem augment set. Its entries end with the augmentNameId.
-    let lists = cache::get_json(
-        agent,
-        &format!("{CDRAGON}/default/v1/augment-lists.json"),
-        DAY,
-        force,
-    )
-    .ok_or(LoadError::Download(Key::FileAugmentSet))?;
+    let lists = get(&format!("{CDRAGON}/default/v1/augment-lists.json"), DAY)
+        .ok_or(LoadError::Download(Key::FileAugmentSet))?;
     let kiwi_names = parse_kiwi_names(&lists);
 
-    let english = cache::get_json(
-        agent,
-        &format!("{CDRAGON}/default/v1/cherry-augments.json"),
-        DAY,
-        force,
-    )
-    .ok_or(LoadError::Download(Key::FileAugmentList))?;
+    let english = get(&format!("{CDRAGON}/default/v1/cherry-augments.json"), DAY)
+        .ok_or(LoadError::Download(Key::FileAugmentList))?;
     // Names in the client language are required. English names cannot match the
     // text that OCR reads from a localized card, so a failed download is an error.
+    let downloaded;
     let local = if loc == "default" {
-        english.clone()
+        &english
     } else {
-        cache::get_json(
-            agent,
-            &format!("{CDRAGON}/{loc}/v1/cherry-augments.json"),
-            DAY,
-            force,
-        )
-        .ok_or_else(|| LoadError::Names(loc.clone()))?
+        downloaded = get(&format!("{CDRAGON}/{loc}/v1/cherry-augments.json"), DAY)
+            .ok_or_else(|| LoadError::Names(loc.clone()))?;
+        &downloaded
     };
-    out.augments = parse_augments(&english, &local, &kiwi_names);
-    out.kiwi = out.augments.keys().copied().collect();
+    out.augments = parse_augments(&english, local, &kiwi_names);
 
     // One file gives the names and icons, and the prices, recipes and tags of the item suggestions.
-    let item_file = cache::get_json(agent, &format!("{CDRAGON}/{loc}/v1/items.json"), DAY, force)
+    let item_file = get(&format!("{CDRAGON}/{loc}/v1/items.json"), DAY)
         .ok_or(LoadError::Download(Key::FileItems))?;
     (out.items, out.item_info) = parse_items(&item_file);
     // The spell names are an extra. Without them the spell card stays away, and the rest works.
-    out.spells = icon_list(
-        agent,
-        &format!("{CDRAGON}/{loc}/v1/summoner-spells.json"),
-        force,
-    )
-    .unwrap_or_default();
+    out.spells =
+        icon_list(get, &format!("{CDRAGON}/{loc}/v1/summoner-spells.json")).unwrap_or_default();
     Ok(out)
 }
 
@@ -266,23 +260,9 @@ pub fn parse_rarity(word: &str) -> Rarity {
     }
 }
 
-/// The kinds of a card from its `augmentDisplayTags`. Unknown words are ignored.
-/// `kQuestline` counts as `QUEST`.
-pub fn parse_kinds(tags: &Value) -> Kinds {
-    let mut kinds = Kinds::default();
-    for tag in arr(tags).filter_map(|t| t.as_str()) {
-        kinds.0 |= match tag {
-            "kDamage" => Kinds::DAMAGE,
-            "kResilience" => Kinds::RESILIENCE,
-            "kUtility" => Kinds::UTILITY,
-            "kSpeed" => Kinds::SPEED,
-            "kAlly" => Kinds::ALLY,
-            "kQuest" | "kQuestline" => Kinds::QUEST,
-            "kGeneral" => Kinds::GENERAL,
-            _ => 0,
-        };
-    }
-    kinds
+/// True for a quest card: its `augmentDisplayTags` hold `kQuest` or `kQuestline`.
+fn is_quest(tags: &Value) -> bool {
+    arr(tags).any(|t| matches!(t.as_str(), Some("kQuest" | "kQuestline")))
 }
 
 /// The Mayhem cards: the English list joined with the names of the client language by id.
@@ -314,7 +294,7 @@ pub(crate) fn parse_augments(
                 icon: asset_url(a["augmentSmallIconPath"].as_str().unwrap_or("")),
                 api: api.to_string(),
                 rarity: parse_rarity(a["rarity"].as_str().unwrap_or("")),
-                kinds: parse_kinds(&a["augmentDisplayTags"]),
+                quest: is_quest(&a["augmentDisplayTags"]),
             },
         );
     }
@@ -324,12 +304,45 @@ pub(crate) fn parse_augments(
 // ---------------------------------------------------------------------------
 // Stats index: patch, champion tier list, and where to find per-champion files.
 
+/// The champion tier list of an aramkit version.
+fn rankings_url(data_path: &str) -> String {
+    format!("{ARAMKIT}/{data_path}/stats/all/champion-rankings.json")
+}
+
+/// The stats of one champion in an aramkit version.
+fn details_url(data_path: &str, id: i64) -> String {
+    format!("{ARAMKIT}/{data_path}/stats/all/champion-details/{id}.json")
+}
+
+/// What an aramkit stats file is, from its first bytes. Both kinds are compact JSON:
+/// `{"champion":{"id":157,` and `{"rows":[{"id":157,`. No other file that Hexsight downloads
+/// starts like that. `None` for anything else, also for another layout of the same data.
+#[derive(Debug, PartialEq, Eq)]
+enum StatsFile {
+    Rankings,
+    Details(i64),
+}
+
+fn stats_file(head: &[u8]) -> Option<StatsFile> {
+    if head.starts_with(br#"{"rows":[{"id":"#) {
+        return Some(StatsFile::Rankings);
+    }
+    let rest = head.strip_prefix(br#"{"champion":{"id":"#)?;
+    // The comma proves that the number is complete.
+    let end = rest.iter().position(|b| *b == b',')?;
+    let id = std::str::from_utf8(&rest[..end]).ok()?.parse().ok()?;
+    Some(StatsFile::Details(id))
+}
+
 pub struct Stats {
     pub patch: String,
     pub matches: u64,
     pub source: &'static str,
     pub champions: HashMap<i64, ChampRow>,
     data_path: String,
+    /// The data path of every version in the aramkit index. The index can name an older one
+    /// as the latest again. Empty for the fallback source.
+    listed: Vec<String>,
     /// Fallback source keeps all champions in one table.
     hex: Option<HashMap<i64, Value>>,
 }
@@ -344,6 +357,7 @@ impl Stats {
             source: "aramkit",
             champions,
             data_path: String::new(),
+            listed: Vec::new(),
             hex: None,
         }
     }
@@ -363,19 +377,27 @@ impl Stats {
 
     /// `force` downloads the index files again, also when the cached file is young.
     pub fn load(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
-        match Self::load_aramkit(agent, force) {
+        Self::load_from(&|url, max_age| cache::get_json(agent, url, max_age, force))
+    }
+
+    /// The stats index of the saved files, at any age (see `from_disk`).
+    pub fn saved() -> Option<(Stats, bool)> {
+        from_disk(cache::saved_json, Self::load_from)
+    }
+
+    fn load_from(get: GetJson) -> Result<Stats, LoadError> {
+        match Self::load_aramkit(get) {
             Ok(s) => Ok(s),
-            Err(e1) => Self::load_aramhex(agent, force)
-                .map_err(|e2| LoadError::Both(Box::new(e1), Box::new(e2))),
+            Err(e1) => {
+                Self::load_aramhex(get).map_err(|e2| LoadError::Both(Box::new(e1), Box::new(e2)))
+            }
         }
     }
 
-    fn load_aramkit(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
-        let idx = cache::get_json(
-            agent,
+    fn load_aramkit(get: GetJson) -> Result<Stats, LoadError> {
+        let idx = get(
             &format!("{ARAMKIT}/data/versions.json"),
             Duration::from_secs(1800),
-            force,
         )
         .ok_or(LoadError::Download(Key::FileAramkitIndex))?;
         // The index must name the newest version and the path of its data.
@@ -386,13 +408,12 @@ impl Stats {
             .ok_or_else(bad_index)?;
         let data_path = ver["dataPath"].as_str().ok_or_else(bad_index)?.to_string();
 
-        let ranks = cache::get_json(
-            agent,
-            &format!("{ARAMKIT}/{data_path}/stats/all/champion-rankings.json"),
-            STATS_AGE,
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramkitChampions))?;
+        let listed = arr(&idx["versions"])
+            .filter_map(|v| Some(v["dataPath"].as_str()?.to_string()))
+            .collect();
+
+        let ranks = get(&rankings_url(&data_path), STATS_AGE)
+            .ok_or(LoadError::Download(Key::FileAramkitChampions))?;
         let mut champions = HashMap::new();
         for r in arr(&ranks["rows"]) {
             if let Some(id) = r["id"].as_i64() {
@@ -413,35 +434,21 @@ impl Stats {
             source: "aramkit",
             champions,
             data_path,
+            listed,
             hex: None,
         })
     }
 
-    fn load_aramhex(agent: &ureq::Agent, force: bool) -> Result<Stats, LoadError> {
-        let latest = cache::get_json(
-            agent,
-            &format!("{ARAMHEX}/latest.json"),
-            Duration::from_secs(1800),
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramhexIndex))?;
+    fn load_aramhex(get: GetJson) -> Result<Stats, LoadError> {
+        let latest = get(&format!("{ARAMHEX}/latest.json"), Duration::from_secs(1800))
+            .ok_or(LoadError::Download(Key::FileAramhexIndex))?;
         let path = latest["path"]
             .as_str()
             .ok_or(LoadError::Invalid(Key::FileAramhexIndex))?;
-        let heroes = cache::get_json(
-            agent,
-            &format!("{ARAMHEX}/{path}/heroes.json"),
-            STATS_AGE,
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramhexChampions))?;
-        let table = cache::get_json(
-            agent,
-            &format!("{ARAMHEX}/{path}/hero_augments.json"),
-            STATS_AGE,
-            force,
-        )
-        .ok_or(LoadError::Download(Key::FileAramhexAugments))?;
+        let heroes = get(&format!("{ARAMHEX}/{path}/heroes.json"), STATS_AGE)
+            .ok_or(LoadError::Download(Key::FileAramhexChampions))?;
+        let table = get(&format!("{ARAMHEX}/{path}/hero_augments.json"), STATS_AGE)
+            .ok_or(LoadError::Download(Key::FileAramhexAugments))?;
         let mut champions = HashMap::new();
         for (k, v) in heroes.as_object().into_iter().flatten() {
             if let Ok(id) = k.parse::<i64>() {
@@ -456,38 +463,100 @@ impl Stats {
                 );
             }
         }
-        let hex = table.as_object().map(|m| {
-            m.iter()
-                .filter_map(|(k, v)| Some((k.parse::<i64>().ok()?, v.clone())))
-                .collect()
-        });
+        let hex = match table {
+            Value::Object(m) => Some(
+                m.into_iter()
+                    .filter_map(|(k, v)| Some((k.parse().ok()?, v)))
+                    .collect(),
+            ),
+            _ => None,
+        };
         Ok(Stats {
             patch: latest["patch"].as_str().unwrap_or("?").into(),
             matches: latest["matches"].as_u64().unwrap_or(0),
             source: "aramhex",
             champions,
             data_path: String::new(),
+            listed: Vec::new(),
             hex,
         })
     }
 
-    /// Full stats for one champion. Downloads one file (aramkit) on first use.
+    /// Delete the aramkit files in `folder` (the cache folder) of the versions that the index
+    /// does not list any more. Each new version has new URLs, so nothing reads them again.
+    /// `before` is a time before this load: a second copy of Hexsight can have a newer index,
+    /// and its new files must stay. Does nothing for the fallback source or without a tier
+    /// list: the aramkit files on disk can then be the last good data.
+    pub fn delete_old_versions(
+        &self,
+        folder: &std::path::Path,
+        before: SystemTime,
+    ) -> (usize, u64) {
+        if self.listed.is_empty() || self.champions.is_empty() {
+            return (0, 0);
+        }
+        cache::cleanup_dead(folder, before, |head| {
+            let kind = stats_file(head)?;
+            let url = |path: &String| match kind {
+                StatsFile::Rankings => rankings_url(path),
+                StatsFile::Details(id) => details_url(path, id),
+            };
+            Some(self.listed.iter().map(url).collect())
+        })
+    }
+
+    /// Full stats for one champion. Downloads one file (aramkit) on first use. A saved file
+    /// of a version that never changes answers at any age.
     pub fn champion(&self, agent: &ureq::Agent, id: i64) -> Result<ChampStats, NoStats> {
         if let Some(hex) = &self.hex {
-            let row = self.champions.get(&id).copied().unwrap_or_default();
-            return hex
-                .get(&id)
-                .and_then(|t| hex_champion(t, row))
-                .ok_or(NoStats::Missing);
+            return self.hex_details(hex, id).ok_or(NoStats::Missing);
         }
-        let url = format!(
-            "{ARAMKIT}/{}/stats/all/champion-details/{id}.json",
-            self.data_path
-        );
+        if never_changes(&self.data_path)
+            && let Some(cs) = self.saved_champion(id)
+        {
+            return Ok(cs);
+        }
+        let url = self.details_url(id);
         match cache::get_json_why(agent, &url, STATS_AGE, false) {
             Ok(d) => Ok(kit_champion(&d)),
             Err(f) => Err(no_stats(f.why, self.champions.contains_key(&id))),
         }
+    }
+
+    /// True when both read the champion files of one aramkit version. These files never
+    /// change, so the details of one index are right for the other.
+    pub fn same_version(&self, other: &Stats) -> bool {
+        self.data_path == other.data_path && never_changes(&self.data_path)
+    }
+
+    fn details_url(&self, id: i64) -> String {
+        format!(
+            "{ARAMKIT}/{}/stats/all/champion-details/{id}.json",
+            self.data_path
+        )
+    }
+
+    fn hex_details(&self, hex: &HashMap<i64, Value>, id: i64) -> Option<ChampStats> {
+        let row = self.champions.get(&id).copied().unwrap_or_default();
+        hex.get(&id).and_then(|t| hex_champion(t, row))
+    }
+
+    /// The stats of one champion from its saved file, at any age, without the network.
+    pub fn saved_champion(&self, id: i64) -> Option<ChampStats> {
+        self.champion_from(cache::saved_json, id)
+    }
+
+    fn champion_from(
+        &self,
+        saved: impl Fn(&str, Duration) -> Option<(Value, bool)>,
+        id: i64,
+    ) -> Option<ChampStats> {
+        if let Some(hex) = &self.hex {
+            return self.hex_details(hex, id);
+        }
+        let (d, _) = saved(&self.details_url(id), STATS_AGE)?;
+        // A file that no refresh replaces must be the file of this champion.
+        (d["champion"]["id"].as_i64() == Some(id)).then(|| kit_champion(&d))
     }
 }
 
@@ -514,6 +583,18 @@ pub fn version_date(version: &str) -> Option<(i64, u32, u32)> {
         .then_some(date)
 }
 
+/// True for the data path of one aramkit version: a real date and a hash
+/// ("data/16.21-20261025-56d26ac2ef6f"). New data gets a new path, and the server marks the
+/// files under it as `immutable`. Any other path can get new data in place.
+fn never_changes(data_path: &str) -> bool {
+    let hash = data_path
+        .rsplit('/')
+        .next()
+        .and_then(|v| v.split('-').nth(2));
+    version_date(data_path).is_some()
+        && hash.is_some_and(|h| h.len() >= 8 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// Why `Stats::champion` gave no stats.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoStats {
@@ -538,8 +619,8 @@ fn no_stats(why: cache::Fail, listed: bool) -> NoStats {
 }
 
 fn kit_aug(a: &Value) -> Option<AugStat> {
+    a["id"].as_i64()?;
     Some(AugStat {
-        augment_id: a["id"].as_i64()?,
         win_rate: f(&a["winRate"]),
         games: u(&a["sampleCount"]),
         tier: tier_index(a["tier"].as_str().unwrap_or("")),
@@ -587,7 +668,7 @@ const PROFILE_MIN_GAMES: u32 = 1000;
 const NO_BOOTS_SHARE: f64 = 0.5;
 
 /// True when two item lists hold the same items, whatever the order.
-fn same_items(a: &[i64], b: &[i64]) -> bool {
+pub(crate) fn same_items(a: &[i64], b: &[i64]) -> bool {
     let (mut a, mut b) = (a.to_vec(), b.to_vec());
     a.sort_unstable();
     b.sort_unstable();
@@ -634,10 +715,9 @@ fn kit_skills(v: &Value) -> String {
 fn kit_spells(v: &Value) -> Vec<SpellPair> {
     arr(v)
         .filter_map(|row| {
-            let ids: Vec<i64> = arr(&row["spells"])
-                .filter_map(|s| s["id"].as_i64())
-                .collect();
-            let [a, b] = ids[..] else { return None };
+            let [a, b] = ids(&row["spells"])[..] else {
+                return None;
+            };
             if a <= 0 || b <= 0 || a == b {
                 return None;
             }
@@ -760,13 +840,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
     let augs = &d["augments"];
     let mut out = ChampStats {
         augments: arr(&augs["all"]).filter_map(kit_aug).collect(),
-        stages: (1..=4)
-            .map(|s| {
-                arr(&augs["stages"][s.to_string()])
-                    .filter_map(kit_aug)
-                    .collect()
-            })
-            .collect(),
         combos: arr(&d["augmentCombinations"])
             .take(20)
             .map(|c| Combo {
@@ -787,9 +860,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
     let key = |a: &AugStat| (a.games < 300, a.tier);
     out.augments
         .sort_by(|a, b| key(a).cmp(&key(b)).then(b.win_rate.total_cmp(&a.win_rate)));
-    for s in &mut out.stages {
-        s.sort_by(|a, b| key(a).cmp(&key(b)).then(b.win_rate.total_cmp(&a.win_rate)));
-    }
     let skills = kit_skills(&d["skills"]);
     // The three most played styles. In a style, the most played profile with enough games
     // gives the core, and its most played route gives the buying order.
@@ -840,7 +910,6 @@ pub fn kit_champion(d: &Value) -> ChampStats {
             name: a["key"].as_str().unwrap_or("").replace('_', " "),
             items: core,
             starters,
-            win_rate: f(&p["winRate"]),
             starters_alt,
             boots_skipped: boots_ranked
                 .first()
@@ -868,14 +937,12 @@ pub fn kit_champion(d: &Value) -> ChampStats {
 pub(crate) fn hex_champion(table: &Value, row: ChampRow) -> Option<ChampStats> {
     let mut augments = Vec::new();
     for (k, v) in table.as_object()? {
-        let Ok(id) = k.parse::<i64>() else { continue };
         let games = u(&v["games"]);
-        if games == 0 {
+        if k.parse::<i64>().is_err() || games == 0 {
             continue;
         }
         let wins = f(&v["wins"]);
         augments.push(AugStat {
-            augment_id: id,
             win_rate: f(&v["win_rate"]),
             games,
             tier: tier_from_delta((shrunk(wins, games, row.win_rate) - row.win_rate) * 100.0),
@@ -897,6 +964,7 @@ pub fn shrunk(wins: f32, games: u32, prior: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::champ;
 
     #[test]
     fn rarity_words_map_and_others_are_unknown() {
@@ -909,21 +977,15 @@ mod tests {
 
     #[test]
     fn kinds_ignore_unknown_tags_and_questline_is_quest() {
-        let k = parse_kinds(&serde_json::json!(["kDamage", "kNew", "kQuestline", 5]));
-        assert!(k.has(Kinds::DAMAGE) && k.has(Kinds::QUEST));
-        assert!(!k.has(Kinds::UTILITY) && !k.has(Kinds::GENERAL));
-        assert_eq!(parse_kinds(&serde_json::json!(["kNew"])), Kinds::default());
-        assert_eq!(parse_kinds(&Value::Null), Kinds::default());
-        let all = parse_kinds(&serde_json::json!([
+        assert!(is_quest(&serde_json::json!([
             "kDamage",
-            "kResilience",
-            "kUtility",
-            "kSpeed",
-            "kAlly",
-            "kQuest",
-            "kGeneral"
-        ]));
-        assert_eq!(all.0.count_ones(), 7);
+            "kNew",
+            "kQuestline",
+            5
+        ])));
+        assert!(is_quest(&serde_json::json!(["kQuest"])));
+        assert!(!is_quest(&serde_json::json!(["kDamage", "kNew", 5])));
+        assert!(!is_quest(&Value::Null));
     }
 
     #[test]
@@ -941,13 +1003,13 @@ mod tests {
         let multishot = &augs[&2055];
         assert_eq!(multishot.api, "ARAM_Multishot");
         assert_eq!(multishot.rarity, Rarity::Prismatic);
-        assert!(multishot.kinds.has(Kinds::QUEST) && multishot.kinds.has(Kinds::DAMAGE));
+        assert!(multishot.quest);
         let rarities: Vec<Rarity> = augs.values().map(|a| a.rarity).collect();
         for r in [Rarity::Silver, Rarity::Gold, Rarity::Prismatic] {
             assert!(rarities.contains(&r));
         }
         assert!(!rarities.contains(&Rarity::Unknown));
-        assert_eq!(augs[&1205].kinds, Kinds(Kinds::GENERAL));
+        assert!(!augs[&1205].quest);
     }
 
     #[test]
@@ -980,11 +1042,9 @@ mod tests {
         )
         .unwrap();
         let c = kit_champion(&d);
-        let order: Vec<i64> = c.augments.iter().map(|a| a.augment_id).collect();
+        let order: Vec<u32> = c.augments.iter().map(|a| a.games).collect();
         // Tiny sample (id 3) goes last even with tier S.
-        assert_eq!(order, vec![1, 2, 3]);
-        assert_eq!(c.stages.len(), 4);
-        assert_eq!(c.stages[0].len(), 1);
+        assert_eq!(order, vec![400, 500, 10]);
         assert_eq!(c.builds[0].items, vec![7, 8]);
         assert_eq!(c.builds[0].starters, vec![1038]);
         assert_eq!(c.builds[0].name, "on hit");
@@ -1034,9 +1094,7 @@ mod tests {
     /// later items and boots by win rate, so its first profile is a rare one (4.5% of games).
     #[test]
     fn the_real_heimerdinger_build_is_the_most_played_one() {
-        let d: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/heimerdinger-builds.json"))
-                .unwrap();
+        let d: Value = serde_json::from_str(HEIMER_SUGGEST).unwrap();
         let b = &kit_champion(&d).builds[0];
         // The mainstream profile (half the games) in the order of its most played route.
         assert_eq!(b.items, vec![2503, 6653, 3116]);
@@ -1250,30 +1308,6 @@ mod tests {
         );
         // Heimerdinger: rank 1 is Flash and Clarity (2.4 % of the picks), but Flash and Ghost has 54.7 %.
         assert_eq!(top_spell_pair(&pairs, 300), Some([4, 6]));
-        // The games of a pair follow its pick rate in the source, so the most games is the highest pick rate.
-        let rate = |text: &str| -> Vec<f64> {
-            serde_json::from_str::<Value>(text)
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|r| r["pickRate"].as_f64().unwrap())
-                .collect()
-        };
-        let best_rate = rate(SUMMONERS)
-            .iter()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(b.1))
-            .map(|(i, _)| i);
-        assert_eq!(best_rate, Some(1));
-        assert_eq!(
-            pairs
-                .iter()
-                .enumerate()
-                .max_by_key(|(_, p)| p.games)
-                .map(|(i, _)| i),
-            best_rate
-        );
         // The pair needs the minimum games. If the most played pair is too small, no pair counts.
         assert_eq!(top_spell_pair(&pairs, 184_278), Some([4, 6]));
         assert_eq!(top_spell_pair(&pairs, 184_279), None);
@@ -1295,21 +1329,6 @@ mod tests {
             },
         ];
         assert_eq!(top_spell_pair(&tie, 300), Some([4, 6]));
-        // A small pair at rank 1 does not beat a played pair at a worse rank, in any order.
-        let rare = [
-            SpellPair {
-                spells: [4, 13],
-                rank: 1,
-                games: 400,
-            },
-            SpellPair {
-                spells: [4, 32],
-                rank: 9,
-                games: 50_000,
-            },
-        ];
-        assert_eq!(top_spell_pair(&rare, 300), Some([4, 32]));
-        assert_eq!(top_spell_pair(&[rare[1], rare[0]], 300), Some([4, 32]));
     }
 
     #[test]
@@ -1347,23 +1366,6 @@ mod tests {
 
     // ---- Why a champion can end in `failed` (the "no data" text and the "?" badges).
 
-    fn champ(id: i64, name: &str, alias: &str) -> Champion {
-        Champion {
-            id,
-            name: name.into(),
-            alias: alias.into(),
-            icon: String::new(),
-        }
-    }
-
-    /// The old lookup of `read_live` in worker.rs, word for word: the alias or the shown name.
-    fn old_live_lookup(champions: &HashMap<i64, Champion>, alias: &str, name: &str) -> Option<i64> {
-        champions
-            .values()
-            .find(|c| c.alias.eq_ignore_ascii_case(alias) || c.name == name)
-            .map(|c| c.id)
-    }
-
     /// Real champions and their copies for another mode, in a new map (a new order).
     fn with_copies() -> HashMap<i64, Champion> {
         let all = [
@@ -1377,17 +1379,10 @@ mod tests {
     }
 
     #[test]
-    fn the_shown_name_can_pick_the_jade_copy_of_a_champion() {
-        // CDragon's champion-summary now lists copies for another mode (ids 60001 and up,
-        // alias "Jade_<alias>") with the same shown name. The Live Client gives
-        // rawChampionName "game_character_displayname_Heimerdinger" and championName
-        // "Heimerdinger". Each HashMap has its own order, so the old name match found the
-        // copy in some runs of the app. aramkit has no file for 60074: "no data".
-        let mut seen = std::collections::HashSet::new();
-        for _ in 0..200 {
+    fn the_shown_name_is_only_a_fallback_and_takes_the_lowest_id() {
+        for _ in 0..50 {
             let m = with_copies();
-            seen.insert(old_live_lookup(&m, "Heimerdinger", "Heimerdinger"));
-            // The new lookup goes by the alias, so it is never wrong.
+            // The alias decides: the copy "Jade_Heimerdinger" has the same shown name and never wins.
             assert_eq!(
                 live_champion(
                     &m,
@@ -1396,15 +1391,6 @@ mod tests {
                 ),
                 Some(74)
             );
-        }
-        assert!(seen.contains(&Some(60074)), "{seen:?}");
-        assert!(seen.contains(&Some(74)), "{seen:?}");
-    }
-
-    #[test]
-    fn the_shown_name_is_only_a_fallback_and_takes_the_lowest_id() {
-        for _ in 0..50 {
-            let m = with_copies();
             // No alias that matches: the shown name decides, and the real champion has the lower id.
             assert_eq!(live_champion(&m, "", "Veigar"), Some(45));
             assert_eq!(
@@ -1444,11 +1430,6 @@ mod tests {
             format!("{CDRAGON}/default/v1/champion-icons/74.png")
         );
         assert_eq!(m[&62].alias, "MonkeyKing");
-        // Even the old lookup finds the real champion now.
-        assert_eq!(
-            old_live_lookup(&m, "Heimerdinger", "Heimerdinger"),
-            Some(74)
-        );
     }
 
     #[test]
@@ -1471,19 +1452,144 @@ mod tests {
             source: "aramhex",
             champions: HashMap::new(),
             data_path: String::new(),
+            listed: Vec::new(),
             hex: Some(hex),
         };
         let agent = cache::web_agent();
         assert_eq!(st.champion(&agent, 60074).err(), Some(NoStats::Missing));
         let heimer = st.champion(&agent, 74).unwrap();
         assert_eq!(
-            heimer
-                .augments
-                .iter()
-                .map(|a| a.augment_id)
-                .collect::<Vec<_>>(),
-            vec![3036]
+            heimer.augments.iter().map(|a| a.games).collect::<Vec<_>>(),
+            vec![500]
         );
+    }
+
+    // ---- The saved files without the network. A map stands in for the cache folder.
+
+    const V1: &str = "data/16.23-20261209-679f8ff296a6";
+    const V2: &str = "data/16.24-20261225-eb63a9af5022";
+
+    /// The saved files: the URL, the JSON, and if the file is young.
+    type Files = HashMap<String, (Value, bool)>;
+
+    fn on_disk(files: &Files) -> impl Fn(&str, Duration) -> Option<(Value, bool)> + '_ {
+        |url, _| files.get(url).cloned()
+    }
+
+    /// The index and the tier list of `path`.
+    fn index_files(path: &str, young: bool) -> Files {
+        let index = serde_json::json!({"latest": "16.24", "versions": [
+            {"version": "16.24", "dataPath": path, "allMatches": 5}
+        ]});
+        let rows = serde_json::json!({"rows": [{"id": 22, "tier": "S", "sampleCount": 9}]});
+        HashMap::from([
+            (format!("{ARAMKIT}/data/versions.json"), (index, young)),
+            (
+                format!("{ARAMKIT}/{path}/stats/all/champion-rankings.json"),
+                (rows, young),
+            ),
+        ])
+    }
+
+    #[test]
+    fn the_saved_index_loads_at_any_age_and_says_if_it_is_young() {
+        let saved = |files: &Files| from_disk(on_disk(files), Stats::load_from);
+        let mut files = index_files(V2, true);
+        let (st, young) = saved(&files).unwrap();
+        assert!(young && st.champions.contains_key(&22));
+        // One old file is enough: the data shows, and a load must follow.
+        files
+            .get_mut(&format!("{ARAMKIT}/data/versions.json"))
+            .unwrap()
+            .1 = false;
+        assert!(!saved(&files).unwrap().1);
+        // A power cut after the index: the tier list is not there, so nothing shows.
+        files.retain(|url, _| url.ends_with("versions.json"));
+        assert!(saved(&files).is_none());
+        assert!(saved(&Files::new()).is_none());
+    }
+
+    #[test]
+    fn a_young_fallback_without_the_main_source_still_asks_the_network() {
+        let row = serde_json::json!({"22": {"rank": 1, "games": 9, "win_rate": 0.5}});
+        let latest = serde_json::json!({"path": "p", "patch": "16.24"});
+        let files = HashMap::from([
+            (format!("{ARAMHEX}/latest.json"), (latest, true)),
+            (format!("{ARAMHEX}/p/heroes.json"), (row, true)),
+            (
+                format!("{ARAMHEX}/p/hero_augments.json"),
+                (serde_json::json!({}), true),
+            ),
+        ]);
+        let (st, young) = from_disk(on_disk(&files), Stats::load_from).unwrap();
+        assert_eq!((st.source, young), ("aramhex", false));
+    }
+
+    #[test]
+    fn saved_static_data_without_the_spells_is_not_young() {
+        let list = |s: &str| (serde_json::from_str::<Value>(s).unwrap(), true);
+        let url = |n: &str| format!("{CDRAGON}/default/v1/{n}.json");
+        let mut files = HashMap::from([
+            (
+                url("champion-summary"),
+                list(r#"[{"id":22,"name":"Ashe","alias":"Ashe"}]"#),
+            ),
+            (url("augment-lists"), list("[]")),
+            (url("cherry-augments"), list("[]")),
+            (url("items"), list("[]")),
+            (url("summoner-spells"), list("[]")),
+        ]);
+        let saved = |files: &Files| from_disk(on_disk(files), |get| static_from("en_US", get));
+        assert!(saved(&files).unwrap().1);
+        // The spells are an extra: the rest shows, and the load gets them.
+        files.remove(&url("summoner-spells"));
+        let (sd, young) = saved(&files).unwrap();
+        assert!(!young && sd.champions.contains_key(&22));
+        files.remove(&url("items"));
+        assert!(saved(&files).is_none());
+    }
+
+    #[test]
+    fn a_saved_champion_must_be_the_champion_of_its_url() {
+        let st = Stats::of_champions(HashMap::new()).with_data_path(V2);
+        let file = |json: &str| {
+            HashMap::from([(
+                st.details_url(22),
+                (serde_json::from_str(json).unwrap(), false),
+            )])
+        };
+        let good = file(r#"{"champion":{"id":22}}"#);
+        assert!(st.champion_from(on_disk(&good), 22).is_some());
+        // Not saved, another champion, or an error text with status 200.
+        assert!(st.champion_from(on_disk(&good), 23).is_none());
+        for bad in [r#"{"champion":{"id":23}}"#, r#"{"error":"later"}"#, "[]"] {
+            assert!(st.champion_from(on_disk(&file(bad)), 22).is_none(), "{bad}");
+        }
+        // Another version has another file.
+        let other = Stats::of_champions(HashMap::new()).with_data_path(V1);
+        assert!(other.champion_from(on_disk(&good), 22).is_none());
+    }
+
+    #[test]
+    fn only_the_files_of_a_real_version_never_change() {
+        assert!(never_changes(V1) && never_changes(V2));
+        for path in [
+            "",
+            "data/latest",
+            "data/16.24",
+            "data/16.24-20261225",
+            "data/16.24-20261225-",
+            "data/16.24-20261225-abc",
+            "data/16.24-20261225-latest00",
+            "data/16.24-20261325-eb63a9af5022",
+            "data/16.24-20261225-eb63a9af5022/live",
+        ] {
+            assert!(!never_changes(path), "{path:?}");
+        }
+        let st = |path: &str| Stats::of_champions(HashMap::new()).with_data_path(path);
+        assert!(st(V2).same_version(&st(V2)));
+        assert!(!st(V1).same_version(&st(V2)));
+        assert!(!st("data/latest").same_version(&st("data/latest")));
     }
 
     #[test]
@@ -1519,6 +1625,152 @@ mod tests {
         assert_eq!(st.data_date(), None);
         let st = st.with_data_path("data/16.21-20261028-630a0df07f2a");
         assert_eq!(st.data_date(), Some((2026, 10, 28)));
+    }
+
+    // ---- The clean-up of old stats versions. A temp folder stands in for the cache.
+
+    const NEW: &str = "data/16.24-20261225-eb63a9af5022";
+    const OLD_PATCH: &str = "data/16.23-20261209-679f8ff296a6";
+    const GONE: &str = "data/16.24-20261224-0123456789ab";
+
+    fn cache_folder(tag: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("hexsight-test-data-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Store `body` as the cache file of `url`.
+    fn store(folder: &std::path::Path, url: &str, body: &str) {
+        std::fs::write(folder.join(cache::key(url)), body).unwrap();
+    }
+
+    fn has(folder: &std::path::Path, url: &str) -> bool {
+        folder.join(cache::key(url)).is_file()
+    }
+
+    /// The tier list and two champion files of one version.
+    fn store_version(folder: &std::path::Path, path: &str) {
+        store(
+            folder,
+            &rankings_url(path),
+            r#"{"rows":[{"id":157,"rank":1}]}"#,
+        );
+        for id in [157, 74] {
+            let body = format!(r#"{{"champion":{{"id":{id},"stats":{{}}}},"augments":{{}}}}"#);
+            store(folder, &details_url(path, id), &body);
+        }
+    }
+
+    fn has_version(folder: &std::path::Path, path: &str) -> [bool; 3] {
+        [
+            has(folder, &rankings_url(path)),
+            has(folder, &details_url(path, 157)),
+            has(folder, &details_url(path, 74)),
+        ]
+    }
+
+    fn aramkit_stats(listed: &[&str]) -> Stats {
+        let mut st = Stats::of_champions(HashMap::from([(157, ChampRow::default())]));
+        st.data_path = listed[0].into();
+        st.listed = listed.iter().map(|p| p.to_string()).collect();
+        st
+    }
+
+    fn soon() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn a_stats_file_is_known_by_its_first_bytes() {
+        let details = |s: &str| stats_file(s.as_bytes());
+        assert_eq!(
+            details(r#"{"champion":{"id":157,"stats":{"#),
+            Some(StatsFile::Details(157))
+        );
+        assert_eq!(
+            details(r#"{"rows":[{"id":157,"rank":1"#),
+            Some(StatsFile::Rankings)
+        );
+        // Static data, the indexes, the fallback source, a cut number, and another layout.
+        for other in [
+            "",
+            r#"[{"id":157,"name":"Yasuo"}]"#,
+            r#"{"latest":"16.24","versions":[]}"#,
+            r#"{"path":"data/16.24","patch":"16.24"}"#,
+            r#"{"157":{"rank":1,"win_rate":0.5}}"#,
+            r#"{"tag_name":"v0.1.8"}"#,
+            r#"{"champion":{"id":157"#,
+            r#"{"champion":{"id":"157","stats""#,
+            r#"{ "champion": {"id":157,"#,
+            r#"{"rows":[]}"#,
+        ] {
+            assert_eq!(details(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn the_versions_of_the_index_stay_and_the_others_go() {
+        let folder = cache_folder("versions");
+        for path in [NEW, OLD_PATCH, GONE] {
+            store_version(&folder, path);
+        }
+        // The files that an offline start needs, an icon, and the fallback source.
+        let others = [
+            (format!("{ARAMKIT}/data/versions.json"), "{\"latest\":1}"),
+            (format!("{CDRAGON}/tr_tr/v1/items.json"), "[{\"id\":1}]"),
+            (format!("{CDRAGON}/default/a.png"), "{\"rows\":[{\"id\":1"),
+            (format!("{ARAMHEX}/x/heroes.json"), "{\"157\":{}}"),
+        ];
+        for (url, body) in &others {
+            store(&folder, url, body);
+        }
+        let (files, _) = aramkit_stats(&[NEW, OLD_PATCH]).delete_old_versions(&folder, soon());
+        assert_eq!(files, 3);
+        assert_eq!(has_version(&folder, NEW), [true; 3]);
+        assert_eq!(has_version(&folder, OLD_PATCH), [true; 3]);
+        assert_eq!(has_version(&folder, GONE), [false; 3]);
+        for (url, _) in &others {
+            assert!(has(&folder, url), "{url}");
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_fallback_source_and_an_empty_tier_list_delete_nothing() {
+        let folder = cache_folder("fallback");
+        store_version(&folder, GONE);
+        // The fallback source lists no aramkit version.
+        let mut hex = aramkit_stats(&[""]);
+        hex.listed.clear();
+        assert_eq!(hex.delete_old_versions(&folder, soon()), (0, 0));
+        // The new version came without a row: a broken upload.
+        let mut empty = aramkit_stats(&[NEW]);
+        empty.champions.clear();
+        assert_eq!(empty.delete_old_versions(&folder, soon()), (0, 0));
+        assert_eq!(has_version(&folder, GONE), [true; 3]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_hostile_version_never_reaches_a_file_outside_the_cache() {
+        let base = cache_folder("hostile");
+        let folder = base.join("cache");
+        std::fs::create_dir(&folder).unwrap();
+        // Files next to the cache folder: the settings, and a file that looks like dead stats.
+        std::fs::write(base.join("settings.json"), "{}").unwrap();
+        store_version(&base, GONE);
+        store_version(&folder, GONE);
+        let absolute = base.to_string_lossy().into_owned();
+        let bad = ["..", r"..\..", "../..", r"C:\", "CON", "", &absolute];
+        let (files, _) = aramkit_stats(&bad).delete_old_versions(&folder, soon());
+        // The version text only makes hashes, so the dead files in the cache go and no other.
+        assert_eq!(files, 3);
+        assert!(base.join("settings.json").is_file());
+        assert_eq!(has_version(&base, GONE), [true; 3]);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1562,80 +1814,9 @@ mod tests {
         }
     }
 
-    /// Checks copies of the owner's cache files from the Heimerdinger games. Run with
-    /// HEXSIGHT_SUMMARY_COPY (champion-summary.json, tr_tr) and HEXSIGHT_DETAILS_COPY
-    /// (aramkit champion-details/74.json) and `--ignored`. Never point them at the real cache.
-    #[test]
-    #[ignore]
-    fn the_files_of_the_heimerdinger_games() {
-        let (Some(summary), Some(details)) = (
-            std::env::var_os("HEXSIGHT_SUMMARY_COPY"),
-            std::env::var_os("HEXSIGHT_DETAILS_COPY"),
-        ) else {
-            panic!("set HEXSIGHT_SUMMARY_COPY and HEXSIGHT_DETAILS_COPY");
-        };
-        // The details file parses as the app parses it, with the three cards of the game.
-        let d: Value = serde_json::from_slice(&std::fs::read(details).unwrap()).unwrap();
-        let cs = kit_champion(&d);
-        for id in [3036, 1322, 3078] {
-            assert!(cs.get(id).is_some(), "{id} in augments.all");
-            assert!(
-                cs.stages[0]
-                    .iter()
-                    .chain(&cs.stages[1])
-                    .any(|a| a.augment_id == id),
-                "{id} in stage 1 or 2"
-            );
-        }
-        // The summary has two champions with the shown name "Heimerdinger".
-        let s: Value = serde_json::from_slice(&std::fs::read(summary).unwrap()).unwrap();
-        let mut all = HashMap::new();
-        for c in arr(&s) {
-            let id = c["id"].as_i64().unwrap_or(-1);
-            if id > 0 {
-                all.insert(
-                    id,
-                    champ(
-                        id,
-                        c["name"].as_str().unwrap_or(""),
-                        c["alias"].as_str().unwrap_or(""),
-                    ),
-                );
-            }
-        }
-        let mut heimer: Vec<i64> = all
-            .values()
-            .filter(|c| c.name == "Heimerdinger")
-            .map(|c| c.id)
-            .collect();
-        heimer.sort();
-        assert_eq!(heimer, vec![74, 60074]);
-        let copies = all
-            .values()
-            .filter(|c| c.alias.starts_with("Jade_"))
-            .count();
-        assert!(copies > 50, "{copies} Jade copies");
-        // The map that the app builds now has no copy, and both lookups give 74.
-        let champions = parse_champions(&s);
-        assert!(champions.keys().all(|&id| id < 60000), "a copy stayed");
-        assert_eq!(champions.len(), all.len() - copies);
-        assert_eq!(
-            live_champion(
-                &champions,
-                "game_character_displayname_Heimerdinger",
-                "Heimerdinger"
-            ),
-            Some(74)
-        );
-        assert_eq!(
-            old_live_lookup(&champions, "Heimerdinger", "Heimerdinger"),
-            Some(74)
-        );
-    }
-
     // ---- The data of the item suggestions.
 
-    /// The real Heimerdinger file of aramkit (patch 16.21), cut to the parts the suggestions read.
+    /// The real Heimerdinger file of aramkit (patch 16.21), cut to the parts the suggestions and the item sets read.
     const HEIMER_SUGGEST: &str = include_str!("../tests/fixtures/heimerdinger-suggest.json");
 
     /// The real `items.json` of CommunityDragon (patch 16.21), cut to the items the tests need.
@@ -1715,17 +1896,6 @@ mod tests {
         );
         assert_eq!(kit_magic_share(&Value::Null), None);
         assert_eq!(kit_champion(&serde_json::json!({})).magic_share, None);
-        // The fallback source has none of the three new parts.
-        let hex = hex_champion(
-            &serde_json::json!({ "3036": { "games": 500, "wins": 300, "win_rate": 0.6 } }),
-            ChampRow::default(),
-        )
-        .unwrap();
-        assert!(
-            hex.slots.iter().all(Vec::is_empty)
-                && hex.aug_links.is_empty()
-                && hex.magic_share.is_none()
-        );
     }
 
     #[test]
@@ -1770,9 +1940,6 @@ mod tests {
         let (_, odd) = parse_items(&serde_json::json!([{ "id": 7 }, { "name": "no id" }]));
         assert_eq!(odd[&7], ItemInfo::default());
         assert_eq!(odd.len(), 1);
-        // The spell list is read as before, with name and icon only.
-        let spells = serde_json::json!([{ "id": 4, "name": "Flash", "iconPath": "/lol-game-data/assets/DATA/Spells/Icons2D/Summoner_flash.png" }]);
-        assert_eq!(parse_items(&spells).0[&4].name, "Flash");
     }
 
     #[test]

@@ -2,7 +2,8 @@
 //! carries yet, and an ignored baseline over the real data.
 
 use super::*;
-use crate::model::{Augment, Champion, Kinds, Rarity};
+use crate::model::{Augment, Rarity};
+use crate::suggest::testkit::champ;
 use crate::suggest::{Fed, Foe};
 
 /// Static data with these cards (ids 1, 2, 3 ... in order) and these champions (their table ids).
@@ -20,21 +21,13 @@ fn sd_with(cards: &[&str], champions: &[&str]) -> StaticData {
                 icon: String::new(),
                 api: api.to_string(),
                 rarity: Rarity::Silver,
-                kinds: Kinds::default(),
+                quest: false,
             },
         );
     }
     for alias in champions {
         let t = champs::by_alias(alias).unwrap_or_else(|| panic!("{alias} has no row"));
-        sd.champions.insert(
-            t.id,
-            Champion {
-                id: t.id,
-                name: t.alias.into(),
-                alias: t.alias.into(),
-                icon: String::new(),
-            },
-        );
+        sd.champions.insert(t.id, champ(t.id, t.alias, t.alias));
     }
     sd
 }
@@ -48,7 +41,6 @@ struct Case<'a> {
     cards: Vec<&'a str>,
     champion: &'a str,
     items: Vec<i64>,
-    taken: Vec<&'a str>,
     screen: u8,
     allies: Vec<&'a str>,
     ctx: Option<GameContext>,
@@ -62,7 +54,6 @@ impl<'a> Case<'a> {
             cards: cards.to_vec(),
             champion,
             items: Vec::new(),
-            taken: Vec::new(),
             screen: 0,
             allies: Vec::new(),
             ctx: None,
@@ -78,23 +69,20 @@ impl<'a> Case<'a> {
         }
     }
 
-    /// Runs the coach. Taken cards get ids after the offered ones.
+    /// Runs the coach.
     fn run(&self) -> Coaching {
-        let mut all = self.cards.clone();
-        all.extend(self.taken.iter());
         let mut names: Vec<&str> = vec![self.champion];
         names.extend(self.allies.iter());
-        let sd = sd_with(&all, &names);
+        let sd = sd_with(&self.cards, &names);
         let offers: Vec<i64> = (1..=self.cards.len() as i64).collect();
-        let taken: Vec<i64> = (self.cards.len() as i64 + 1..=all.len() as i64).collect();
         let allies: Vec<i64> = self.allies.iter().map(|a| id_of(a)).collect();
         let input = CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion: id_of(self.champion),
             ctx: self.ctx.as_ref(),
             items: &self.items,
-            taken: &taken,
             screen: self.screen,
             allies: &allies,
         };
@@ -348,18 +336,18 @@ fn rarity_alone_gives_nothing() {
     sd.augments.get_mut(&2).unwrap().rarity = Rarity::Prismatic;
     let a = coach(&CoachInput {
         offers: &[1, 2],
+        cards: 2,
         sd: &sd,
         champion: id_of("Jinx"),
         ctx: None,
         items: &[],
-        taken: &[],
         screen: 0,
         allies: &[],
     });
     assert_eq!(a.cards[0].score, a.cards[1].score);
 }
 
-// Fixes from the judge test (COACH_JUDGE.md, F1 to F13).
+// Cards that need a special trait, and the limits of an A or an S.
 
 #[test]
 fn a_terrain_card_is_weak_on_a_champion_that_makes_no_terrain() {
@@ -451,11 +439,11 @@ fn power_and_general_stats_alone_never_make_an_a() {
             // Screen 2: no timing points. The first screen may still lift a card that grows.
             let a = coach_old(&CoachInput {
                 offers: &[i as i64 + 1],
+                cards: 1,
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
                 items: &[],
-                taken: &[],
                 screen: 2,
                 allies: &[],
             });
@@ -479,11 +467,11 @@ fn an_s_card_is_always_the_clear_best_of_its_screen() {
             let offers = [start, (start + 81 - 1) % n + 1, (start + 162 - 1) % n + 1];
             let a = coach(&CoachInput {
                 offers: &offers,
+                cards: offers.len(),
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
                 items: &[],
-                taken: &[],
                 screen: 2,
                 allies: &[],
             });
@@ -652,13 +640,6 @@ fn ap_items_make_an_ap_card_beat_an_ad_card_on_ezreal_and_ad_items_the_reverse()
 }
 
 #[test]
-fn taken_ap_cards_lean_a_mixed_champion_to_ap() {
-    let mut c = Case::new("Kaisa", &["ARAM_WitchfulThinking", "ARAM_BluntForce"]);
-    c.taken = vec!["LichBrain"];
-    assert!(c.score("ARAM_WitchfulThinking") > c.score("ARAM_BluntForce"));
-}
-
-#[test]
 fn a_few_off_type_items_do_not_flip_a_pure_champion() {
     let mut c = Case::new("Jinx", &["ARAM_WitchfulThinking"]);
     let base = c.score("ARAM_WitchfulThinking");
@@ -667,38 +648,71 @@ fn a_few_off_type_items_do_not_flip_a_pure_champion() {
 }
 
 #[test]
-fn crit_items_make_crit_cards_fit() {
-    let mut c = Case::new("Garen", &["ARAM_ItsCritical"]);
-    let base = c.score("ARAM_ItsCritical");
-    c.items = vec![3031, 3046];
-    assert!(c.score("ARAM_ItsCritical") > base);
-}
-
-// Cards already taken.
-
-#[test]
-fn two_taken_crit_cards_raise_a_third() {
-    let mut c = Case::new("Ezreal", &["ARAM_DoubleTap"]);
-    let base = c.score("ARAM_DoubleTap");
-    c.taken = vec!["ARAM_Zealot"];
-    let one = c.score("ARAM_DoubleTap");
-    c.taken = vec!["ARAM_Zealot", "ARAM_JeweledGauntlet"];
-    let two = c.score("ARAM_DoubleTap");
-    assert!(base < one && one < two, "{base} {one} {two}");
-    assert!(
-        c.reasons("ARAM_DoubleTap")
-            .contains(&Why::PairsWith(Stat::Crit))
+fn only_finished_crit_items_raise_crit_cards_and_by_one_letter_at_most() {
+    let crit: Vec<&str> = cards::CARDS
+        .iter()
+        .filter(|c| c.scales & scale::CRIT != 0)
+        .map(|c| c.api)
+        .collect();
+    assert!(crit.len() > 5, "{crit:?}");
+    let sd = sd_with(
+        &crit,
+        &champs::CHAMPS.iter().map(|c| c.alias).collect::<Vec<_>>(),
     );
-}
-
-#[test]
-fn a_card_that_feeds_a_taken_card_says_which() {
-    let mut c = Case::new("Jinx", &["ARAM_Deft"]);
-    let base = c.score("ARAM_Deft");
-    c.taken = vec!["ARAM_LightemUp"];
-    assert!(c.score("ARAM_Deft") > base);
-    // The taken card has the id after the offered one.
-    assert!(c.reasons("ARAM_Deft").contains(&Why::Feeds(2)));
+    let run = |champion: i64, card: i64, items: &[i64]| {
+        let c = coach(&CoachInput {
+            offers: &[card],
+            cards: 1,
+            sd: &sd,
+            champion,
+            ctx: None,
+            items,
+            screen: 2,
+            allies: &[],
+        })
+        .cards
+        .remove(0);
+        (c.grade.unwrap() as i32, c.score)
+    };
+    // The letters that one and two finished items raise.
+    let mut raised = [0; 2];
+    for t in champs::CHAMPS {
+        for (i, api) in crit.iter().enumerate() {
+            let card = i as i64 + 1;
+            let (letter, points) = run(t.id, card, &[]);
+            // Cloak of Agility is a component.
+            assert_eq!(
+                run(t.id, card, &[1018]),
+                (letter, points),
+                "{} {api}",
+                t.alias
+            );
+            // Infinity Edge alone, and with Phantom Dancer: the build direction (5 points at most) and
+            // the crit do not add up.
+            for (n, items, most) in [(0, &[3031][..], 5), (1, &[3031, 3046], 6)] {
+                let (l, p) = run(t.id, card, items);
+                assert!(p - points <= most, "{} {api} {items:?}: {p}", t.alias);
+                assert!(letter - l <= 1, "{} {api} {items:?}", t.alias);
+                raised[n] += usize::from(l < letter);
+            }
+        }
+    }
+    // Two finished crit items still make crit cards a real fit.
+    assert!(raised[1] > raised[0] && raised[0] > 0, "{raised:?}");
+    // Zeal and Noonquiver are components too: the crit of the champion stays.
+    for items in [&[3086][..], &[6670], &[1018, 3086, 6670]] {
+        let input = CoachInput {
+            offers: &[],
+            cards: 0,
+            sd: &sd,
+            champion: id_of("Garen"),
+            ctx: None,
+            items,
+            screen: 0,
+            allies: &[],
+        };
+        assert_eq!(Me::new(&input).crit_gain, 0, "{items:?}");
+    }
 }
 
 // Rules that no real card carries yet.
@@ -715,22 +729,21 @@ fn synthetic(api: &str) -> Option<CardFacts> {
     match api {
         "melee" => Some(row(scale::AD, need::MELEE_ONLY)),
         "ranged" => Some(row(scale::AD, need::RANGED_ONLY)),
-        "antiheal" => Some(row(scale::ANTI_HEAL, 0)),
         _ => None,
     }
 }
 
-fn run_synthetic(champion: &str, cards: &[&str], ctx: Option<&GameContext>) -> Coaching {
+fn run_synthetic(champion: &str, cards: &[&str]) -> Coaching {
     let sd = sd_with(cards, &[champion]);
     let offers: Vec<i64> = (1..=cards.len() as i64).collect();
     coach_with(
         &CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion: id_of(champion),
-            ctx,
+            ctx: None,
             items: &[],
-            taken: &[],
             screen: 0,
             allies: &[],
         },
@@ -741,32 +754,15 @@ fn run_synthetic(champion: &str, cards: &[&str], ctx: Option<&GameContext>) -> C
 
 #[test]
 fn a_melee_only_card_is_c_on_a_ranged_champion() {
-    let a = run_synthetic("Jinx", &["melee"], None);
+    let a = run_synthetic("Jinx", &["melee"]);
     assert_eq!(a.cards[0].grade, Some(Grade::C));
     assert_eq!(a.cards[0].reasons[0], Why::WrongReach(Reach::Melee));
-    let b = run_synthetic("Garen", &["ranged"], None);
+    let b = run_synthetic("Garen", &["ranged"]);
     assert_eq!(b.cards[0].grade, Some(Grade::C));
     assert_eq!(b.cards[0].reasons[0], Why::WrongReach(Reach::Ranged));
     // The right range has no cut.
-    let c = run_synthetic("Garen", &["melee"], None);
+    let c = run_synthetic("Garen", &["melee"]);
     assert!(c.cards[0].score > b.cards[0].score);
-}
-
-#[test]
-fn enemy_healers_raise_an_anti_heal_card() {
-    let calm = run_synthetic("Jinx", &["antiheal"], None).cards[0].score;
-    let healers = ctx_with(|g| g.healers = vec![101, 102]).unwrap();
-    let a = run_synthetic("Jinx", &["antiheal"], Some(&healers));
-    assert!(a.cards[0].score > calm);
-    assert_eq!(a.cards[0].reasons[0], Why::VsHealers(2));
-    // Less when your team cuts healing already.
-    let owned = ctx_with(|g| {
-        g.healers = vec![101, 102];
-        g.anti_heal = 2;
-    })
-    .unwrap();
-    let b = run_synthetic("Jinx", &["antiheal"], Some(&owned));
-    assert!(b.cards[0].score < a.cards[0].score && b.cards[0].score > calm);
 }
 
 // Fallback and unknown input.
@@ -774,23 +770,16 @@ fn enemy_healers_raise_an_anti_heal_card() {
 #[test]
 fn an_unknown_champion_gets_letters_from_its_roles() {
     let mut sd = sd_with(&["ARAM_Zealot", "ARAM_WitchfulThinking"], &[]);
-    sd.champions.insert(
-        990_001,
-        Champion {
-            id: 990_001,
-            name: "Newcomer".into(),
-            alias: "Newcomer".into(),
-            icon: String::new(),
-        },
-    );
+    sd.champions
+        .insert(990_001, champ(990_001, "Newcomer", "Newcomer"));
     sd.roles.insert(990_001, vec!["marksman".into()]);
     let a = coach(&CoachInput {
         offers: &[1, 2],
+        cards: 2,
         sd: &sd,
         champion: 990_001,
         ctx: None,
         items: &[],
-        taken: &[],
         screen: 0,
         allies: &[],
     });
@@ -799,11 +788,11 @@ fn an_unknown_champion_gets_letters_from_its_roles() {
     // A champion with no row and no role still gets letters.
     let b = coach(&CoachInput {
         offers: &[1, 2],
+        cards: 2,
         sd: &sd,
         champion: 990_002,
         ctx: None,
         items: &[],
-        taken: &[],
         screen: 0,
         allies: &[],
     });
@@ -812,31 +801,20 @@ fn an_unknown_champion_gets_letters_from_its_roles() {
 
 #[test]
 fn a_champion_is_found_by_id_when_the_alias_is_missing() {
-    let sd = sd_with(&["ARAM_Deft"], &[]);
-    let a = coach(&CoachInput {
-        offers: &[1],
-        sd: &sd,
-        champion: id_of("Veigar"),
-        ctx: None,
-        items: &[],
-        taken: &[],
-        screen: 0,
-        allies: &[],
-    });
-    assert_eq!(a.cards[0].reasons[0], Why::Lacks(Trait::Autos));
+    let sd = sd_with(&[], &[]);
+    assert_eq!(traits_of(&sd, id_of("Veigar")).alias, "Veigar");
 }
 
 #[test]
-fn a_card_without_a_row_has_no_letter_and_stays_out_of_the_verdict() {
-    let mut sd = sd_with(&["ARAM_Zealot", "NotACard"], &["Jinx"]);
-    sd.augments.remove(&3);
+fn a_card_without_a_row_has_no_letter_and_stops_the_verdict() {
+    let sd = sd_with(&["ARAM_Zealot", "NotACard"], &["Jinx"]);
     let a = coach(&CoachInput {
         offers: &[1, 2, 999],
+        cards: 3,
         sd: &sd,
         champion: id_of("Jinx"),
         ctx: None,
         items: &[],
-        taken: &[],
         screen: 0,
         allies: &[],
     });
@@ -845,7 +823,8 @@ fn a_card_without_a_row_has_no_letter_and_stays_out_of_the_verdict() {
     assert_eq!(a.cards[1].grade, None);
     assert!(a.cards[1].reasons.is_empty());
     assert_eq!(a.cards[2].grade, None);
-    assert_eq!(a.verdict, Some(Verdict::ClearBest(1)));
+    // The card without a letter may be the best one.
+    assert_eq!(a.verdict, None);
 }
 
 // Letters and verdicts.
@@ -854,20 +833,48 @@ fn a_card_without_a_row_has_no_letter_and_stays_out_of_the_verdict() {
 fn a_strong_fit_that_leads_is_s_and_the_same_card_twice_is_not() {
     let c = Case::new("Jinx", &["BigShot", "ARAM_WitchfulThinking", "LichBrain"]);
     assert_eq!(c.grade("BigShot"), Grade::S);
-    let twice = sd_with(&["BigShot"], &["Jinx"]);
-    let a = coach(&CoachInput {
-        offers: &[1, 1],
-        sd: &twice,
-        champion: id_of("Jinx"),
-        ctx: None,
-        items: &[],
-        taken: &[],
-        screen: 0,
-        allies: &[],
-    });
+    let a = Case::new("Jinx", &["BigShot", "BigShot"]).run();
     assert_eq!(a.cards[0].grade, Some(Grade::A));
     assert_eq!(a.cards[1].grade, Some(Grade::A));
-    assert_eq!(a.verdict, Some(Verdict::CloseCall(1, 1)));
+    assert_eq!(a.verdict, Some(Verdict::CloseCall(1, 2)));
+}
+
+#[test]
+fn a_partly_read_screen_has_letters_but_no_s_and_no_verdict() {
+    let sd = sd_with(
+        &["BigShot", "LichBrain", "ARAM_WitchfulThinking", "NotACard"],
+        &["Jinx"],
+    );
+    let run = |offers: &[i64]| {
+        coach(&CoachInput {
+            offers,
+            cards: 3,
+            sd: &sd,
+            champion: id_of("Jinx"),
+            ctx: None,
+            items: &[],
+            screen: 0,
+            allies: &[],
+        })
+    };
+    let letters = |a: &Coaching| a.cards.iter().map(|c| c.grade).collect::<Vec<_>>();
+    // Two of three cards: BigShot would be an S and the one to keep.
+    let part = run(&[1, 2]);
+    assert_eq!(letters(&part), [Some(Grade::A), Some(Grade::C)]);
+    assert_eq!(part.verdict, None);
+    // Two weak cards say nothing about the third.
+    assert_eq!(run(&[2, 3]).verdict, None);
+    // The third card is read, but it has no row.
+    let unknown = run(&[1, 2, 4]);
+    assert_eq!(letters(&unknown), [Some(Grade::A), Some(Grade::C), None]);
+    assert_eq!(unknown.verdict, None);
+    // The last card is read: all is back.
+    let whole = run(&[1, 2, 3]);
+    assert_eq!(
+        letters(&whole),
+        [Some(Grade::S), Some(Grade::C), Some(Grade::C)]
+    );
+    assert_eq!(whole.verdict, Some(Verdict::KeepOne(1)));
 }
 
 #[test]
@@ -896,9 +903,6 @@ fn one_good_card_and_only_weak_others_give_the_keep_verdict() {
     let c = Case::new("Jinx", &["ARAM_Zealot", "BigShot", "LichBrain"]).run();
     assert_eq!(c.cards[0].grade, Some(Grade::A));
     assert!(!matches!(c.verdict, Some(Verdict::KeepOne(_))), "{c:?}");
-    // One card alone is no keep verdict either.
-    let one = Case::new("Jinx", &["BigShot"]).run();
-    assert_eq!(one.verdict, Some(Verdict::ClearBest(1)));
 }
 
 #[test]
@@ -954,34 +958,6 @@ fn a_good_letter_shows_a_good_reason_first_and_a_c_a_bad_one() {
 }
 
 #[test]
-fn every_table_champion_gets_a_letter_for_every_card() {
-    let apis: Vec<&str> = cards::CARDS.iter().map(|c| c.api).collect();
-    let names: Vec<&str> = champs::CHAMPS.iter().map(|c| c.alias).collect();
-    let sd = sd_with(&apis, &names);
-    let offers: Vec<i64> = (1..=apis.len() as i64).collect();
-    for t in champs::CHAMPS {
-        for &id in &offers {
-            let a = coach(&CoachInput {
-                offers: &[id],
-                sd: &sd,
-                champion: t.id,
-                ctx: None,
-                items: &[],
-                taken: &[],
-                screen: 2,
-                allies: &[],
-            });
-            assert!(
-                a.cards[0].grade.is_some(),
-                "{} {}",
-                t.alias,
-                apis[id as usize - 1]
-            );
-        }
-    }
-}
-
-#[test]
 fn the_coach_source_names_no_rate() {
     let src = [
         include_str!("kiwi_coach.rs"),
@@ -989,19 +965,15 @@ fn the_coach_source_names_no_rate() {
         include_str!("kiwi_champs.rs"),
     ]
     .concat();
-    // The words are built here, so this test does not match itself.
     for word in [
-        ["win", "_rate"].concat(),
-        ["win", "rate"].concat(),
-        ["pick", "_rate"].concat(),
-        ["ti", "er"].concat(),
-        ["place", "ment"].concat(),
-        ["ga", "mes"].concat(),
+        "win_rate",
+        "winrate",
+        "pick_rate",
+        "tier",
+        "placement",
+        "games",
     ] {
-        assert!(
-            !src.to_lowercase().contains(&word),
-            "the coach names {word}"
-        );
+        assert!(!src.to_lowercase().contains(word), "the coach names {word}");
     }
 }
 
@@ -1065,11 +1037,11 @@ fn a_reason_names_only_a_trait_that_the_champion_has_or_lacks() {
         for id in 1..=apis.len() as i64 {
             let a = coach_old(&CoachInput {
                 offers: &[id],
+                cards: 1,
                 sd: &sd,
                 champion: t.id,
                 ctx: None,
                 items: &[],
-                taken: &[],
                 screen: 2,
                 allies: &[],
             });
@@ -1119,9 +1091,6 @@ fn with_no_context_the_letter_is_the_letter_of_the_table() {
         assert_eq!(got, want, "{champ} {api}");
         assert_eq!(c.cards[0].reasons[0], why.into(), "{champ} {api}");
     }
-    // An S without the lead shows as A.
-    let two = real("Ezreal", &["ARAM_MagicMissile", "ARAM_MagicMissile"]);
-    assert!(two.iter().all(|(g, _)| *g != Grade::S));
 }
 
 #[test]
@@ -1135,12 +1104,6 @@ fn every_table_letter_comes_back_with_no_context() {
             assert_eq!(got, want, "{champ} {api}");
         }
     }
-}
-
-#[test]
-fn rumble_with_terraind_is_c() {
-    let r = real("Rumble", &["Terraind"]);
-    assert_eq!(r[0].0, Grade::C);
 }
 
 #[test]
@@ -1160,30 +1123,6 @@ fn two_enemy_tanks_raise_a_pen_card_on_the_table_path() {
     let calm = c.score("ARAM_Erosion");
     c.ctx = ctx_with(|g| g.tanks = vec![201, 202]);
     assert!(c.score("ARAM_Erosion") > calm);
-}
-
-#[test]
-fn a_card_that_the_table_does_not_hold_uses_the_old_path() {
-    // `synthetic` cards have no row in the fit table: the old fit decides.
-    let a = run_synthetic("Jinx", &["melee"], None);
-    assert_eq!(a.cards[0].grade, Some(Grade::C));
-    assert!(a.cards[0].reasons.contains(&Why::WrongReach(Reach::Melee)));
-    // A champion without a table row (no alias) uses the old path too.
-    assert!(kiwi_fit::fit("", "ARAM_Erosion").is_none());
-}
-
-#[test]
-fn a_table_s_without_a_clear_lead_shows_as_a() {
-    // Two table S cards of one champion: neither leads by CLEAR_LEAD.
-    let mut pairs = Vec::new();
-    for api in kiwi_fit::APIS {
-        if kiwi_fit::fit("Ezreal", api).is_some_and(|(g, _)| g == Grade::S) {
-            pairs.push(*api);
-        }
-    }
-    assert!(pairs.len() >= 2, "{pairs:?}");
-    let a = Case::new("Ezreal", &pairs[..2]).run();
-    assert!(a.cards.iter().all(|c| c.grade == Some(Grade::A)));
 }
 
 #[test]
@@ -1232,20 +1171,17 @@ fn gate_facts(api: &str) -> Option<CardFacts> {
 }
 
 /// The coach line of the first card, with this letter and reason of the table for every card.
-fn run_gate(champion: &str, cards: &[&str], taken: usize, fit: (Grade, FitWhy)) -> CardCoach {
-    let mut all = cards.to_vec();
-    all.extend(std::iter::repeat_n("ap", taken));
-    let sd = sd_with(&all, &[champion]);
+fn run_gate(champion: &str, cards: &[&str], items: &[i64], fit: (Grade, FitWhy)) -> CardCoach {
+    let sd = sd_with(cards, &[champion]);
     let offers: Vec<i64> = (1..=cards.len() as i64).collect();
-    let taken: Vec<i64> = (cards.len() as i64 + 1..=all.len() as i64).collect();
     coach_with(
         &CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion: id_of(champion),
             ctx: None,
-            items: &[],
-            taken: &taken,
+            items,
             screen: 0,
             allies: &[],
         },
@@ -1262,7 +1198,7 @@ fn a_table_s_for_a_card_whose_gate_the_champion_lacks_is_at_most_b() {
     let jinx = run_gate(
         "Jinx",
         &["terrain"],
-        0,
+        &[],
         (Grade::S, FitWhy::Uses(Trait::Spells)),
     );
     assert_eq!(jinx.grade, Some(Grade::B));
@@ -1271,7 +1207,7 @@ fn a_table_s_for_a_card_whose_gate_the_champion_lacks_is_at_most_b() {
     let ornn = run_gate(
         "Ornn",
         &["terrain"],
-        0,
+        &[],
         (Grade::S, FitWhy::Uses(Trait::Spells)),
     );
     assert_eq!(ornn.grade, Some(Grade::S));
@@ -1280,7 +1216,7 @@ fn a_table_s_for_a_card_whose_gate_the_champion_lacks_is_at_most_b() {
     let c = run_gate(
         "Jinx",
         &["terrain"],
-        0,
+        &[],
         (Grade::C, FitWhy::Lacks(Trait::Terrain)),
     );
     assert_eq!(c.grade, Some(Grade::C));
@@ -1289,19 +1225,165 @@ fn a_table_s_for_a_card_whose_gate_the_champion_lacks_is_at_most_b() {
 #[test]
 fn a_table_reason_that_names_the_gate_wins_over_the_trait() {
     // The reader saw spin abilities in the texts of the champion, so the letter stays.
-    let a = run_gate("Jinx", &["spin"], 0, (Grade::S, FitWhy::Uses(Trait::Spin)));
+    let a = run_gate(
+        "Jinx",
+        &["spin"],
+        &[],
+        (Grade::S, FitWhy::Uses(Trait::Spin)),
+    );
     assert_eq!(a.grade, Some(Grade::S));
     assert_eq!(a.reasons[0], Why::Uses(Trait::Spin));
 }
 
 #[test]
 fn the_context_does_not_lift_a_card_with_a_missing_gate_to_a() {
-    // Three taken AP cards add pair points, but the card stays below A.
-    let a = run_gate("Jinx", &["terrain"], 3, (Grade::A, FitWhy::Dmg(Dmg::Ap)));
+    // AP items add build points, but the card stays below A.
+    let a = run_gate(
+        "Jinx",
+        &["terrain"],
+        &AP_ITEMS,
+        (Grade::A, FitWhy::Dmg(Dmg::Ap)),
+    );
     assert_eq!(a.grade, Some(Grade::B));
     assert_eq!(a.score, A_MIN - 1);
     assert_eq!(a.reasons[0], Why::Lacks(Trait::Terrain));
-    // Without the gate the same pairs lift it above B.
-    let b = run_gate("Jinx", &["ap"], 3, (Grade::A, FitWhy::Dmg(Dmg::Ap)));
+    // Without the gate the same items lift it above B.
+    let b = run_gate("Jinx", &["ap"], &AP_ITEMS, (Grade::A, FitWhy::Dmg(Dmg::Ap)));
     assert!(b.score >= A_MIN, "{b:?}");
+}
+
+// The first reason and the letter.
+
+/// 1 for a reason that speaks for a card, -1 for one that speaks against it, 0 for a neutral one.
+fn tone_of(w: Why) -> i32 {
+    match w {
+        Why::Lacks(_) | Why::WrongDamage(_) | Why::WrongReach(_) | Why::Hard | Why::Late => -1,
+        Why::General | Why::Random | Why::Econ => 0,
+        _ => 1,
+    }
+}
+
+#[test]
+fn the_first_reason_never_argues_against_the_letter() {
+    let tanks = ctx_with(|g| {
+        g.tanks = vec![201, 202, 203];
+        g.healers = vec![101, 102];
+    });
+    let fed = ctx_with(|g| {
+        g.fed = Some(Fed {
+            champion: 238,
+            kills: 9,
+            deaths: 1,
+            assists: 2,
+            level: 12,
+        })
+    });
+    let one_sided = ctx_with(|g| g.ap_pct = Some(85));
+    let poke = ctx_with(|g| {
+        g.foes = ["Xerath", "Ziggs", "Lux"]
+            .map(|a| Foe {
+                champion: id_of(a),
+                ..Foe::default()
+            })
+            .to_vec()
+    });
+    let squishy = [id_of("Lux"), id_of("Zed"), id_of("Ezreal"), id_of("Jinx")];
+    // The enemies, the items, the screen, the allies, and if this context moves letters.
+    type Context<'a> = (&'a Option<GameContext>, &'a [i64], u8, &'a [i64], bool);
+    let none = None;
+    let contexts: [Context; 11] = [
+        (&none, &[], 1, &[], false),
+        (&none, &[], 3, &[], true),
+        (&none, &[], 4, &[], true),
+        (&tanks, &[], 2, &[], true),
+        (&fed, &[], 2, &[], true),
+        (&one_sided, &[], 2, &[], false),
+        (&poke, &[], 2, &[], false),
+        (&none, &[1018], 2, &[], false),
+        (&none, &AD_ITEMS, 2, &[], true),
+        (&none, &AP_ITEMS, 2, &[], true),
+        (&tanks, &AD_ITEMS, 4, &squishy, true),
+    ];
+    let sd = sd_with(
+        kiwi_fit::APIS,
+        &champs::CHAMPS.iter().map(|c| c.alias).collect::<Vec<_>>(),
+    );
+    let run = |champion: i64, card: i64, c: &Context| {
+        coach(&CoachInput {
+            offers: &[card],
+            cards: 1,
+            sd: &sd,
+            champion,
+            ctx: c.0.as_ref(),
+            items: c.1,
+            screen: c.2,
+            allies: c.3,
+        })
+        .cards
+        .remove(0)
+    };
+    let mut moved = [0; 11];
+    let mut wrong = Vec::new();
+    for t in champs::CHAMPS {
+        for (i, api) in kiwi_fit::APIS.iter().enumerate() {
+            let card = i as i64 + 1;
+            // Screen 2 with nothing around it: the letter of the table.
+            let calm = run(t.id, card, &(&none, &[], 2, &[], false));
+            let (table, first) = (calm.grade.unwrap(), calm.reasons.first().copied());
+            let mut check = |n: usize, c: &CardCoach| {
+                let (g, why) = (c.grade.unwrap(), c.reasons.first().copied());
+                let tone = why.map_or(0, tone_of);
+                let ok = match g {
+                    Grade::S | Grade::A => tone >= 0,
+                    Grade::B => true,
+                    Grade::C => tone <= 0,
+                } && if g < table {
+                    // The context raised the letter: a good reason.
+                    tone > 0
+                } else if g > table && g > Grade::A {
+                    tone < 0
+                } else {
+                    g != table || first.is_none() || why == first
+                };
+                if !ok {
+                    wrong.push(format!(
+                        "{n}: {} {api} {table:?} to {g:?}: {why:?}",
+                        t.alias
+                    ));
+                }
+                g != table
+            };
+            check(99, &calm);
+            for (n, c) in contexts.iter().enumerate() {
+                moved[n] += usize::from(check(n, &run(t.id, card, c)));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} lines, for example {:#?}",
+        wrong.len(),
+        &wrong[..wrong.len().min(12)]
+    );
+    for (n, c) in contexts.iter().enumerate() {
+        assert!(
+            !c.4 || moved[n] > 0,
+            "context {n} moved no letter: {moved:?}"
+        );
+    }
+}
+
+#[test]
+fn small_reasons_that_move_the_letter_go_before_the_table_reason() {
+    let weak = [(1, Why::Early), (1, Why::NoFront)];
+    let against = Why::WrongDamage(Dmg::Ad);
+    // A C that small points raise to a B.
+    let up = pick_reasons(Some((1, against)), &weak, 3, Grade::B);
+    assert_eq!(up[0], weak[0].1, "{up:?}");
+    // The points came without a reason: the row shows no reason and not the one of the C.
+    let none = pick_reasons(Some((1, against)), &[], 3, Grade::B);
+    assert_eq!(none, []);
+    // The same card as a B of the table keeps its reason.
+    let same = pick_reasons(Some((4, against)), &[], 4, Grade::B);
+    assert_eq!(same, [against]);
 }

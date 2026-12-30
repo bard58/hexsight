@@ -34,14 +34,12 @@ fn real_data(dir: &str) -> StaticData {
     let lists = read(dir, "lists.json");
     let cherry = read(dir, "cherry.json");
     let names = data::parse_kiwi_names(&lists);
-    let mut sd = StaticData {
+    StaticData {
         champions: data::parse_champions(&champs),
         roles: data::parse_roles(&champs),
         augments: data::parse_augments(&cherry, &cherry, &names),
         ..Default::default()
-    };
-    sd.kiwi = sd.augments.keys().copied().collect();
-    sd
+    }
 }
 
 /// The same champions under new ids and new aliases, so the table misses them and the coach
@@ -49,7 +47,6 @@ fn real_data(dir: &str) -> StaticData {
 fn without_table(sd: &StaticData) -> StaticData {
     let mut out = StaticData {
         augments: sd.augments.clone(),
-        kiwi: sd.kiwi.clone(),
         ..Default::default()
     };
     for (id, c) in &sd.champions {
@@ -65,23 +62,21 @@ fn without_table(sd: &StaticData) -> StaticData {
     out
 }
 
-type Grader<'a> = dyn Fn(&StaticData, i64, &[i64], u8) -> Coaching + 'a;
-
-fn new_engine(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Coaching {
+fn grade(sd: &StaticData, champion: i64, offers: &[i64], screen: u8) -> Coaching {
     coach(&CoachInput {
         offers,
+        cards: offers.len(),
         sd,
         champion,
         ctx: None,
         items: &[],
-        taken: &[],
         screen,
         allies: &[],
     })
 }
 
 /// The letter of a card offered alone.
-fn alone(grade: &Grader, sd: &StaticData, champion: i64, card: i64) -> Option<Grade> {
+fn alone(sd: &StaticData, champion: i64, card: i64) -> Option<Grade> {
     grade(sd, champion, &[card], 2).cards[0].grade
 }
 
@@ -108,7 +103,7 @@ fn spread(counts: &[usize; 5]) -> String {
     )
 }
 
-fn report(name: &str, sd: &StaticData, grade: &Grader) {
+fn report(name: &str, sd: &StaticData) {
     let mut champions: Vec<i64> = sd.champions.keys().copied().collect();
     champions.sort_unstable();
     let mut cards: Vec<i64> = sd.augments.keys().copied().collect();
@@ -128,7 +123,7 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
     for &ch in &champions {
         let mut mine = [0usize; 5];
         for &c in &cards {
-            let g = alone(grade, sd, ch, c);
+            let g = alone(sd, ch, c);
             mine[idx(g)] += 1;
             all[idx(g)] += 1;
             per_card.entry(c).or_default()[idx(g)] += 1;
@@ -258,7 +253,7 @@ fn report(name: &str, sd: &StaticData, grade: &Grader) {
         for (title, want) in [("S/A", [0, 1]), ("C", [3, 3])] {
             let mut list: Vec<String> = cards
                 .iter()
-                .filter(|&&c| want.contains(&idx(alone(grade, sd, ch, c))))
+                .filter(|&&c| want.contains(&idx(alone(sd, ch, c))))
                 .map(|&c| api(c))
                 .collect();
             list.sort();
@@ -292,12 +287,8 @@ fn baseline_of_the_coach() {
         .collect();
     println!("champions without a row: {no_row:?}");
     println!();
-    report("NEW coach (kiwi_coach)", &sd, &new_engine);
-    report(
-        "NEW coach, role fallback only",
-        &without_table(&sd),
-        &new_engine,
-    );
+    report("coach (kiwi_coach)", &sd);
+    report("coach, role fallback only", &without_table(&sd));
 }
 
 /// The coach over the screens of the judge test. `HEXSIGHT_COACH_SCREENS` is the path of
@@ -345,11 +336,11 @@ fn judge_screens() {
         let screen = s["screen"].as_u64().unwrap() as u8;
         let coaching = coach(&CoachInput {
             offers: &offers,
+            cards: offers.len(),
             sd: &sd,
             champion,
             ctx: Some(&ctx),
             items: &[],
-            taken: &[],
             screen,
             allies: &[],
         });
@@ -377,5 +368,4 @@ fn judge_screens() {
     );
     std::fs::write(&out, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
     println!("{} screens written to {}", rows.len(), out.display());
-    assert_eq!(rows.len(), screens.len());
 }

@@ -8,32 +8,71 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request stops the run of the old commit. Runs on main always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
+  # A fixed version: a new Rust release adds Clippy lints, and those must not break a pull
+  # request that did not cause them. Raise it in a pull request of its own.
+  RUST_VERSION: "1.100.1"
 
+# The two jobs share no build output (Clippy only checks, the tests need machine code), so they
+# run at the same time.
 jobs:
-  check:
-    name: Format, lint, test
+  lint:
+    name: Format and lint
     runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Install the Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache Cargo files
-        uses: Swatinem/rust-cache@v2
+      # The runner image has a recent Rust. Install one only when the version is not the fixed one.
+      - name: Select the Rust toolchain
+        shell: bash
+        run: |
+          if [[ "$(rustc --version)" != "rustc $RUST_VERSION "* ]]; then
+            rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --no-self-update
+            rustup default "$RUST_VERSION"
+          fi
+          rustc --version
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      # Only main saves the cache. A pull request reads the cache of main.
+      - name: Cache Cargo files
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Run Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
-      # Some OCR tests need a Windows OCR engine (en-US). Nobody has checked
-      # yet that the GitHub runner image has one. If a test fails here but
-      # passes on your PC, mark it with #[ignore] and say why.
+  test:
+    name: Test
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Select the Rust toolchain
+        shell: bash
+        run: |
+          if [[ "$(rustc --version)" != "rustc $RUST_VERSION "* ]]; then
+            rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+            rustup default "$RUST_VERSION"
+          fi
+          rustc --version
+
+      - name: Cache Cargo files
+        uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Some OCR tests need a Windows OCR engine (en-US). The GitHub runner image has one. If a
+      # test fails here but passes on your PC, mark it with #[ignore] and say why.
       - name: Run tests
         run: cargo test --locked

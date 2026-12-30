@@ -12,19 +12,32 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Keep it the same as in release-cache.yml. The cache key holds the version.
+  RUST_VERSION: "1.100.1"
 
 jobs:
   release:
     name: Build and upload
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Install the Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Select the Rust toolchain
+        shell: bash
+        run: |
+          if [[ "$(rustc --version)" != "rustc $RUST_VERSION "* ]]; then
+            rustup toolchain install "$RUST_VERSION" --profile minimal --no-self-update
+            rustup default "$RUST_VERSION"
+          fi
+          rustc --version
 
-      - name: Cache Cargo files
+      # release-cache.yml fills this cache on main. A cache that a tag saves is of no use: no
+      # other tag can read it.
+      - name: Restore the release dependencies
         uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release
+          save-if: false
 
       - name: Check that the tag matches the version in Cargo.toml
         shell: pwsh
@@ -55,34 +68,7 @@ jobs:
           Copy-Item target\release\hexsight.exe "dist\$name"
           "EXE_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      # ---------------------------------------------------------------
-      # CODE SIGNING (draft, off). Turn it on after SignPath Foundation
-      # approves the project. Check the current SignPath documentation for
-      # the exact inputs. Sign BEFORE the zip and hash steps below, so the
-      # zip holds the signed exe and the hash files match the signed files.
-      #
-      # - name: Upload the unsigned exe for signing
-      #   id: upload-unsigned
-      #   uses: actions/upload-artifact@v4
-      #   with:
-      #     name: unsigned-exe
-      #     path: dist/${{ env.EXE_NAME }}
-      #
-      # - name: Sign with SignPath
-      #   uses: signpath/github-action-submit-signing-request@v1
-      #   with:
-      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-      #     organization-id: "<SIGNPATH-ORGANIZATION-ID>"
-      #     project-slug: "hexsight"
-      #     signing-policy-slug: "release-signing"
-      #     github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
-      #     wait-for-completion: true
-      #     output-artifact-directory: signed
-      #
-      # - name: Use the signed exe
-      #   shell: pwsh
-      #   run: Copy-Item "signed\${{ env.EXE_NAME }}" "dist\${{ env.EXE_NAME }}" -Force
-      # ---------------------------------------------------------------
+      # The exe has no signature yet. To sign it, sign here: before the zip and hash steps.
 
       # The portable zip: Hexsight.exe and the marker file Hexsight.portable at the
       # zip root. With the marker next to it, the exe keeps its data in the

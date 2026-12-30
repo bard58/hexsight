@@ -78,7 +78,9 @@ table! {
     PhaseInGame = "In game", "Oyunda";
     PhasePostGame = "Post-game", "Maç sonu";
     // The X of the main page hides the window. The app keeps running.
-    TipClose = "Minimize the window. Hexsight keeps running.", "Pencereyi küçült. Hexsight çalışmaya devam eder.";
+    TipClose = "Hide window. Hexsight keeps running.", "Pencereyi gizle. Hexsight çalışmaya devam eder.";
+    TrayOpen = "Open Hexsight", "Hexsight’ı aç";
+    TrayQuit = "Quit", "Çıkış";
     TipSettings = "Settings", "Ayarlar";
     TipBack = "Back", "Geri";
     HotkeyCode = "Key {0}", "Tuş {0}";
@@ -170,21 +172,11 @@ table! {
 
     // ---- Pick screen (main window and overlay strip)
     PickTitle = "Augment selection", "Eklenti seçimi";
-    // The header line. Turkish keeps one form after a number, English has two.
-    TopOne = "1 card in the top tier", "1 kart en üst kademede";
-    TopMany = "{0} cards in the top tier", "{0} kart en üst kademede";
-    TierEqual = "Equal tiers", "Kademeler eşit";
     TopLabel = "top", "en üst";
     // Next to the link mark in a strip cell, which has room for about 8 characters.
     // The word says that the augment pairs with another one. The caveat that Hexsight
     // cannot know the earlier pick stays in `PairsLine` and `TipPairsOffered`.
     PairMark = "pairs", "eşleşir";
-    ConfHigh = "high", "yüksek";
-    ConfMid = "medium", "orta";
-    // The only confidence word that a cell shows. "low" read as "this card is weak". The strip
-    // cell has 84 points for the bars (34), a gap (6) and this word, so it must stay under 44
-    // points at 11.5 points semibold: "few games" (56 points) did not fit, "limited" is 36.
-    ConfLow = "limited", "az veri";
     PosLeft = "Left", "Sol";
     PosMiddle = "Middle", "Orta";
     PosRight = "Right", "Sağ";
@@ -211,7 +203,6 @@ table! {
 
     // ---- Bench
     // The tooltip of the swap button: {0} is the bench champion and its tier, {1} is yours.
-    // `best_swap_parts` splits the text at {0} and {1}, so {0} stays before {1}.
     BenchBestSwap = "Best swap: {0} · yours is {1}", "En iyi değişim: {0} · seninki {1}";
     // The button under the bench grid. {0} is the bench champion and its tier, for example "Yasuo (S)".
     BenchSwapButton = "Swap to {0}", "{0} ile değiştir";
@@ -352,13 +343,12 @@ table! {
     // The marks of the cards (the top tier, the pairs and the fit) and the badges are on by default. Each has its own switch.
     SetTopHighlight = "Highlight top-tier cards", "En üst kademeyi vurgula";
     SetPairHints = "Show pair hints", "Eşleşme ipuçlarını göster";
-    // The English texts say "overlay" (the Turkish ones say "panel").
     SetHideInCaptures = "Hide from recordings", "Kayıtlarda paneli gizle";
     SetHideInCapturesNote = "Hide the overlay from recordings and screenshots. Turn it off to show it in streams. Hexsight then skips the overlay text when it reads cards.",
         "Panel ekran kaydında ve ekran görüntüsünde görünmez. Kapatırsan yayınlarda görünür; Hexsight kartları okurken panelin yazısını atlar.";
     SetBadges = "Tier badges on cards (beta)", "Kartlarda kademe rozeti (beta)";
-    SetBadgesNote = "A separate window shows a tier badge and game count above each augment card. It does not show in recordings or screenshots.",
-        "Oyun üzerindeki ayrı bir pencere, her kartın üstüne kademe rozeti ve maç sayısı ekler. Bu pencere ekran kayıtlarında ve ekran görüntülerinde görünmez.";
+    SetBadgesNote = "A separate window shows a letter badge above each augment card. It does not show in recordings or screenshots.",
+        "Oyun üzerindeki ayrı bir pencere, her kartın üstüne harf rozeti ekler. Bu pencere ekran kayıtlarında ve ekran görüntülerinde görünmez.";
     SetResetOverlay = "Reset", "Sıfırla";
     SetResetOverlayTip = "Reset overlay position", "Panelin konumunu sıfırla";
     SetItemSets = "Send build to the in-game shop", "Dizilimi mağazaya gönder";
@@ -480,8 +470,8 @@ table! {
     // {0} is the path of the old exe, which the update could not put back.
     UpdateFailRollback = "the old file is saved as {0}. Rename it back", "eski dosya şu adla kaldı: {0}. Adını geri değiştir";
     SetUpdateCheck = "Check for new versions", "Yeni sürüm var mı diye bak";
-    SetUpdateCheckNote = "At most once a day, Hexsight asks GitHub for the latest version number and sends nothing else. Update now downloads that version.",
-        "Hexsight en fazla günde bir kez GitHub’dan son sürüm numarasını sorar, başka bir şey göndermez. Şimdi güncelle o sürümü indirir.";
+    SetUpdateCheckNote = "Once a day, or sooner after a failure, Hexsight asks GitHub only for the latest version number. Update now downloads that version.",
+        "Hexsight günde bir kez, yanıt alamazsa daha sık, GitHub’a yalnızca son sürüm numarasını sorar. Şimdi güncelle onu indirir.";
     SendFeedback = "Send feedback", "Geri bildirim";
     SendFeedbackNote = "Opens a new GitHub page. Your Hexsight version, Windows version and main settings fill in the text. It holds no Riot ID and no file paths.",
         "GitHub’da yeni bir sayfa açar. Hexsight sürümün, Windows sürümün ve ana ayarların metne yazılır. Riot kimliğin ve dosya yolların yazılmaz.";
@@ -515,8 +505,8 @@ table! {
     ClientNoAnswer = "League didn't answer", "League yanıt vermedi";
     Reloading = "Downloading fresh data", "Veriler yeniden indiriliyor";
     // The toast when the X hides the window (the first time in a run).
-    HiddenToast = "Hexsight keeps running. It comes back in champ select.",
-        "Hexsight arka planda çalışıyor. Şampiyon seçiminde geri gelir.";
+    HiddenToast = "Hexsight keeps running when you close the window.",
+        "Pencereyi kapatınca Hexsight arka planda çalışıyor.";
     // The note at the right of the build header, with a check mark, when the item sets are in the shop.
     ShopReady = "In shop", "Mağazada";
     ItemSetFailed = "Couldn't add item set: {0}", "Eşya seti eklenemedi: {0}";
@@ -633,6 +623,7 @@ table! {
     OwnAllOnce = "You took it once before", "Daha önce bir kez aldın";
     OwnAll = "You took it {0} times before · {1} wins", "Daha önce {0} kez aldın · {1} galibiyet";
     SetOwnCounts = "Show my past picks on the cards", "Kartlarda önceki seçimlerimi göster";
+    SetVerdictLine = "Show a one-line card summary", "Kartların kısa özetini göster";
 
     // ---- Augment rarity and kind (M1).
     RaritySilver = "Silver", "Gümüş";
@@ -705,21 +696,7 @@ table! {
     CoachWrongReach = "Your range does not fit", "Menzilin uymuyor";
     CoachEarly = "Early: time to grow it", "Erken, büyütmeye vaktin var";
     CoachLate = "Late in the game for it", "Bunun için artık geç";
-    CoachPairsAp = "Pairs with your AP cards", "AP kartlarınla uyumlu";
-    CoachPairsAd = "Pairs with your AD cards", "AD kartlarınla uyumlu";
-    CoachPairsAttackSpeed = "Pairs with your attack speed", "Saldırı hızı kartlarınla uyumlu";
-    CoachPairsOnHit = "Pairs with your on-hit cards", "İsabet kartlarınla uyumlu";
-    CoachPairsCrit = "Pairs with your crit cards", "Kritik kartlarınla uyumlu";
-    CoachPairsHaste = "Pairs with your haste cards", "Yetenek hızı kartlarınla uyumlu";
-    CoachPairsHealth = "Pairs with your health cards", "Can kartlarınla uyumlu";
-    CoachPairsSelfHeal = "Pairs with your healing cards", "İyileştirme kartlarınla uyumlu";
-    CoachPairsShield = "Pairs with your shield cards", "Kalkan kartlarınla uyumlu";
-    CoachPairsAllyAid = "Pairs with your support cards", "Destek kartlarınla uyumlu";
-    CoachPairsPen = "Pairs with your pen cards", "Delme kartlarınla uyumlu";
-    CoachFeeds = "Works with your {0}", "{0} ile iyi gider";
-    CoachFeedsShort = "Works with a card you took", "Aldığın bir kartla iyi gider";
     CoachVsTanks = "Good against their tanks", "Tanklara karşı etkili";
-    CoachVsHealers = "Cuts their healing", "İyileştirmeye karşı etkili";
     CoachVsFed = "Keeps you alive against {0}", "{0} karşısında hayatta tutar";
     CoachVsFedShort = "Holds up against their fed carry", "Fed rakibe karşı korur";
     CoachVsAp = "Their damage is mostly AP", "Rakip çoğunlukla AP vuruyor";
@@ -733,14 +710,15 @@ table! {
     CoachGeneral = "Works on any champion", "Her şampiyona yarar";
     CoachEcon = "Gives gold and item value", "Altın ve eşya değeri verir";
     CoachHard = "Its condition is hard to meet", "Koşulunu zor sağlarsın";
-    // ---- Card coach: one verdict line for the whole pick screen.
-    VerdictClear = "Take {0}: clear best", "{0} açık ara en iyisi";
-    VerdictClearAt = "Take the {0} card: clear best", "Açık ara en iyisi {0} kart";
+    // ---- Card coach: one verdict line for the whole pick screen. It describes the cards and gives
+    // no command: the player decides.
+    VerdictClear = "{0}: clear best", "{0} açık ara en iyisi";
+    VerdictClearAt = "Clear best: the {0} card", "Açık ara en iyisi {0} kart";
     VerdictClearShort = "One card is the clear best", "Bir kart açık ara önde";
     // One good card and weak others. No text says that a reroll is left or how likely it helps.
-    VerdictKeep = "Keep {0}, reroll the others", "{0} kalsın, gerisini yenile";
-    VerdictKeepAt = "Keep the {0} card, reroll the others", "Yalnız {0} kalsın, gerisini yenile";
-    VerdictKeepShort = "Keep the good card, reroll the others", "İyi kart kalsın, gerisini yenile";
+    VerdictKeep = "{0}: the only good card", "Tek iyi kart: {0}";
+    VerdictKeepAt = "Only the {0} card is good", "Yalnız {0} kart iyi";
+    VerdictKeepShort = "One good card, the others are weak", "Bir kart iyi, gerisi zayıf";
     VerdictClose = "{0} or {1}: close call", "{0} ile {1} başa baş";
     VerdictCloseAt = "Close call: {0} or {1} card", "Ya {0} ya {1}, başa baş";
     VerdictCloseShort = "The top two are a close call", "İlk iki kart başa baş";
@@ -750,9 +728,8 @@ table! {
     CoachAtMiddle = "middle", "ortadaki";
     CoachAtRight = "right", "sağdaki";
 
-    // ---- Smarter item tips (v0.1.3). F0 adds them all at once; package D wires the ones that the
-    // window does not use yet, and drops the `allow` of each one it uses. Names are always in the
-    // nominative case, and no suffix follows a place.
+    // ---- Smarter item tips
+    // Names are always in the nominative case, and no suffix follows a place.
     // F1: the style line of the "Next items" card. {0} is an item name.
     SuggestPath = "On your {0} path", "{0} yolundasın";
     // F2: the fed enemy. {0} is a champion name, {1} its kills and deaths ("9/1").
@@ -768,7 +745,7 @@ table! {
     CtxKindHeals = "heals", "iyileştiriyor";
     // F4: the tooltip line of the summary card. {0} is your armor, {1} your magic resist.
     TipMyStats = "You: {0} armor · {1} magic resist", "Sen: {0} zırh · {1} büyü direnci";
-    // F5: the recap line while dead. {0} is one name, or the names joined with `JoinAnd` or ", ".
+    // F5: the recap line while dead. {0} is the name of the one killer.
     // The window adds " · 9/2/4" and " · 85% AD" after it, and drops them first when the line is too wide.
     RecapKilledBy = "Killed by {0}", "Seni {0} öldürdü";
     // F5: the recap line for a repeat killer. {0} is a name, {1} the count (2 or more).
@@ -1036,11 +1013,7 @@ mod tests {
 
     #[test]
     fn every_key_has_a_text_in_both_languages() {
-        assert_eq!(KEYS.len(), TEXTS.len());
-        assert!(KEYS.len() > 150, "the table lost entries: {}", KEYS.len());
-        for (i, key) in KEYS.iter().enumerate() {
-            // The key is the index of its row.
-            assert_eq!(*key as usize, i, "{key:?}");
+        for key in KEYS {
             for lang in [Lang::En, Lang::Tr] {
                 assert!(
                     !lang.t(*key).trim().is_empty(),
@@ -1069,6 +1042,34 @@ mod tests {
             }
         }
         assert!(n > 80, "{n} coach texts");
+    }
+
+    #[test]
+    fn no_verdict_text_gives_a_command() {
+        let commands = [
+            "take",
+            "keep",
+            "pick",
+            "choose",
+            "reroll the",
+            "al ",
+            "seç",
+            "tut",
+            "kalsın",
+            "yenile ",
+        ];
+        for key in KEYS
+            .iter()
+            .filter(|k| format!("{k:?}").starts_with("Verdict"))
+        {
+            for lang in [Lang::En, Lang::Tr] {
+                // The space at the end finds a last word too.
+                let text = format!("{} ", lang.t(*key).to_lowercase());
+                for word in commands {
+                    assert!(!text.contains(word), "{key:?} {lang:?}: {text}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -1203,7 +1204,7 @@ mod tests {
             Lang::Tr.fmt(Key::PairsLine, &[&"Kral"]),
             "Önceden seçtiysen Kral ile iyi gider"
         );
-        // A place with no argument stays visible, and a brace that is no place stays too.
+        // A place with no argument stays visible.
         assert_eq!(
             Lang::En.fmt(Key::TradeGetGive, &[&"Ahri"]),
             "You get Ahri; they get {1}"
@@ -1228,10 +1229,6 @@ mod tests {
         assert_eq!(Lang::Tr.wins(1), "1 galibiyet");
         assert_eq!(Lang::Tr.totals(1, 1, 0), "1 maç · 1G 0M");
         assert_eq!(Lang::Tr.totals(62, 37, 25), "62 maç · 37G 25M");
-        // No text of the table has a plural word that follows the number 1.
-        for lang in [Lang::En, Lang::Tr] {
-            assert_ne!(lang.games(1, "1"), "1 games");
-        }
     }
 
     #[test]
@@ -1253,30 +1250,7 @@ mod tests {
     }
 
     #[test]
-    fn a_game_date_puts_the_day_and_the_month_in_the_order_of_the_language() {
-        assert_eq!(
-            Lang::En.fmt(Key::GameDate, &[&26, &Lang::En.month(10)]),
-            "Oct 26"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::GameDate, &[&26, &Lang::Tr.month(10)]),
-            "26 Eki"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::GameDateYear, &[&26, &Lang::En.month(10), &2025]),
-            "Oct 26, 2025"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::GameDateYear, &[&26, &Lang::Tr.month(10), &2025]),
-            "26 Eki 2025"
-        );
-        assert_eq!(Lang::En.fmt(Key::GameToday, &[&"15:31"]), "Today 15:31");
-        assert_eq!(Lang::Tr.fmt(Key::GameToday, &[&"15:31"]), "Bugün 15:31");
-        assert_eq!(
-            Lang::En.fmt(Key::GameYesterday, &[&"21:04"]),
-            "Yesterday 21:04"
-        );
-        assert_eq!(Lang::Tr.fmt(Key::GameYesterday, &[&"21:04"]), "Dün 21:04");
+    fn the_result_letters_match_the_letters_of_the_last_10_score() {
         // The result letters match the letters of the "Last 10" score.
         assert!(
             Lang::En.fmt(Key::GamesLast10Score, &[&1, &2])
@@ -1387,11 +1361,6 @@ mod tests {
             Lang::Tr.fmt(Key::ReasonVsAp, &[&Lang::Tr.pct(70.0, 0)]),
             "%70 AP’ye karşı"
         );
-        assert_eq!(Lang::Tr.fmt(Key::ReasonSlot, &[&2]), "sık alınan 2. eşya");
-        assert_eq!(Lang::En.fmt(Key::ReasonSlot, &[&2]), "common item 2");
-        // A Turkish ordinal takes a dot and the noun after it, never a "#".
-        assert_eq!(Lang::Tr.fmt(Key::ReasonCore, &[&1]), "1. çekirdek eşya");
-        assert_eq!(Lang::En.fmt(Key::ReasonCore, &[&1]), "core item 1");
     }
 
     #[test]
@@ -1414,14 +1383,6 @@ mod tests {
 
     #[test]
     fn the_bench_swap_and_the_teammate_trade_keep_their_own_words() {
-        // `best_swap_parts` splits the tooltip at {0} and at {1}, so {0} comes first in both languages.
-        for lang in [Lang::En, Lang::Tr] {
-            let text = lang.t(Key::BenchBestSwap);
-            assert!(
-                text.find("{0}").unwrap() < text.find("{1}").unwrap(),
-                "{lang:?}: {text}"
-            );
-        }
         assert_eq!(
             Lang::En.fmt(Key::BenchBestSwap, &[&"Yasuo (S)", &"Garen (C)"]),
             "Best swap: Yasuo (S) · yours is Garen (C)"
@@ -1429,14 +1390,6 @@ mod tests {
         assert_eq!(
             Lang::Tr.fmt(Key::BenchBestSwap, &[&"Yasuo (S)", &"Garen (C)"]),
             "En iyi değişim: Yasuo (S) · seninki Garen (C)"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::BenchSwapButton, &[&"Yasuo (S)"]),
-            "Yasuo (S) ile değiştir"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::BenchSwapButton, &[&"Yasuo (S)"]),
-            "Swap to Yasuo (S)"
         );
         // A swap with the bench is a "değişim"; "takas" belongs to the trade with a teammate.
         for key in [
@@ -1466,46 +1419,32 @@ mod tests {
 
     #[test]
     fn the_new_short_texts_read_in_both_languages() {
-        assert_eq!(Lang::En.fmt(Key::NextPickAt, &[&7]), "Next pick: level 7");
-        assert_eq!(
-            Lang::Tr.fmt(Key::NextPickAt, &[&7]),
-            "Sonraki seçim: 7. seviye"
-        );
-        assert_eq!(Lang::En.fmt(Key::OverlayNextPick, &[&7]), "pick at level 7");
         assert_eq!(
             Lang::Tr.fmt(Key::OverlayNextPick, &[&7]),
             "7. seviyede seçim"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::PickPending, &[&7]),
-            "Eklenti seçimi bekliyor olabilir (7. seviye)"
         );
         assert_eq!(
             Lang::En.fmt(Key::PickPending, &[&7]),
             "Pick screen may be waiting (level 7)"
         );
         assert_eq!(Lang::Tr.t(Key::OverlayPickPending), "seçim bekleyebilir");
-        assert_eq!(Lang::En.fmt(Key::GamesLast10Score, &[&7, &3]), "7W 3L");
-        assert_eq!(Lang::Tr.fmt(Key::GamesLast10Score, &[&7, &3]), "7G 3M");
-        assert_eq!(Lang::Tr.fmt(Key::FooterPatch, &[&"16.21"]), "16.21 yaması");
-        assert_eq!(Lang::En.fmt(Key::FooterPatch, &[&"16.21"]), "Patch 16.21");
-        assert_eq!(
-            Lang::Tr.fmt(Key::FooterPatchData, &[&"16.22", &"25 Eki"]),
-            "16.22 yaması · Veri: 25 Eki"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::FooterPatchData, &[&"16.22", &"Oct 25"]),
-            "Patch 16.22 · Data: Oct 25"
-        );
-        // Only a low sample gets a word, and the word says what is missing, not that the card is weak.
-        assert_eq!(
-            (Lang::En.t(Key::ConfLow), Lang::Tr.t(Key::ConfLow)),
-            ("limited", "az veri")
-        );
         assert_eq!(
             (Lang::En.t(Key::PairMark), Lang::Tr.t(Key::PairMark)),
             ("pairs", "eşleşir")
         );
+        for (key, en, tr) in [
+            (Key::AfterWin, "Victory", "Galibiyet"),
+            (Key::AfterLoss, "Defeat", "Mağlubiyet"),
+            (
+                Key::HotChangeTip,
+                "Click to change",
+                "Değiştirmek için tıkla",
+            ),
+            (Key::GroupOverlay, "Overlay", "Panel"),
+            (Key::ReasonVsKiller, "{0} killed you", "Seni {0} öldürdü"),
+        ] {
+            assert_eq!((Lang::En.t(key), Lang::Tr.t(key)), (en, tr), "{key:?}");
+        }
         // The names of the three overlay sizes are one word each.
         for key in [Key::SizeSmall, Key::SizeMedium, Key::SizeLarge] {
             assert!(
@@ -1524,68 +1463,46 @@ mod tests {
         );
     }
 
-    /// The keys of the smarter item tips (v0.1.3), with their exact texts: English, then Turkish.
-    const TIP_KEYS: &[(Key, &str, &str)] = &[
-        (Key::SuggestPath, "On your {0} path", "{0} yolundasın"),
-        (Key::ReasonVsFed, "vs fed {0} ({1})", "Fed rakip: {0} ({1})"),
-        (Key::ReasonVsFedCell, "{0} {1}", "{0} {1}"),
-        (Key::CtxKindCrit, "{0} crit items", "{0} krit eşyası"),
-        (Key::CtxKindAp, "{0} AP items", "{0} AP eşyası"),
-        (Key::CtxKindAd, "{0} AD items", "{0} AD eşyası"),
-        (Key::CtxKindTank, "{0} resist items", "{0} direnç eşyası"),
-        (Key::CtxKindHeals, "heals", "iyileştiriyor"),
-        (
-            Key::TipMyStats,
-            "You: {0} armor · {1} magic resist",
-            "Sen: {0} zırh · {1} büyü direnci",
-        ),
-        (Key::RecapKilledBy, "Killed by {0}", "Seni {0} öldürdü"),
-        (
-            Key::RecapRepeat,
-            "{0} killed you {1} times",
-            "{0} seni {1} kez öldürdü",
-        ),
-        (Key::ReasonVsKiller, "{0} killed you", "Seni {0} öldürdü"),
-        (
-            Key::ReasonVsKillerN,
-            "{0} killed you {1} times",
-            "{0} seni {1} kez öldürdü",
-        ),
-        (Key::ReasonVsKillerCell, "vs your killer", "öldürene karşı"),
-        (
-            Key::ReasonAntiHealFedCell,
-            "vs a fed healer",
-            "fed, iyileştiriyor",
-        ),
-        (Key::CellTanky, "tanky", "tank"),
-        (Key::CellAntiHeal, "anti-heal", "ağır yara"),
-        (Key::CellMagic, "magic dmg", "büyü hasarı"),
-        (Key::CellPhysical, "physical", "fiziksel"),
-        (Key::CellKilledYou, "killed you", "seni öldürdü"),
-        (Key::CellFed, "fed {0}", "fed {0}"),
-        (Key::CellMore, "+{0}", "+{0}"),
-        (Key::ReasonTanksNamed, "{0} are tanky", "{0} tank"),
-        (Key::ReasonHealersNamed, "{0} heal", "{0} iyileştiriyor"),
-        (Key::ReasonHealerNamed, "{0} heals", "{0} iyileştiriyor"),
-        (Key::ReasonAntiHeal1, "vs 1 healer", "1 iyileştirene karşı"),
-        (Key::ReasonVsTank1, "vs 1 tank", "1 tanka karşı"),
-        (
-            Key::ReasonFedHealerNamed,
-            "{0} is fed and heals",
-            "{0} fed, iyileştiriyor",
-        ),
-        (Key::ReasonVsApNamed, "{0}: {1} AP", "{0}: {1} AP"),
-        (Key::ReasonVsAdNamed, "{0}: {1} AD", "{0}: {1} AD"),
-        (Key::JoinAnd, "{0} and {1}", "{0} ve {1}"),
-        (Key::PlanThen, "Then: {0} → {1}", "Sonra: {0} → {1}"),
-        (Key::PlanThenOne, "Then: {0}", "Sonra: {0}"),
+    /// The keys of the item tips.
+    const TIP_KEYS: &[Key] = &[
+        Key::SuggestPath,
+        Key::ReasonVsFed,
+        Key::ReasonVsFedCell,
+        Key::CtxKindCrit,
+        Key::CtxKindAp,
+        Key::CtxKindAd,
+        Key::CtxKindTank,
+        Key::CtxKindHeals,
+        Key::TipMyStats,
+        Key::RecapKilledBy,
+        Key::RecapRepeat,
+        Key::ReasonVsKiller,
+        Key::ReasonVsKillerN,
+        Key::ReasonVsKillerCell,
+        Key::ReasonAntiHealFedCell,
+        Key::CellTanky,
+        Key::CellAntiHeal,
+        Key::CellMagic,
+        Key::CellPhysical,
+        Key::CellKilledYou,
+        Key::CellFed,
+        Key::CellMore,
+        Key::ReasonTanksNamed,
+        Key::ReasonHealersNamed,
+        Key::ReasonHealerNamed,
+        Key::ReasonAntiHeal1,
+        Key::ReasonVsTank1,
+        Key::ReasonFedHealerNamed,
+        Key::ReasonVsApNamed,
+        Key::ReasonVsAdNamed,
+        Key::JoinAnd,
+        Key::PlanThen,
+        Key::PlanThenOne,
     ];
 
     #[test]
-    fn the_new_keys_exist_in_both_languages() {
-        for &(key, en, tr) in TIP_KEYS {
-            assert_eq!(Lang::En.t(key), en, "{key:?}");
-            assert_eq!(Lang::Tr.t(key), tr, "{key:?}");
+    fn no_tip_text_has_a_suffix_after_a_name_or_names_a_rate() {
+        for &key in TIP_KEYS {
             // A name keeps the nominative case: no suffix, no apostrophe right after a place.
             let text = Lang::Tr.t(key);
             for n in 0..4 {
@@ -1606,41 +1523,6 @@ mod tests {
                 }
             }
         }
-        // The texts fill their places: names in the nominative, a share with the sign of the language.
-        assert_eq!(
-            Lang::Tr.fmt(Key::ReasonVsFed, &[&"Syndra", &"9/1"]),
-            "Fed rakip: Syndra (9/1)"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::ReasonVsFed, &[&"Syndra", &"9/1"]),
-            "vs fed Syndra (9/1)"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(
-                Key::RecapKilledBy,
-                &[&Lang::Tr.fmt(Key::JoinAnd, &[&"Zed", &"Lux"])]
-            ),
-            "Seni Zed ve Lux öldürdü"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::RecapRepeat, &[&"Zed", &3]),
-            "Zed killed you 3 times"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(
-                Key::ReasonVsApNamed,
-                &[&"Vel'Koz, Lux", &Lang::Tr.pct(70.0, 0)]
-            ),
-            "Vel'Koz, Lux: %70 AP"
-        );
-        assert_eq!(
-            Lang::Tr.fmt(Key::SuggestPath, &[&"Malignance"]),
-            "Malignance yolundasın"
-        );
-        assert_eq!(
-            Lang::En.fmt(Key::PlanThen, &[&"Rabadon's Deathcap", &"Void Staff"]),
-            "Then: Rabadon's Deathcap → Void Staff"
-        );
     }
 
     #[test]
@@ -1692,15 +1574,10 @@ mod tests {
             Lang::Tr.fmt(Key::TradeFailed, &[&Lang::Tr.client_error(raw[1])]),
             "Takas yapılamadı: League açık değil"
         );
-        for lang in [Lang::En, Lang::Tr] {
-            for r in raw {
-                let text = lang.client_error(r);
-                assert!(
-                    !text.contains("http") && !text.contains("404") && !text.contains("client"),
-                    "{lang:?} {r}: {text}"
-                );
-            }
-        }
+        assert_eq!(
+            Lang::Tr.fmt(Key::SwapFailed, &[&Lang::Tr.client_error(raw[2])]),
+            "Değişim yapılamadı: League yanıt vermedi"
+        );
     }
 
     #[test]

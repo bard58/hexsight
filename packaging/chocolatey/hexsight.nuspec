@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- DRAFT. Do not submit before the first release exists. -->
 <package xmlns="http://schemas.microsoft.com/packaging/2015/06/nuspec.xsd">
   <metadata>
     <id>hexsight</id>
@@ -16,9 +15,9 @@
     <iconUrl>https://raw.githubusercontent.com/bard58/hexsight/main/assets/icon-256.png</iconUrl>
     <copyright>Copyright (c) 2026 bard58</copyright>
     <tags>hexsight aram augments overlay ocr helper rust game-tools</tags>
-    <summary>A free helper for ARAM Mayhem. Shows the tier and the sample size of each offered augment.</summary>
+    <summary>A free helper for ARAM Mayhem. Shows a letter and a reason for each offered augment.</summary>
     <description>
-Hexsight reads the three augment cards that you are offered in ARAM Mayhem and shows the games behind each tier and a confidence meter. It also helps in champion select with bench tiers, trades, and item sets.
+Hexsight reads the three augment cards that you are offered in ARAM Mayhem and shows a letter for each one, with a reason in the main window. It also helps in champion select with bench tiers, trades, and item sets.
 
 It does not read game memory, inject code, or send input. Your data stays on your PC. There is no account, no telemetry, and no ads.
 

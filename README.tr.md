@@ -4,9 +4,9 @@
 
 [![CI](https://github.com/bard58/hexsight/actions/workflows/ci.yml/badge.svg)](https://github.com/bard58/hexsight/actions/workflows/ci.yml)
 
-**Üç eklenti kartı. Kademeleri ve kaç maça dayandıkları. Seçim senin.**
+**Üç eklenti kartı. Her birine bir harf ve bir gerekçe. Seçim senin.**
 
-Hexsight, League'de Şamata oynarken kullanabileceğin ücretsiz, açık kaynaklı bir Windows uygulaması. Eklenti seçimi geldiğinde ekrandaki üç kartı Windows OCR ile okur, oyunun üstündeki panelde her biri için kademe harfini, maç sayısını ve üç çubuklu güven göstergesini görürsün. Hangi kartı seçeceğini söylemez. Riot Games onaylı bir uygulama değil (bkz. [Yasal not](#yasal-not)).
+Hexsight, League'de Şamata oynarken kullanabileceğin ücretsiz, açık kaynaklı bir Windows uygulaması. Eklenti seçimi geldiğinde ekrandaki üç kartı Windows OCR ile okur, oyunun üstündeki panelde her birinin harfini (S, A, B ya da C) görürsün. Ana pencere her harfin yanına kısa bir gerekçe, kartların üstüne de üç kartı özetleyen tek bir satır koyar. Harfler kazanma oranından değil, Hexsight'ın kendi kurallarından ve oyundaki şampiyon ve kart metinlerinden gelir. Bunlar birer görüş, seçim senin. Riot Games onaylı bir uygulama değil (bkz. [Yasal not](#yasal-not)).
 
 - **Şampiyon seçiminde:** Yedekteki şampiyonların kademelerini gör, tek tıkla değiştir, takas isteklerini tek tıkla yanıtla.
 - **Maça hazırlanırken:** Sihirdar büyüsü önerilerini gör, eşya setlerin oyun içi mağazada hazır olsun.
@@ -17,7 +17,7 @@ Hexsight, League'de Şamata oynarken kullanabileceğin ücretsiz, açık kaynakl
 **[Windows için Hexsight'ı indir](https://github.com/bard58/hexsight/releases)**
 
 <p align="center">
-  <img src="docs/screenshots/01-overlay-strip-tr.png" alt="Seçim ekranında Hexsight paneli: üç kartın her biri için kademe harfi, dayandığı maç sayısı ve üç çubuklu güven göstergesi. Sağdaki eklentiye ait maç verisi az, bu yüzden kartta “az veri” yazıyor." width="340">
+  <img src="docs/screenshots/01-overlay-strip-tr.png" alt="Seçim ekranında Hexsight paneli." width="340">
   &nbsp;&nbsp;
   <img src="docs/screenshots/02-champ-select-tr.png" alt="Şampiyon seçiminde Hexsight: kademeleriyle yedekler, en iyi değişim için bir düğme, önerilen sihirdar büyüleri ve oyun içi mağazaya giden dizilimler." width="300">
 </p>
@@ -27,8 +27,8 @@ Hexsight, League'de Şamata oynarken kullanabileceğin ücretsiz, açık kaynakl
 ## Ne yapar?
 
 - **Eklenti seçimini okur.** Her seçimde (3. seviye, sonra 7, 11 ve 15) üç kartı ekrandan okur. Bunun için Windows'un kendi OCR'ını, yani görüntüdeki yazıyı tanıyan özelliğini kullanır. F9 kartları hemen okutur.
-- **Kademenin neye dayandığını gösterir.** Her kart için kademe harfini, maç sayısını ve üç çubuklu bir güven göstergesini görürsün. Oyunun üstündeki panelde her kartın kademe harfi ve maç sayısı durur. Ana pencere aynı bilgiyi eklentinin adı ve simgesiyle verir. Bir eklentiye ait maç verisi azsa kartta "az veri" yazar.
-- **Kartları işaretler.** Geliştiricinin kararıyla üç işaret varsayılan olarak açık: S harfli kartlara yeşil çerçeve ve "en üst" yazısı, kartın altına "Önceden seçtiysen X ile iyi gider" satırı, bir de dizilimindeki bir eşyaya bağlı eklentiye "uyar" işareti. Hiçbiri sayı göstermez. Riot'un onaylamadığı kullanım örnekleri arasında oyuncunun kararını dikte eden uygulamalar da var, bu yüzden her işaretin Ayarlar > Kart işaretleri altında kendi anahtarı bulunuyor. İstemediğin işareti oradan kapatabilirsin. Beta olarak gelen "Kartlara kademe rozeti ekle" ayarı da oyundaki her kartın üstüne rozet koyar, bu ayar da varsayılan olarak açık.
+- **Üç kartı değerlendirir.** Her kart, oynadığın şampiyona göre bir harf alır: S, A, B ya da C. Harfin temeli oyundaki metinlerden çıkarılmış bir tablo. Eşyaların, kaçıncı seçimde olduğun, takımın ve rakipler bu harfi değiştirebilir. Ana pencerede harfin yanında eklentinin adını ve "Ultine uyar" gibi kısa bir gerekçe görürsün. Kartların üstündeki satır ekranı özetler, örneğin "X ile Y başa baş" ya da "Hepsi zayıf, yenilemeye değer". Bu satır da S harfi de ancak üç kart birden okununca çıkar. Oyunun üstündeki panel ve rozetler yalnızca harfleri gösterir. Seçim ekranında eklentilerin kazanma oranını görmezsin. Gördüğün tek sayı kendi geçmişinden gelir: o eklentiyi daha önce kaç kez aldığın ve kaçında kazandığın.
+- **Kartları işaretler.** Geliştiricinin kararıyla üç işaret varsayılan olarak açık: S harfli kartlara yeşil çerçeve ve "en üst" yazısı, kartın altına "Önceden seçtiysen X ile iyi gider" satırı, bir de dizilimindeki bir eşyaya bağlı eklentiye "uyar" işareti. Hiçbiri sayı göstermez. Riot'un onaylamadığı kullanım örnekleri arasında oyuncunun kararını dikte eden uygulamalar da var, bu yüzden her işaretin Ayarlar > Kart işaretleri altında kendi anahtarı bulunuyor. Kartları özetleyen satır da varsayılan olarak açık ve onun da orada bir anahtarı var. İstemediğini oradan kapatabilirsin. "Kartlarda kademe rozeti (beta)" ayarı da oyundaki her kartın üstüne harfini gösteren bir rozet koyar, bu ayar da varsayılan olarak açık.
 - **Şampiyon seçiminde yardım eder.** Henüz şampiyonun yokken League'in sana sunduğu şampiyonları kademeleri ve maç sayılarıyla gösterir. Sonra şampiyonunu ve yedekleri gösterir. Her yedek simgesinin köşesinde kademe rozeti durur, en iyi değişim de işaretlenir. Tek tıkla şampiyonunu yedekteki bir şampiyonla değiştirirsin. Bir takım arkadaşı şampiyonunla takas yapmak isterse isteği görürsün, tek tıkla kabul eder ya da reddedersin. Çoğu oyuncunun aldığı sihirdar büyülerini de önerir, seçimi League'de kendin yaparsın. Değiştirmek, kabul etmek veya reddetmek için senin tıklaman gerekir.
 - **Eşya seti oluşturur.** Şampiyon seçiminde her dizilim için oyun içi mağazaya ayrı bir eşya seti ekler. Setlerin adı "Hexsight - Galio Tank" gibi olur. Ayarlar'dan kapatabilirsin.
 - **Sonraki eşyaları önerir.** Şamata maçında ana pencere şampiyonun için sıradaki eşyaları listeler. Liste değişince ya da sen ölüyken panel bunları kısa bir kartta gösterir. Öneriler dizilim verisinden ve Hexsight'ın basit kurallarından gelir, kazanma oranından gelmez. Öneriler hangi dizilim yolunda olduğunu takip eder ve sıradaki adımları da gösterir. Bir önerinin hangi rakiplere karşı olduğunu adlarıyla söyler ("Amumu ve Nautilus tank"). Ölünce seni kimin öldürdüğünü de yazar, ama yalnızca bunu tek bir rakibe bağlayabildiğinde. Önerilerle birlikte karşı takımın kısa bir özeti de görünür: hasar dağılımı, öne geçen rakip ve eşyaları, iyileştirenler. Ana pencerede tanklar da görünür. Hexsight eşya satın almaz. Önerileri ve özeti Ayarlar'dan ayrı ayrı kapatabilirsin.
@@ -52,10 +52,10 @@ Hexsight, oyun sırasında yardım eden araçlara yönelik kurallara uyacak şek
 
 - **Oyun belleğini okumaz, değiştirmez.** Oyuna DLL sokmaz, oyun işlemine doğrudan erişmez.
 - **Senin yerine tuşa basmaz, tıklamaz.** Yalnızca ekranı ve yerel verileri okur. Her seçimi sen yaparsın.
-- **"Bunu seç" demez.** Yalnızca veriyi gösterir, karar senin.
-- **Eklenti kazanma oranı göstermez.** Bunun için bir ayar da gizli bir mod da yok. Riot'un geliştirici politikası, eklenti kazanma oranlarını uygulamalar ve paneller için onaylanmayan kullanımlar arasında sayıyor ([Riot geliştirici belgeleri](https://developer.riotgames.com/docs/lol), 2026-10-24'te okundu). Hexsight kademeyi, maç sayısını ve güven göstergesini gösterir. Uygulamadaki tek kazanma oranı senin kendi oranın, Maçlarım sayfasında.
+- **Senin yerine seçmez.** Harfler, gerekçeler ve kartların üstündeki satır, Hexsight'ın kurallarından çıkan tavsiyelerdir ve yanılabilir. Hexsight hiçbir karta tıklamaz, kararı sen verirsin.
+- **Eklenti kazanma oranı göstermez.** Bunun için bir ayar da gizli bir mod da yok. Riot'un geliştirici politikası, eklenti kazanma oranlarını uygulamalar ve paneller için onaylanmayan kullanımlar arasında sayıyor ([Riot geliştirici belgeleri](https://developer.riotgames.com/docs/lol), 2026-10-24'te okundu). Seçim ekranında gördüğün harfler ve gerekçeler Hexsight'ın kendi kurallarından gelir. Uygulamadaki tek kazanma oranı senin kendi oranın, Maçlarım sayfasında.
 - **Verin bilgisayarında kalır.** `history.json` bilgisayarından çıkmaz. Hesap yok, telemetri yok, çökme raporu yok.
-- **Yalnızca herkese açık verileri ister.** Bunlar istatistikler, isimler ve görseller, bir de en fazla günde bir kez GitHub'dan son sürümün numarası. Ayarlar'daki bir anahtar sürüm kontrolünü kapatır. İsteklerde hesap bilgisi yoktur. Sunucuların, dosyaların ve kayıt defteri girdilerinin tam listesi [PRIVACY.md](PRIVACY.md) dosyasında.
+- **Yalnızca herkese açık verileri ister.** Bunlar istatistikler, isimler ve görseller, bir de günde bir kez GitHub'dan son sürümün numarası (yanıt gelmezse Hexsight biraz sonra yeniden dener). Ayarlar'daki bir anahtar sürüm kontrolünü kapatır. İsteklerde hesap bilgisi yoktur. Sunucuların, dosyaların ve kayıt defteri girdilerinin tam listesi [PRIVACY.md](PRIVACY.md) dosyasında.
 
 Riot, Hexsight'ı incelemedi ve onaylamadı. Üçüncü taraf araçların ban riski taşımadığı garanti edilemez. Kullanım riski sana ait.
 
@@ -67,11 +67,11 @@ Windows'a ve aynı bilgisayarda League of Legends istemcisine ihtiyacın var. He
 2. **League'i çerçevesiz moda al.** League'de Ayarlar, Video, Pencere Modu yolundan Çerçevesiz'i seç. Pencereli mod da olur. Hexsight ekrandaki pikselleri kopyalar, bu yüzden tam ekran bir oyunu okuyamaz. Hexsight tam ekranı görürse "Çerçevesiz yap" düğmesi çıkar. Düğme League'in ayarını yalnızca sen tıklayınca değiştirir, değişiklik bir sonraki maçta geçerli olur.
 3. **Hexsight'ı aç, sonra maça gir.** Exe'ye çift tıkla. Başlık çubuğunda, Hexsight League istemcisini bulamadığı sürece "League kapalı" yazar. İstemciyi bulunca "League açık", lobiye girince "Lobi" olur. Bir ARAM: Şamata maçına gir.
 
-"Windows açılınca arka planda başlat" ayarını açmadan önce (Ayarlar'da ya da Hexsight sorunca) exe'yi kalıcı bir klasöre taşı, örneğin `%LOCALAPPDATA%\Programs\Hexsight`. Ayarı açtığın anda exe hangi yoldaysa Windows onu oradan başlatır. Dosyayı sonradan taşırsan ayarı kapatıp yeniden aç.
+"Windows ile başlat" ayarını açmadan önce (Ayarlar'da ya da Hexsight sorunca) exe'yi kalıcı bir klasöre taşı, örneğin `%LOCALAPPDATA%\Programs\Hexsight`. Ayarı açtığın anda exe hangi yoldaysa Windows onu oradan başlatır. Dosyayı sonradan taşırsan ayarı kapatıp yeniden aç.
 
 Kart okuma Windows'un yazı tanıma özelliğini kullanır. Hexsight kart okumanın çalışmadığını söylerse Ayarlar, Saat ve dil, Dil ve bölge yolundan Windows'a İngilizce (ABD) dilini ekle.
 
-Kaldırmak için "Windows açılınca arka planda başlat" ayarını kapat. League istemcisi açıkken "Dizilimi oyun içi mağazaya gönder" ayarını da kapat, Hexsight eşya setlerini kendisi siler. Sonra Hexsight'tan çık, exe ile `%LOCALAPPDATA%\Hexsight` klasörünü sil.
+Kaldırmak için "Windows ile başlat" ayarını kapat. League istemcisi açıkken "Dizilimi mağazaya gönder" ayarını da kapat, Hexsight eşya setlerini kendisi siler. Sonra Hexsight'tan çık, exe ile `%LOCALAPPDATA%\Hexsight` klasörünü sil.
 
 Kısayollar: **F8** paneli gösterir ya da gizler, **Ctrl+F8** paneli taşıyabilmen için kilidini açar, **F9** kartları hemen okur. Tuşları Ayarlar'dan değiştirebilirsin.
 
@@ -85,16 +85,16 @@ Taşınabilir zip, Hexsight'ın bütün verilerini uygulamanın yanında tutar. 
 
 **Veriler nereye gider?** Ayarların, kayıtlı maçların, önbellek ve kaydettiğin tarama exe'nin yanındaki `Hexsight-data` klasöründe durur. Ayarlar > Hakkında bölümünde "Taşınabilir mod" diye başlayan bir satır görürsün. Hexsight bu klasöre yazamazsa (örneğin `C:\Program Files` altında ya da salt okunur bir bellekte) `%LOCALAPPDATA%\Hexsight` klasörünü kullanır. Hakkında bölümündeki satır da bunu belirtir.
 
-**Klasörün dışında ne kalır?** League klasöründeki eşya setleri. Ayarlar'da "Windows açılınca arka planda başlat"ı açarsan kayıt defterindeki değer de klasörün dışında kalır. Taşınabilir sürüm ilk açılışta bunu sormaz. Kayıt defterindeki değer exe'nin şu anki yerini gösterir, bu yüzden klasörü taşımadan önce ayarı kapat.
+**Klasörün dışında ne kalır?** League klasöründeki eşya setleri. Ayarlar'da "Windows ile başlat"ı açarsan kayıt defterindeki değer de klasörün dışında kalır. Taşınabilir sürüm ilk açılışta bunu sormaz. Kayıt defterindeki değer exe'nin şu anki yerini gösterir, bu yüzden klasörü taşımadan önce ayarı kapat.
 
-**Nasıl kaldırılır?** "Windows açılınca arka planda başlat"ı açtıysan kapat. Hexsight eşya setlerini silsin diye League istemcisi açıkken "Dizilimi oyun içi mağazaya gönder"i de kapat. Sonra Hexsight'ı kapatıp klasörü sil.
+**Nasıl kaldırılır?** "Windows ile başlat"ı açtıysan kapat. Hexsight eşya setlerini silsin diye League istemcisi açıkken "Dizilimi mağazaya gönder"i de kapat. Sonra Hexsight'ı kapatıp klasörü sil.
 
 **Normal moda nasıl dönülür?** `Hexsight.portable` dosyasını sil. Hexsight bundan sonra `%LOCALAPPDATA%\Hexsight` klasörünü kullanır, `Hexsight-data` klasörünü taşımaz. Verilerini korumak istiyorsan Hexsight kapalıyken `Hexsight-data` içindeki dosyaları `%LOCALAPPDATA%\Hexsight` klasörüne kendin kopyala.
 
 ## Sık sorulanlar
 
 **Ban yer miyim?**
-Riot Hexsight'ı incelemedi, kimse sana bunun sözünü veremez. Hexsight bilgisayarındaki ekranı, Live Client Data API'sini ve League Client API'sini okur. Belleği okumaz, koda müdahale etmez, tuş göndermez. Hangi eklentiyi seçeceğini de söylemez. Riot'un kurallarını kendin oku, kararı sen ver.
+Riot Hexsight'ı incelemedi, kimse sana bunun sözünü veremez. Hexsight bilgisayarındaki ekranı, Live Client Data API'sini ve League Client API'sini okur. Belleği okumaz, koda müdahale etmez, tuş göndermez. Her eklenti kartına bir harf verir, bir kart açık ara öndeyse bunu da söyler. Bunlar tavsiye, senin yerine seçim yapmaz. Riot'un kurallarını kendin oku, kararı sen ver.
 
 **Vanguard ile çalışır mı?**
 Hexsight oyun belleğine dokunmaz, bu yüzden Riot'un 2026-10-06 tarihli değişikliği onun yaptığı işi kapsamıyor. Riot, o tarihten itibaren bilinmeyen üçüncü taraf uygulamaların oyun belleğine erişimini engellediğini söylüyor. Riot'un sayfası yalnızca bellek erişimini anıyor, ekran yakalamayı ve OCR'ı anmıyor ([Riot destek](https://support.riotgames.com/en-us/riot/performance/game-memory-access-removed-for-third-party-apps), 2026-10-24'te okundu). Yani Hexsight'ın etkilenmemesi gerekir ama Riot ekran okuma için bunu doğrulamadı.
@@ -109,16 +109,16 @@ Get-FileHash .\hexsight-vX.Y.Z-windows-x64.exe -Algorithm SHA256
 Windows 11'de Akıllı Uygulama Denetimi açıksa imzasız dosya "Yine de çalıştır" seçeneği olmadan engellenebilir ([Microsoft, 2026-10-24'te okundu](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation)). Sürümleri ileride imzalamayı planlıyoruz. Exe'yi kendin de derleyebilirsin ([Kaynaktan derle](#kaynaktan-derle)).
 
 **Antivirüsüm exe'yi işaretliyor.**
-Hexsight kısayol tuşlarını dinler, ekranı yakalar ve "Windows açılınca arka planda başlat" ayarı açıksa kayıt defterine bir Run değeri yazar. Bazı antivirüsler bu özellikler yüzünden uyarı verir. Kaynak kod açık. İndirdiğine güvenmiyorsan kendin derle.
+Hexsight kısayol tuşlarını dinler, ekranı yakalar ve "Windows ile başlat" ayarı açıksa kayıt defterine bir Run değeri yazar. Bazı antivirüsler bu özellikler yüzünden uyarı verir. Kaynak kod açık. İndirdiğine güvenmiyorsan kendin derle.
 
 **Tam ekranda çalışır mı?**
 Hayır. League'i çerçevesiz moda al. Tam ekranda panel bir not gösterir.
 
 **Başka oyun modlarında çalışır mı?**
-Kart okuma yalnızca ARAM: Şamata'da çalışır (kuyruk 2400, Live Client Data API'de mod KIWI). Yedekler kartı bütün ARAM kuyruklarında çalışır.
+Kart okuma yalnızca ARAM: Şamata'da çalışır (örneğin kuyruk 2400, Live Client Data API'de mod KIWI). Yedekler kartı bütün ARAM kuyruklarında çalışır.
 
 **Eklenti kazanma oranı gösteriyor mu?**
-Hayır. Riot'un geliştirici politikası bunları onaylanmayan kullanımlar arasında sayıyor. Hexsight eklenti kazanma oranı göstermez, bunun için bir ayar ya da gizli bir mod da yok. Kademeyi, maç sayısını ve güven göstergesini gösterir.
+Hayır. Riot'un geliştirici politikası bunları onaylanmayan kullanımlar arasında sayıyor. Hexsight eklenti kazanma oranı göstermez, bunun için bir ayar ya da gizli bir mod da yok. Seçim ekranında Hexsight'ın kendi kurallarından gelen bir harf ve kısa bir gerekçe görürsün.
 
 **Gerçekten ücretsiz mi?**
 Evet. Veri kaynakları yalnızca ticari olmayan kullanıma izin veriyor, bu yüzden Hexsight'ta reklam, ücretli sürüm ve bağış düğmesi yok.

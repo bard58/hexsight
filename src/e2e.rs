@@ -73,8 +73,8 @@ pub fn click_due(update_found: bool) -> bool {
     true
 }
 
-/// True when `url` is on exactly this origin: the origin, then a `/` and a path. A user
-/// name, another port or a longer host name does not match.
+/// True when `url` is on exactly this origin: the origin alone, or the origin and then `/`,
+/// `?` or `#`. A user name, another port or a longer host name does not match.
 pub fn url_on_origin(url: &str, origin: &str) -> bool {
     if url.chars().any(|c| c.is_control() || c == ' ' || c == '\\') {
         return false;
@@ -85,7 +85,7 @@ pub fn url_on_origin(url: &str, origin: &str) -> bool {
 
 /// True when `url` is a download of the releases of `repo` on this origin.
 pub fn download_ok(url: &str, origin: &str, repo: &str) -> bool {
-    if !url_on_origin(url, origin) || !update::repo_ready(repo) {
+    if !url_on_origin(url, origin) {
         return false;
     }
     let tail = &url[origin.len()..];
@@ -99,9 +99,7 @@ pub fn log(event: &str) {
     let Ok(path) = std::env::var("HEXSIGHT_E2E_LOG") else {
         return;
     };
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64);
+    let ms = crate::datalog::now_ms();
     if let Ok(mut f) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -186,7 +184,6 @@ mod tests {
         ] {
             assert!(!download_ok(bad, ORIGIN, REPO), "{bad}");
         }
-        assert!(!download_ok(&good, ORIGIN, "OWNER/hexsight"));
         assert!(!url_on_origin("http://127.0.0.1:4001/dl/a", ORIGIN));
         assert!(!url_on_origin("http://127.0.0.1:40000/dl/a", ORIGIN));
         assert!(!url_on_origin(

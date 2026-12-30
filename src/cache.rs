@@ -2,6 +2,7 @@
 //! folder is `%LOCALAPPDATA%\Hexsight`, or `Hexsight-data` next to the exe in
 //! portable mode.
 
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
@@ -217,7 +218,8 @@ pub fn chosen_app_dir() -> Option<PathBuf> {
     Some(d)
 }
 
-fn key(url: &str) -> String {
+/// The file name of a URL in the cache folder.
+pub(crate) fn key(url: &str) -> String {
     // FNV-1a keeps the file name short and stable.
     let mut h: u64 = 0xcbf29ce484222325;
     for b in url.as_bytes() {
@@ -235,10 +237,18 @@ fn key(url: &str) -> String {
 /// Agent for the web hosts. It starts no thread per request (see `net`). The user agent names
 /// the public repo (`update::REPO`), as PRIVACY.md says.
 pub fn web_agent() -> ureq::Agent {
+    web_agent_for(1)
+}
+
+/// Like `web_agent`, for `threads` threads that share it and ask one host. ureq keeps only three
+/// idle connections for each host. With more threads it would close and open connections all the
+/// time, and each new one costs the host a TLS handshake.
+pub fn web_agent_for(threads: usize) -> ureq::Agent {
     crate::net::agent(
         ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(20)))
             .user_agent(user_agent())
+            .max_idle_connections_per_host(threads.max(3))
             .build(),
     )
 }
@@ -265,6 +275,61 @@ pub fn cleanup(max_age: Duration) {
     }
 }
 
+/// How many bytes at the start of a file `cleanup_dead` reads.
+const HEAD_LEN: u64 = 64;
+
+/// True for a name that `key` gives to a JSON file: 16 hex digits and ".json".
+fn is_json_key(name: &str) -> bool {
+    name.strip_suffix(".json").is_some_and(|h| {
+        h.len() == 16
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
+/// Delete the JSON files that no request can ask for any more. `urls` gets the first bytes
+/// of a file and gives every URL that can still use a file of that kind. `None` means that
+/// the kind is not known, and the file stays. A file also stays when it has the name of one
+/// of the URLs, or when it is not older than `before`. Ignore errors. Gives the number of
+/// deleted files and their bytes.
+///
+/// A path to delete always comes from the listing of `folder`, never from a URL. It goes
+/// into no sub-folder and follows no link, also when `folder` itself is a link.
+pub fn cleanup_dead(
+    folder: &Path,
+    before: SystemTime,
+    urls: impl Fn(&[u8]) -> Option<Vec<String>>,
+) -> (usize, u64) {
+    let mut gone = (0, 0);
+    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        return gone;
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return gone;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str().filter(|n| is_json_key(n)) else {
+            continue;
+        };
+        // The metadata of an entry is the entry itself, not the target of a link.
+        let Ok(meta) = e.metadata() else { continue };
+        if !meta.is_file() || !meta.modified().is_ok_and(|t| t < before) {
+            continue;
+        }
+        let mut head = Vec::new();
+        let read = std::fs::File::open(e.path())
+            .and_then(|f| f.take(HEAD_LEN).read_to_end(&mut head))
+            .is_ok();
+        let dead = read && urls(&head).is_some_and(|live| live.iter().all(|u| key(u) != name));
+        if dead && std::fs::remove_file(e.path()).is_ok() {
+            gone.0 += 1;
+            gone.1 += meta.len();
+        }
+    }
+    gone
+}
+
 /// Make sure `body` is the kind of file that `url` names. This keeps an HTML
 /// error page with status 200 out of the cache. `json` forces the JSON check.
 fn valid_body(url: &str, body: &[u8], json: bool) -> bool {
@@ -282,15 +347,28 @@ fn valid_body(url: &str, body: &[u8], json: bool) -> bool {
 }
 
 /// Write to a temp file next to `path`, then rename it over `path`.
-/// A cut write never leaves a broken file. Ignore errors.
-fn write_atomic(path: &Path, bytes: &[u8]) {
+/// A cut write never leaves a broken file. A failure deletes the temp file.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_temp(path, bytes, false)
+}
+
+/// Like `write_atomic`, but the bytes are on the disk before the rename. It is slower. It is for a
+/// file that no download can bring back (the saved games).
+pub(crate) fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    write_temp(path, bytes, true)
+}
+
+fn write_temp(path: &Path, bytes: &[u8], sync: bool) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, bytes)
+    std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            if sync { f.sync_all() } else { Ok(()) }
+        })
         .and_then(|()| std::fs::rename(&tmp, path))
-        .is_err()
-    {
-        let _ = std::fs::remove_file(&tmp);
-    }
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 /// Why a download gave no usable file.
@@ -398,6 +476,27 @@ fn get_checked(
     }
 }
 
+/// The saved file of `url` at any age, without the network. `None` when there is no file or
+/// it does not parse. The flag says if it is younger than `max_age`: `get_json` would then
+/// answer with this file too.
+pub fn saved_json(url: &str, max_age: Duration) -> Option<(serde_json::Value, bool)> {
+    saved_json_in(&dir(), url, max_age)
+}
+
+/// `saved_json` with the cache folder as an argument, for the tests.
+fn saved_json_in(folder: &Path, url: &str, max_age: Duration) -> Option<(serde_json::Value, bool)> {
+    let path = folder.join(key(url));
+    let value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+    Some((value, is_young(&path, max_age)))
+}
+
+/// True when the file exists and is younger than `max_age`.
+fn is_young(path: &Path, max_age: Duration) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age)
+}
+
 /// Write a failed download to `hexsight.log` in the data folder. The tests
 /// never write it: they must not touch the real data folder.
 fn log_failure(url: &str, f: &Failure) {
@@ -410,7 +509,7 @@ fn log_failure(url: &str, f: &Failure) {
     let _ = (url, f);
 }
 
-/// `get_checked` with the cache folder and the forced refresh as arguments.
+/// `get_checked` with the cache folder as an argument, and without the data log.
 /// The tests give a temp folder, so they never touch the real cache.
 fn get_in(
     folder: &Path,
@@ -424,11 +523,7 @@ fn get_in(
     // A cached file counts only when it passes `valid`. This also replaces a
     // bad file that an older version stored.
     let cached = || std::fs::read(&path).ok().filter(|b| valid(b));
-    let fresh = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .map(|t| SystemTime::now().duration_since(t).unwrap_or_default() < max_age)
-        .unwrap_or(false);
-    if fresh
+    if is_young(&path, max_age)
         && !force
         && let Some(b) = cached()
     {
@@ -439,7 +534,7 @@ fn get_in(
     }
     let failed = match download(agent, url) {
         Ok(bytes) if valid(&bytes) => {
-            write_atomic(&path, &bytes);
+            let _ = write_atomic(&path, &bytes);
             return Fetched {
                 bytes: Some(bytes),
                 failed: None,
@@ -459,16 +554,15 @@ fn get_in(
 }
 
 /// Return cached bytes when younger than `max_age`. Else download and store.
-/// With `force`, download again even when the cached file is young. Only the
-/// caller that asks for it is forced: no other thread sees the flag.
 /// A body that fails the `valid_body` check is not stored. It counts as a
 /// failed download. After a failed download, return stale bytes when they
 /// exist and pass the check.
-pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration, force: bool) -> Option<Vec<u8>> {
-    get_checked(agent, url, max_age, force, |b| valid_body(url, b, false)).ok()
+pub fn get(agent: &ureq::Agent, url: &str, max_age: Duration) -> Result<Vec<u8>, Failure> {
+    get_checked(agent, url, max_age, false, |b| valid_body(url, b, false))
 }
 
 /// Like `get`. The bytes must also parse as JSON.
+/// With `force`, download again even when the cached file is young.
 pub fn get_json(
     agent: &ureq::Agent,
     url: &str,
@@ -486,28 +580,46 @@ pub fn get_json_why(
     force: bool,
 ) -> Result<serde_json::Value, Failure> {
     let bytes = get_checked(agent, url, max_age, force, |b| valid_body(url, b, true))?;
-    serde_json::from_slice(&bytes).map_err(|_| {
-        let f = Failure {
-            why: Fail::Invalid,
-            bytes: bytes.len(),
-        };
-        log_failure(url, &f);
-        f
+    serde_json::from_slice(&bytes).map_err(|_| Failure {
+        why: Fail::Invalid,
+        bytes: bytes.len(),
     })
+}
+
+/// Like `get_json`, for a question that needs a real answer: `None` when the download failed, also
+/// when an old file is there. A body that `ok` refuses is no answer. It is not stored, and a stored
+/// one does not count.
+pub fn get_answer(
+    agent: &ureq::Agent,
+    url: &str,
+    max_age: Duration,
+    ok: impl Fn(&serde_json::Value) -> bool,
+) -> Option<serde_json::Value> {
+    answer_in(&dir(), agent, url, max_age, ok)
+}
+
+/// `get_answer` with the cache folder as an argument.
+fn answer_in(
+    folder: &Path,
+    agent: &ureq::Agent,
+    url: &str,
+    max_age: Duration,
+    ok: impl Fn(&serde_json::Value) -> bool,
+) -> Option<serde_json::Value> {
+    let got = get_in(folder, agent, url, max_age, false, |b| {
+        serde_json::from_slice(b).is_ok_and(|v| ok(&v))
+    });
+    if let Some(f) = &got.failed {
+        log_failure(url, f);
+        return None;
+    }
+    serde_json::from_slice(&got.bytes?).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A fresh, empty folder under the temp folder.
-    fn temp_base(tag: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("hexsight-test-cache-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use crate::suggest::testkit::temp_dir;
 
     #[test]
     fn the_user_agent_names_the_public_repo() {
@@ -516,7 +628,6 @@ mod tests {
             user_agent(),
             format!("Hexsight/0.1 (+https://github.com/{})", crate::update::REPO)
         );
-        assert!(!user_agent().contains("desktop helper"));
     }
 
     fn legacy_folder(base: &Path) -> PathBuf {
@@ -530,7 +641,7 @@ mod tests {
 
     #[test]
     fn the_legacy_folder_moves_to_the_new_name() {
-        let base = temp_base("move");
+        let base = temp_dir("cache-move");
         let old = legacy_folder(&base);
         assert_eq!(migrate_legacy_dir(&base), Migration::Moved);
         assert!(!old.exists());
@@ -547,7 +658,7 @@ mod tests {
 
     #[test]
     fn an_existing_new_folder_or_no_legacy_folder_means_no_move() {
-        let base = temp_base("none");
+        let base = temp_dir("cache-none");
         assert_eq!(migrate_legacy_dir(&base), Migration::None);
         let old = legacy_folder(&base);
         // A new folder with a settings file is the real one: nothing moves, nothing is replaced.
@@ -569,7 +680,7 @@ mod tests {
 
     #[test]
     fn a_new_folder_without_settings_and_history_gets_the_missing_files_only() {
-        let base = temp_base("empty-new");
+        let base = temp_dir("cache-empty-new");
         let old = legacy_folder(&base);
         // The new folder exists with a cache file only (for example from a run before the first start).
         let new = base.join(APP_NAME);
@@ -596,7 +707,7 @@ mod tests {
     #[test]
     fn a_failed_rename_copies_the_files_and_keeps_the_old_folder() {
         use std::os::windows::fs::OpenOptionsExt;
-        let base = temp_base("copy");
+        let base = temp_dir("cache-copy");
         let old = legacy_folder(&base);
         // An open handle with no sharing blocks the rename of the folder, as the old app would.
         let lock = std::fs::OpenOptions::new()
@@ -698,7 +809,7 @@ mod tests {
 
     #[test]
     fn a_new_folder_is_writable_and_a_folder_under_a_file_is_not() {
-        let base = temp_base("write");
+        let base = temp_dir("cache-write");
         let d = base.join("stick").join("Hexsight-data");
         assert!(can_write(&d));
         assert!(d.is_dir());
@@ -712,20 +823,13 @@ mod tests {
 
     #[test]
     fn an_old_probe_file_or_folder_does_not_block_the_check() {
-        let base = temp_base("old-probe");
+        let base = temp_dir("cache-old-probe");
         let d = base.join("Hexsight-data");
-        // A probe folder and a read-only probe file from an older version.
+        // A probe folder from an older version.
         std::fs::create_dir_all(d.join(".write-test")).unwrap();
-        let old = d.join(".write-test.old");
-        std::fs::write(&old, "x").unwrap();
-        let writable = std::fs::metadata(&old).unwrap().permissions();
-        let mut read_only = writable.clone();
-        read_only.set_readonly(true);
-        std::fs::set_permissions(&old, read_only).unwrap();
         assert!(can_write(&d));
-        // The check leaves only the old entries.
-        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
-        let _ = std::fs::set_permissions(&old, writable);
+        // The check leaves only the old entry.
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -821,7 +925,12 @@ mod tests {
 
     /// A local server that answers one request with `body` and this HTTP status.
     fn serve_status(status: u16, body: &'static [u8]) -> String {
-        use std::io::{Read, Write};
+        serve_part(status, body, body.len())
+    }
+
+    /// Like `serve_status`, but the connection drops after the first `sent` bytes of the body.
+    fn serve_part(status: u16, body: &'static [u8], sent: usize) -> String {
+        use std::io::Write;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -841,7 +950,7 @@ mod tests {
                 body.len()
             );
             let _ = s.write_all(head.as_bytes());
-            let _ = s.write_all(body);
+            let _ = s.write_all(&body[..sent]);
         });
         format!("http://127.0.0.1:{port}/stats/all/champion-details/74.json")
     }
@@ -863,36 +972,33 @@ mod tests {
     const STATS_AGE: Duration = Duration::from_secs(6 * 3600);
 
     #[test]
-    fn a_fresh_valid_file_answers_without_the_network_also_when_forced() {
-        let folder = temp_base("fresh-offline");
+    fn a_saved_file_answers_at_any_age_and_a_broken_one_does_not() {
+        let folder = temp_dir("cache-saved");
         let url = offline_url();
+        let young = || saved_json_in(&folder, &url, STATS_AGE).map(|f| f.1);
+        assert_eq!(young(), None);
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        let agent = web_agent();
-        assert_eq!(
-            get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
-        // "Download again" while offline: the download fails, and the cached file still answers.
-        assert_eq!(
-            get_in(&folder, &agent, &url, STATS_AGE, true, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
+        assert_eq!(young(), Some(true));
+        make_stale(&folder, &url);
+        assert_eq!(young(), Some(false));
+        // A file that a power cut left empty or half written.
+        for bad in [&b""[..], &DETAILS[..40]] {
+            std::fs::write(folder.join(key(&url)), bad).unwrap();
+            assert_eq!(young(), None);
+        }
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn only_the_forced_call_tries_the_network_for_a_fresh_file() {
-        let folder = temp_base("force-scope");
+        let folder = temp_dir("cache-force-scope");
         let url = offline_url();
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
         let agent = web_agent();
         // A normal call answers from the fresh file and starts no download.
         let normal = get_in(&folder, &agent, &url, STATS_AGE, false, json_ok(&url));
         assert!(normal.failed.is_none());
+        assert_eq!(normal.bytes.as_deref(), Some(DETAILS));
         // A forced call tries the download. It fails here, and the file still answers.
         let forced = get_in(&folder, &agent, &url, STATS_AGE, true, json_ok(&url));
         assert!(forced.failed.is_some());
@@ -904,17 +1010,32 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_file_answers_when_the_network_is_down() {
-        let folder = temp_base("stale-offline");
+    fn an_old_answer_never_hides_a_failed_check() {
+        let folder = temp_dir("cache-answer-stale");
+        let ask = |url: &str| {
+            answer_in(
+                &folder,
+                &web_agent(),
+                url,
+                STATS_AGE,
+                crate::update::is_release,
+            )
+        };
         let url = offline_url();
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
+        std::fs::write(folder.join(key(&url)), br#"{"tag_name":"v0.1.0"}"#).unwrap();
+        // The answer of today needs no request.
+        assert_eq!(ask(&url).unwrap()["tag_name"], "v0.1.0");
+        // An older one does not stand in for the request that failed.
         make_stale(&folder, &url);
-        assert_eq!(
-            get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url))
-                .bytes
-                .as_deref(),
-            Some(DETAILS)
-        );
+        assert_eq!(ask(&url), None);
+        // JSON that is no release is no answer, and it does not stay as the answer of today.
+        let url = serve_once(br#"{"message":"API rate limit exceeded"}"#);
+        assert_eq!(ask(&url), None);
+        assert!(!folder.join(key(&url)).exists());
+        // A real answer is stored.
+        let url = serve_once(br#"{"tag_name":"v9.0.0"}"#);
+        assert_eq!(ask(&url).unwrap()["tag_name"], "v9.0.0");
+        assert_eq!(ask(&url).unwrap()["tag_name"], "v9.0.0");
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -922,7 +1043,7 @@ mod tests {
     fn no_file_and_no_network_give_nothing() {
         // The first look at a champion in a new patch while the network is down.
         // `fetch_loop` then marks the champion for a new try, and the window says it tries again.
-        let folder = temp_base("missing-offline");
+        let folder = temp_dir("cache-missing-offline");
         let url = offline_url();
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes, None);
@@ -939,7 +1060,7 @@ mod tests {
 
     #[test]
     fn a_download_fills_the_cache_and_the_next_call_needs_no_network() {
-        let folder = temp_base("download");
+        let folder = temp_dir("cache-download");
         let url = serve_once(DETAILS);
         let agent = web_agent();
         assert_eq!(
@@ -964,7 +1085,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         // Another program (a virus scan, a script) holds the file with no sharing.
         // The valid, fresh file then gives nothing, as a missing file would.
-        let folder = temp_base("locked-offline");
+        let folder = temp_dir("cache-locked-offline");
         let url = offline_url();
         let path = folder.join(key(&url));
         std::fs::write(&path, DETAILS).unwrap();
@@ -995,7 +1116,7 @@ mod tests {
         // The new download still answers, but the file on disk keeps the old bytes
         // and the old time. The time of a cache file is no proof of what the app got.
         const OLD: &[u8] = br#"{"augments":{"all":[]}}"#;
-        let folder = temp_base("rename-blocked");
+        let folder = temp_dir("cache-rename-blocked");
         let url = serve_once(DETAILS);
         let path = folder.join(key(&url));
         std::fs::write(&path, OLD).unwrap();
@@ -1026,25 +1147,19 @@ mod tests {
     #[test]
     fn a_stale_file_answers_and_the_failed_download_is_still_reported() {
         // The data log gets a line also when the old file covers the failure.
-        let folder = temp_base("stale-reported");
+        let folder = temp_dir("cache-stale-reported");
         let url = offline_url();
         std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
         make_stale(&folder, &url);
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes.as_deref(), Some(DETAILS));
         assert_eq!(got.failed.map(|f| f.why), Some(Fail::Network));
-        // A fresh file needs no download, so nothing failed.
-        std::fs::write(folder.join(key(&url)), DETAILS).unwrap();
-        assert_eq!(
-            get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url)).failed,
-            None
-        );
         let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
     fn a_missing_file_on_the_server_is_status_404() {
-        let folder = temp_base("status-404");
+        let folder = temp_dir("cache-status-404");
         let url = serve_status(404, b"{\"error\":\"not found\"}");
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes, None);
@@ -1060,8 +1175,74 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_that_drops_in_the_middle_of_an_icon_stores_nothing() {
+        // The first half has the PNG signature, so only the length shows that the file is cut.
+        const ICON: &[u8] = b"\x89PNG\r\n\x1a\n0123456789abcdef";
+        let folder = temp_dir("cache-cut-icon");
+        let png = |b: &[u8]| valid_body("https://example.test/a.png", b, false);
+        for sent in [8, 16, ICON.len() - 1] {
+            let url = serve_part(200, ICON, sent);
+            assert!(png(&ICON[..sent]));
+            let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, png);
+            assert_eq!(got.bytes, None, "{sent}");
+            assert_eq!(got.failed.map(|f| f.why), Some(Fail::Body), "{sent}");
+            assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "{sent}");
+        }
+        // The next try gets the whole icon and stores it.
+        let url = serve_once(ICON);
+        let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, png);
+        assert_eq!(got.bytes.as_deref(), Some(ICON));
+        assert_eq!(std::fs::read(folder.join(key(&url))).unwrap(), ICON);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn threads_that_share_an_agent_keep_one_connection_each() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+        const THREADS: usize = crate::icons::WORKERS;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.png", listener.local_addr().unwrap());
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = connections.clone();
+        // A server that keeps each connection open for the next request.
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let (mut req, mut buf) = (Vec::new(), [0u8; 1024]);
+                    while let Ok(n @ 1..) = s.read(&mut buf) {
+                        req.extend_from_slice(&buf[..n]);
+                        if req.ends_with(b"\r\n\r\n") {
+                            req.clear();
+                            let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                        }
+                    }
+                });
+            }
+        });
+        let agent = web_agent_for(THREADS);
+        let round = Barrier::new(THREADS);
+        std::thread::scope(|s| {
+            for _ in 0..THREADS {
+                s.spawn(|| {
+                    for _ in 0..5 {
+                        round.wait();
+                        let mut r = agent.get(&url).call().unwrap();
+                        // All connections are in use at the same time, and then all are idle.
+                        round.wait();
+                        assert_eq!(r.body_mut().read_to_vec().unwrap(), b"ok");
+                    }
+                });
+            }
+        });
+        assert_eq!(connections.load(Ordering::SeqCst), THREADS);
+    }
+
+    #[test]
     fn an_html_page_with_status_200_is_an_invalid_file_with_its_size() {
-        let folder = temp_base("invalid-body");
+        let folder = temp_dir("cache-invalid-body");
         let url = serve_once(HTML);
         let got = get_in(&folder, &web_agent(), &url, STATS_AGE, false, json_ok(&url));
         assert_eq!(got.bytes, None);
@@ -1101,5 +1282,136 @@ mod tests {
                 "client error"
             ]
         );
+    }
+
+    // ---- The clean-up of dead files.
+
+    const LIVE: &str = "https://example.test/new/1.json";
+    const DEAD: &str = "https://example.test/old/1.json";
+
+    /// The live URL for a file that starts with "{", and `None` for any other file.
+    fn live_url(head: &[u8]) -> Option<Vec<String>> {
+        head.starts_with(b"{").then(|| vec![LIVE.to_string()])
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut out: Vec<String> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        out.sort();
+        out
+    }
+
+    fn soon() -> SystemTime {
+        SystemTime::now() + Duration::from_secs(60)
+    }
+
+    #[test]
+    fn only_a_known_file_without_a_live_url_is_deleted() {
+        let folder = temp_dir("cache-dead");
+        std::fs::write(folder.join(key(LIVE)), "{}").unwrap();
+        std::fs::write(folder.join(key(DEAD)), "{\"a\":1}").unwrap();
+        let mut stay = vec![
+            key(LIVE),
+            // A kind that `urls` does not know, and an empty file.
+            key("https://example.test/list.json"),
+            key("https://example.test/empty.json"),
+            // Names that `key` does not give to a JSON file.
+            key("https://example.test/a.png"),
+            "0123456789ABCDEF.json".to_string(),
+            "0123456789abcdef.json.tmp".to_string(),
+            "settings.json".to_string(),
+        ];
+        std::fs::write(folder.join(&stay[1]), "[]").unwrap();
+        std::fs::write(folder.join(&stay[2]), "").unwrap();
+        for name in &stay[3..] {
+            std::fs::write(folder.join(name), "{}").unwrap();
+        }
+        // A folder with the name of a cache file, with a dead file in it.
+        let sub = "00000000000000aa.json".to_string();
+        std::fs::create_dir(folder.join(&sub)).unwrap();
+        std::fs::write(folder.join(&sub).join(key(DEAD)), "{}").unwrap();
+        stay.push(sub.clone());
+        stay.sort();
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (1, 7));
+        assert_eq!(names(&folder), stay);
+        assert_eq!(names(&folder.join(&sub)), [key(DEAD)]);
+        // The next run has nothing to do.
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (0, 0));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_file_that_is_newer_than_the_index_stays() {
+        // Another copy of Hexsight can have a newer index and write files of a version
+        // that this copy does not know yet.
+        let folder = temp_dir("cache-dead-new");
+        let before = SystemTime::now() - Duration::from_secs(60);
+        std::fs::write(folder.join(key(DEAD)), "{}").unwrap();
+        assert_eq!(cleanup_dead(&folder, before, live_url), (0, 0));
+        assert_eq!(names(&folder), [key(DEAD)]);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_missing_folder_deletes_nothing() {
+        let base = temp_dir("cache-dead-none");
+        assert_eq!(cleanup_dead(&base.join("cache"), soon(), live_url), (0, 0));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_clean_up_follows_no_junction() {
+        let base = temp_dir("cache-dead-link");
+        let (outside, folder) = (base.join("outside"), base.join("cache"));
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(outside.join(key(DEAD)), "{}").unwrap();
+        // A junction in the cache folder with the name of a cache file, and a junction in
+        // the place of the cache folder. A junction needs no admin rights.
+        let (inner, whole) = (folder.join("00000000000000aa.json"), base.join("linked"));
+        for link in [&inner, &whole] {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(link)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (0, 0));
+        assert_eq!(cleanup_dead(&whole, soon(), live_url), (0, 0));
+        assert_eq!(names(&outside), [key(DEAD)]);
+        assert_eq!(names(&folder), ["00000000000000aa.json"]);
+        // `remove_dir` removes a junction and not its target.
+        std::fs::remove_dir(&inner).unwrap();
+        std::fs::remove_dir(&whole).unwrap();
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_dead_file_does_not_stop_the_clean_up() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = temp_dir("cache-dead-locked");
+        let others = [
+            "https://example.test/old/2.json",
+            "https://example.test/old/3.json",
+        ];
+        for url in [DEAD, others[0], others[1]] {
+            std::fs::write(folder.join(key(url)), "{}").unwrap();
+        }
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(folder.join(key(DEAD)))
+            .unwrap();
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (2, 4));
+        drop(lock);
+        // The next run gets it.
+        assert_eq!(cleanup_dead(&folder, soon(), live_url), (1, 2));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

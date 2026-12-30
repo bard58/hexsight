@@ -10,80 +10,70 @@
    "participantId": 1,
    "player": {
     "puuid": "puuid-1",
-    "gameName": "Player1",
-    "tagLine": "SYN"
+    "gameName": "Player1"
    }
   },
   {
    "participantId": 2,
    "player": {
     "puuid": "puuid-me",
-    "gameName": "Player2",
-    "tagLine": "SYN"
+    "gameName": "Player2"
    }
   },
   {
    "participantId": 3,
    "player": {
     "puuid": "puuid-3",
-    "gameName": "Player3",
-    "tagLine": "SYN"
+    "gameName": "Player3"
    }
   },
   {
    "participantId": 4,
    "player": {
     "puuid": "puuid-4",
-    "gameName": "Player4",
-    "tagLine": "SYN"
+    "gameName": "Player4"
    }
   },
   {
    "participantId": 5,
    "player": {
     "puuid": "puuid-5",
-    "gameName": "Player5",
-    "tagLine": "SYN"
+    "gameName": "Player5"
    }
   },
   {
    "participantId": 6,
    "player": {
     "puuid": "puuid-6",
-    "gameName": "Player6",
-    "tagLine": "SYN"
+    "gameName": "Player6"
    }
   },
   {
    "participantId": 7,
    "player": {
     "puuid": "puuid-7",
-    "gameName": "Player7",
-    "tagLine": "SYN"
+    "gameName": "Player7"
    }
   },
   {
    "participantId": 8,
    "player": {
     "puuid": "puuid-8",
-    "gameName": "Player8",
-    "tagLine": "SYN"
+    "gameName": "Player8"
    }
   },
   {
    "participantId": 9,
    "player": {
     "puuid": "puuid-9",
-    "gameName": "Player9",
-    "tagLine": "SYN"
+    "gameName": "Player9"
    }
   },
   {
    "participantId": 10,
    "player": {
     "puuid": "puuid-10",
-    "gameName": "Player10",
-    "tagLine": "SYN"
+    "gameName": "Player10"
    }
   }
  ],

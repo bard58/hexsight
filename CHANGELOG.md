@@ -5,7 +5,34 @@ All notable changes to this project are in this file. The format follows [Keep a
 ## [Unreleased]
 
 ### Changed
+
+- Card reading uses less processor time between pick screens: the regular check captures only the middle part with the cards, about 31% of the area. When it sees cards, or when that part is dark or does not change, Hexsight takes the whole capture as before.
+- The icons load up to 6 at a time, so the augment icons of the first start are ready several times sooner. An icon that no view waits for draws no new frame, so the first start also uses less processor time.
 - Developer build: `cargo test` optimizes the crates that do the layout and image work, and writes no debug data. The test suite runs about 5 times faster. The first build after a clean takes about 17% longer. `cargo build` and the release build do not change.
+- Reading the cards uses less processor time: the title band is resized row by row with SSE2 instructions. The resized image has the same bytes as before.
+- Reading the cards uses less processor time when much text is on the screen: the card matcher compares names with a bit-parallel method. It finds the same cards with the same scores as before.
+- Hexsight shows the saved names, tiers and builds at once at the start, also when they are old, and gets the new data behind them. Before, a start with old data waited for each download first: about 2 seconds on a fast network, 6 seconds on a slow one, and up to 3 minutes when a server did not answer. The new data replaces the old data when it arrives, without a restart. When a new version of the stats arrives in champ select, Hexsight also writes the item sets of your champion again.
+- The saved stats of a champion no longer download again after 6 hours. The files of one aramkit version never change, and a new version has new files. A start with old data sends about half of the requests.
+- The verdict line on the pick card now describes the cards and gives no command: "X: clear best" in place of "Take X: clear best", and "X: the only good card" in place of "Keep X, reroll the others".
+
+### Added
+
+- The X hides Hexsight in the Windows notification area. Click the icon to open the window. Right-click it to open the menu or quit.
+
+- Settings > Card marks has a new switch, "Show a one-line card summary". It turns the verdict line off. It is on by default.
+
+### Fixed
+
+- The reason under a card now always agrees with its letter. When your items, the pick screen or the enemy team move the letter, the line says what moved it ("Late in the game for it", "Good against their tanks"). Before, a B could still say "Wants AD, you deal AP", and a C "Fits your ultimate". A few cards have only a reason that does not match their letter: they show the place of the card ("Left") instead.
+- When Hexsight has read only two of the three cards, or a card is too new for the coach, the pick card gives letters to the cards that it knows, but no verdict line and no S. Before, it could tell you to reroll a card that it had not read.
+- A cheap part such as Cloak of Agility no longer raises the letter of crit cards. Only finished crit items count, one letter at most, and Hexsight no longer counts the same item for crit and again for your build. Two finished crit items still make crit cards a real fit.
+- When the check for a new version gets no answer from GitHub, Hexsight tries again after 5 minutes, and then with longer pauses up to an hour. Before, it waited 24 hours, and an old saved answer could hide the failure.
+- When another program holds the file of your saved games at the start, Hexsight no longer writes a new list over it. It keeps the new games in memory, reads the file again, and saves the old and the new games together.
+- When the settings file cannot be read, Hexsight keeps a copy as `settings.bad.json` before it writes the defaults.
+- After a crash of the League Client, Hexsight no longer waits for two dead ports in each pass. A click on Reload answers at once, and the log no longer fills with timeout lines. A client that restarts, and a game that runs without the client, show within about 1 second.
+- After you close the client, Hexsight uses less of the processor: it searches the list of running programs every 30 seconds, not every 3 seconds, when it knows the League folder. A League install in a second folder can show up to 30 seconds after its start.
+- The data cache no longer grows with each new version of the stats. After the stats index loads, Hexsight deletes the stats files of the versions that the index does not list any more. Before, each file stayed for 45 days, and the cache could pass 500 MB. The first start after the update also deletes the old files that are there already. The icons, the names and the stats in use stay, so a start without a network works as before.
+- An icon, or the stats of a bench, team or enemy champion, that fails to download now tries again on its own, a few times with a growing pause. Before, it could stay away for the whole session.
 
 ## [0.1.8] - 2026-12-21
 

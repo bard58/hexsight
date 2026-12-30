@@ -1,4 +1,4 @@
-# DRAFT. Do not submit before the first release exists.
+# DRAFT. This is a template: fill in the version and the hash first.
 # The package does not embed the exe. It downloads it from the GitHub release and checks the hash.
 $ErrorActionPreference = 'Stop'
 $toolsDir = Split-Path -Parent $MyInvocation.MyCommand.Definition

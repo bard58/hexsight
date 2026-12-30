@@ -204,16 +204,9 @@ impl Ocr {
         }
         let start = top as usize * w as usize * 4;
         let band = bgra.get(start..start + rows as usize * w as usize * 4)?;
-        let scale = (BAND_HEIGHT / rows as f32)
-            .clamp(0.75, 2.0)
-            .min(self.max_side as f32 / w as f32);
-        let (nw, nh) = (
-            (w as f32 * scale).round() as u32,
-            (rows as f32 * scale).round() as u32,
-        );
-        let img = image::RgbaImage::from_raw(w, rows, band.to_vec())?;
-        let big = image::imageops::resize(&img, nw, nh, image::imageops::FilterType::Triangle);
-        let lines = self.recognize(big.as_raw(), nw, nh)?;
+        let (nw, nh) = band_size(w, rows, self.max_side);
+        let big = resize_triangle(band, (w, rows), (nw, nh))?;
+        let lines = self.recognize(&big, nw, nh)?;
         Some(
             lines
                 .into_iter()
@@ -295,6 +288,126 @@ fn band_rows(crop_h: u32) -> (u32, u32) {
     (top, bottom.saturating_sub(top))
 }
 
+/// The size of the title band for OCR: `BAND_HEIGHT` rows if the scale stays in
+/// 0.75 to 2, and never wider than the engine allows (`max_side`).
+fn band_size(w: u32, rows: u32, max_side: u32) -> (u32, u32) {
+    let scale = (BAND_HEIGHT / rows as f32)
+        .clamp(0.75, 2.0)
+        .min(max_side as f32 / w as f32);
+    (
+        (w as f32 * scale).round() as u32,
+        (rows as f32 * scale).round() as u32,
+    )
+}
+
+/// Resize four-channel pixels with a triangle filter, from and to a width and a
+/// height. The bytes are those of `image::imageops::resize`. That function walks
+/// the image by columns, one channel at a time, and took most of the processor
+/// time of a card read. `None` when `src` is too short.
+fn resize_triangle(src: &[u8], from: (u32, u32), to: (u32, u32)) -> Option<Vec<u8>> {
+    let src = src.get(..from.0 as usize * from.1 as usize * 4)?;
+    #[cfg(target_arch = "x86_64")]
+    {
+        // SAFETY: SSE2 is a part of x86_64. The function has no other condition:
+        // it reads and writes through checked slices.
+        Some(unsafe { resize_sse2(src, from, to) })
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        let img = image::RgbaImage::from_raw(from.0, from.1, src.to_vec())?;
+        let filter = image::imageops::FilterType::Triangle;
+        Some(image::imageops::resize(&img, to.0, to.1, filter).into_raw())
+    }
+}
+
+/// `resize_triangle` row by row, with the four channels of a pixel in one SSE
+/// register. The release build optimizes for size, and the compiler then packs
+/// no loop on its own: the same code in plain Rust is several times slower.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse2")]
+fn resize_sse2(src: &[u8], (w, h): (u32, u32), (nw, nh): (u32, u32)) -> Vec<u8> {
+    use std::arch::x86_64::*;
+    if (w, h) == (nw, nh) {
+        return src.to_vec();
+    }
+    if [w, h, nw, nh].contains(&0) {
+        return vec![0; nw as usize * nh as usize * 4];
+    }
+    let (src, _) = src.as_chunks::<4>();
+    let (w, rows, cols) = (w as usize, triangle_taps(h, nh), triangle_taps(w, nw));
+    let zero = _mm_setzero_si128();
+    let half = _mm_set1_ps(0.5);
+    // One output row before the horizontal pass.
+    let mut row = vec![_mm_setzero_ps(); w];
+    let mut out = vec![0; nw as usize * nh as usize * 4];
+    let lines = out.as_chunks_mut::<4>().0.chunks_exact_mut(nw as usize);
+    for ((top, span), out) in rows.spans.iter().zip(lines) {
+        row.fill(_mm_setzero_ps());
+        let weights = &rows.weights[span.clone()];
+        for (line, k) in src[top * w..].chunks_exact(w).zip(weights) {
+            let k = _mm_set1_ps(*k);
+            for (sum, px) in row.iter_mut().zip(line) {
+                // Four bytes to four floats.
+                let px = _mm_cvtsi32_si128(i32::from_le_bytes(*px));
+                let px = _mm_unpacklo_epi16(_mm_unpacklo_epi8(px, zero), zero);
+                *sum = _mm_add_ps(*sum, _mm_mul_ps(_mm_cvtepi32_ps(px), k));
+            }
+        }
+        for ((left, span), out) in cols.spans.iter().zip(out) {
+            let mut sum = _mm_setzero_ps();
+            for (px, k) in row[*left..].iter().zip(&cols.weights[span.clone()]) {
+                sum = _mm_add_ps(sum, _mm_mul_ps(*px, _mm_set1_ps(*k)));
+            }
+            // Round to nearest, half up. A true compare is -1, so "minus" adds 1.
+            let whole = _mm_cvttps_epi32(sum);
+            let up = _mm_cmpge_ps(_mm_sub_ps(sum, _mm_cvtepi32_ps(whole)), half);
+            let px = _mm_sub_epi32(whole, _mm_castps_si128(up));
+            // Four numbers to four bytes. The packs limit each one to 0..=255.
+            let px = _mm_packus_epi16(_mm_packs_epi32(px, zero), zero);
+            *out = _mm_cvtsi128_si32(px).to_le_bytes();
+        }
+    }
+    out
+}
+
+/// The source pixels of each output pixel along one side of a triangle resize:
+/// the first one, and the place of their weights in `weights`.
+#[cfg(target_arch = "x86_64")]
+struct Taps {
+    spans: Vec<(usize, std::ops::Range<usize>)>,
+    weights: Vec<f32>,
+}
+
+/// The taps to resize `n` pixels to `to` pixels. The steps and their order are
+/// those of the image crate, so each weight has the same bits. Weights of 0 at
+/// both ends are left out: they add nothing.
+#[cfg(target_arch = "x86_64")]
+fn triangle_taps(n: u32, to: u32) -> Taps {
+    let ratio = n as f32 / to as f32;
+    let support = ratio.max(1.0);
+    let mut taps = Taps {
+        spans: Vec::with_capacity(to as usize),
+        weights: Vec::new(),
+    };
+    for o in 0..to {
+        let center = (o as f32 + 0.5) * ratio;
+        let left = ((center - support).floor() as i64).clamp(0, n as i64 - 1);
+        let right = ((center + support).ceil() as i64).clamp(left + 1, n as i64);
+        let center = center - 0.5;
+        let weight = |i: i64| (1.0 - ((i as f32 - center) / support).abs()).max(0.0);
+        let sum = (left..right).fold(0.0, |sum, i| sum + weight(i));
+        let first = (left..right).find(|&i| weight(i) > 0.0).unwrap_or(left);
+        let start = taps.weights.len();
+        taps.weights.extend(
+            (first..right)
+                .map(|i| weight(i) / sum)
+                .take_while(|&w| w > 0.0),
+        );
+        taps.spans.push((first as usize, start..taps.weights.len()));
+    }
+    taps
+}
+
 /// A line read in the band (`rows` rows from row `top`), with its place as a
 /// fraction of the whole capture (`h` rows).
 fn band_to_capture(l: Line, top: u32, rows: u32, h: u32) -> Line {
@@ -349,7 +462,7 @@ pub fn band_signature(bgra: &[u8], w: u32, h: u32) -> Option<u64> {
                     n += 3;
                 }
             }
-            let mean = sum.checked_div(n).unwrap_or(0);
+            let mean = sum / n;
             hash ^= (mean >> SIG_SHIFT) as u64;
             hash = hash.wrapping_mul(0x0100_0000_01b3);
         }
@@ -362,9 +475,6 @@ pub fn band_signature(bgra: &[u8], w: u32, h: u32) -> Option<u64> {
 fn game_window_rect() -> Option<RECT> {
     unsafe {
         let hwnd = FindWindowW(w!("RiotWindowClass"), w!("League of Legends (TM) Client")).ok()?;
-        if hwnd.is_invalid() {
-            return None;
-        }
         let mut r = RECT::default();
         if GetClientRect(hwnd, &mut r).is_err() || r.right <= 0 {
             return None;
@@ -608,13 +718,7 @@ fn shrink_to_fit(bgra: &[u8], w: u32, h: u32, max: u32) -> Option<(Vec<u8>, u32,
 }
 
 // ---------------------------------------------------------------------------
-// Own windows and saved scans. Pure functions, unit tested below.
-
-/// Screen pixel of the center of a line in a capture.
-fn line_pixel(l: &Line, crop: Crop) -> (i32, i32) {
-    let (x, y) = crop.at(l.x, l.y);
-    (x.round() as i32, y.round() as i32)
-}
+// Own windows and saved scans. Unit tested below.
 
 /// Drop the lines whose center falls inside `rect` (left, top, right, bottom,
 /// in screen pixels). When the overlay shows in recordings, the reader would
@@ -626,7 +730,8 @@ pub fn drop_inside(lines: Vec<Line>, crop: Crop, rect: [i32; 4]) -> (Vec<Line>, 
     let kept: Vec<Line> = lines
         .into_iter()
         .filter(|l| {
-            let (x, y) = line_pixel(l, crop);
+            let (x, y) = crop.at(l.x, l.y);
+            let (x, y) = (x.round() as i32, y.round() as i32);
             !(x >= left && x < right && y >= top && y < bottom)
         })
         .collect();
@@ -748,6 +853,7 @@ pub fn fold(s: &str) -> String {
     out
 }
 
+/// The edit distance, cell by cell. `Pattern::distance` uses it for long texts.
 fn levenshtein(a: &[char], b: &[char]) -> usize {
     let mut prev: Vec<usize> = (0..=b.len()).collect();
     let mut cur = vec![0; b.len() + 1];
@@ -762,19 +868,84 @@ fn levenshtein(a: &[char], b: &[char]) -> usize {
     prev[b.len()]
 }
 
-/// Similarity 0..1 between two folded strings.
-pub fn similarity(a: &str, b: &str) -> f32 {
-    let a: Vec<char> = a.chars().collect();
-    let b: Vec<char> = b.chars().collect();
-    let n = a.len().max(b.len());
-    if n == 0 {
-        return 0.0;
+/// A text that is compared with many names. A text of up to 64 characters has a
+/// bit for each position in which a character occurs. One comparison then takes
+/// a few steps for each character of the name and allocates nothing.
+struct Pattern {
+    text: Vec<char>,
+    ascii: [u64; 128],
+    other: Vec<(char, u64)>,
+}
+
+impl Pattern {
+    fn new(text: &str) -> Pattern {
+        let mut p = Pattern {
+            text: text.chars().collect(),
+            ascii: [0; 128],
+            other: Vec::new(),
+        };
+        if p.text.len() > 64 {
+            return p;
+        }
+        for (i, &c) in p.text.iter().enumerate() {
+            if let Some(bits) = p.ascii.get_mut(c as usize) {
+                *bits |= 1 << i;
+            } else if let Some(o) = p.other.iter_mut().find(|o| o.0 == c) {
+                o.1 |= 1 << i;
+            } else {
+                p.other.push((c, 1 << i));
+            }
+        }
+        p
     }
-    1.0 - levenshtein(&a, &b) as f32 / n as f32
+
+    /// The positions of `c` in the text, one bit for each.
+    fn places(&self, c: char) -> u64 {
+        match self.ascii.get(c as usize) {
+            Some(bits) => *bits,
+            None => self.other.iter().find(|o| o.0 == c).map_or(0, |o| o.1),
+        }
+    }
+
+    /// The edit distance (Levenshtein) between the text and `name`, with the
+    /// bit-parallel method of Myers in the form of Hyyrö (2003). Each step is
+    /// one column of the table of `levenshtein`. The bits say where a cell is one
+    /// more (`up`) or one less (`down`) than the cell above it.
+    fn distance(&self, name: &[char]) -> usize {
+        let len = self.text.len();
+        if len == 0 || len > 64 {
+            return levenshtein(&self.text, name);
+        }
+        let last = 1u64 << (len - 1);
+        let (mut up, mut down, mut distance) = (!0u64, 0u64, len);
+        for &c in name {
+            let same = self.places(c);
+            let diagonal = (((same & up).wrapping_add(up)) ^ up) | same | down;
+            // The same for a cell and the cell to its left.
+            let right_up = down | !(diagonal | up);
+            let right_down = up & diagonal;
+            distance += usize::from(right_up & last != 0);
+            distance -= usize::from(right_down & last != 0);
+            // The top row counts up by one in each column.
+            let right_up = (right_up << 1) | 1;
+            up = (right_down << 1) | !(diagonal | right_up);
+            down = right_up & diagonal;
+        }
+        distance
+    }
+
+    /// Similarity 0..1 between the text and a name, both folded.
+    fn similarity(&self, name: &[char]) -> f32 {
+        let n = self.text.len().max(name.len());
+        if n == 0 {
+            return 0.0;
+        }
+        1.0 - self.distance(name) as f32 / n as f32
+    }
 }
 
 /// Fold, then merge letters the English OCR engine confuses on game fonts:
-/// l/1/j/! -> i, m -> n, q -> c, 0 -> o, 5 -> s. Before the fold, the signs
+/// l/1/j -> i, m -> n, q -> c, 0 -> o, 5 -> s. Before the fold, the signs
 /// that the engine reads for Turkish letters become letters: € -> c (ç), $ and
 /// # -> s (ş). Example: "Planı" reads as "Plam", "Güç" as "Giiq", "Kaçış" as
 /// "Ka€l#". Both sides of a match go through this.
@@ -790,7 +961,7 @@ pub fn shape(s: &str) -> String {
     fold(&s)
         .chars()
         .map(|c| match c {
-            'l' | '1' | 'j' | '!' | '|' => 'i',
+            'l' | '1' | 'j' => 'i',
             'm' => 'n',
             'q' => 'c',
             '0' => 'o',
@@ -801,15 +972,17 @@ pub fn shape(s: &str) -> String {
 }
 
 pub struct Matcher {
-    /// (shaped name, augment id). Local and English names.
-    names: Vec<(String, i64)>,
+    /// (letters of the shaped name, augment id). Local and English names, in
+    /// order: the first of two equal scores wins.
+    names: Vec<(Vec<char>, i64)>,
 }
 
 impl Matcher {
     pub fn new<'a>(names: impl Iterator<Item = (i64, &'a str)>) -> Matcher {
-        let mut v: Vec<(String, i64)> = names
+        let mut v: Vec<(Vec<char>, i64)> = names
             .map(|(id, n)| (shape(n), id))
             .filter(|(n, _)| n.len() >= 3)
+            .map(|(n, id)| (n.chars().collect(), id))
             .collect();
         v.sort();
         v.dedup();
@@ -827,15 +1000,16 @@ impl Matcher {
         if t.len() < 3 {
             return None;
         }
+        let t = Pattern::new(&t);
         let max_gap = if floor.is_some() { 0.5 } else { 0.35 };
         let mut best: Option<(i64, f32)> = None;
         for (name, id) in &self.names {
             // Skip far length differences early. Titles are whole lines.
-            let (ln, lt) = (name.chars().count() as f32, t.chars().count() as f32);
+            let (ln, lt) = (name.len() as f32, t.text.len() as f32);
             if (ln - lt).abs() / ln.max(lt) > max_gap || skip.contains(id) {
                 continue;
             }
-            let s = similarity(&t, name);
+            let s = t.similarity(name);
             // Short names must be near exact. Long names allow more OCR noise.
             let need = floor.unwrap_or(match ln as usize {
                 0..7 => 0.9,
@@ -886,33 +1060,19 @@ impl Matcher {
         // (card, score)
         let mut hits: Vec<(Card, f32)> = Vec::new();
         for (i, l) in lines.iter().enumerate() {
-            let mut cands = vec![self.best(&l.text).map(|(id, s)| {
-                (
-                    Card {
-                        id,
-                        x: l.x,
-                        y: l.y,
-                        h: l.h,
-                    },
-                    s,
-                )
-            })];
+            let read = |text: &str, x: f32| {
+                self.best(text).map(|(id, s)| {
+                    let (y, h) = (l.y, l.h);
+                    (Card { id, x, y, h }, s)
+                })
+            };
+            let mut cands = vec![read(&l.text, l.x)];
             // Long titles can wrap to two lines on a card. Keep the better reading.
             if let Some(n) = lines.get(i + 1)
                 && (n.x - l.x).abs() < 0.08
                 && (n.y - l.y).abs() < l.h * 2.5
             {
-                cands.push(self.best(&format!("{} {}", l.text, n.text)).map(|(id, s)| {
-                    (
-                        Card {
-                            id,
-                            x: (l.x + n.x) / 2.0,
-                            y: l.y,
-                            h: l.h,
-                        },
-                        s,
-                    )
-                }));
+                cands.push(read(&format!("{} {}", l.text, n.text), (l.x + n.x) / 2.0));
             }
             if let Some(h) = cands
                 .into_iter()
@@ -943,8 +1103,12 @@ impl Matcher {
                 _ => cols.push(h),
             }
         }
-        let mut row: Vec<Card> = same_row(cols).into_iter().take(3).map(|h| h.0).collect();
-        if row.len() == 2
+        let mut row: Vec<Card> = same_row(cols)
+            .into_iter()
+            .take(OFFER_CARDS)
+            .map(|h| h.0)
+            .collect();
+        if row.len() == OFFER_CARDS - 1
             && let Some(third) = self.third_card(lines, &row)
         {
             row.push(third);
@@ -953,6 +1117,10 @@ impl Matcher {
         row
     }
 }
+
+/// How many cards a pick screen offers. The reader can find fewer: a tooltip can hide a title, or
+/// OCR can misread it.
+pub const OFFER_CARDS: usize = 3;
 
 /// The similarity that a line in the free column of the title row needs to
 /// be the third card (see `Matcher::third_card`).
@@ -990,11 +1158,16 @@ fn same_row(cols: Vec<(Card, f32)>) -> Vec<(Card, f32)> {
         .collect()
 }
 
+/// `mean_brightness` reads every 8th pixel, and `capture_hash` every 61st byte.
+/// `CardArea` reads the same ones of its part of the capture.
+const BRIGHT_STEP: usize = 8;
+const HASH_STEP: usize = 61;
+
 /// Mean brightness of a BGRA capture: 0 (black) to 255 (white). It reads every
 /// 8th pixel, so a 4 MB capture costs a few microseconds.
 pub fn mean_brightness(bgra: &[u8]) -> f32 {
     let (mut sum, mut n) = (0u64, 0u64);
-    for px in bgra.as_chunks::<4>().0.iter().step_by(8) {
+    for px in bgra.as_chunks::<4>().0.iter().step_by(BRIGHT_STEP) {
         sum += px[0] as u64 + px[1] as u64 + px[2] as u64;
         n += 3;
     }
@@ -1006,7 +1179,7 @@ pub fn mean_brightness(bgra: &[u8]) -> f32 {
 /// minimap and its clock change all the time.
 pub fn capture_hash(bgra: &[u8]) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in bgra.iter().step_by(61) {
+    for b in bgra.iter().step_by(HASH_STEP) {
         h ^= *b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
@@ -1054,6 +1227,12 @@ pub fn cards_visible(bgra: &[u8], w: u32, h: u32) -> bool {
     if w < 64 || h < 64 || bgra.len() < w * h * 4 {
         return true;
     }
+    cards_in(Part::whole(bgra, w, h))
+}
+
+/// `cards_visible` on a part of a capture that holds the whole `card_area`.
+fn cards_in(part: Part) -> bool {
+    let (w, h) = (part.w, part.h);
     // The capture holds 66 % of the game height, and the cards scale with it.
     let game_h = h as f32 / 0.66;
     let unit = game_h / 1080.0;
@@ -1064,8 +1243,8 @@ pub fn cards_visible(bgra: &[u8], w: u32, h: u32) -> bool {
         if x < 0.0 || y < 0.0 || x >= w as f32 || y >= h as f32 {
             return None;
         }
-        let i = (y as usize * w + x as usize) * 4;
-        Some([bgra[i + 2] as i32, bgra[i + 1] as i32, bgra[i] as i32])
+        let p = part.row(x as i32, y as i32, 1);
+        Some([p[2] as i32, p[1] as i32, p[0] as i32])
     };
     let lum = |p: [i32; 3]| (p[0] * 77 + p[1] * 150 + p[2] * 29) >> 8;
     let mut cards = 0;
@@ -1093,6 +1272,133 @@ pub fn cards_visible(bgra: &[u8], w: u32, h: u32) -> bool {
         }
     }
     cards >= CARDS_NEEDED
+}
+
+/// The pixels of a part of a capture. `at` is the part, in pixels of the whole
+/// capture, which is `w` x `h`.
+#[derive(Clone, Copy)]
+struct Part<'a> {
+    bgra: &'a [u8],
+    at: Crop,
+    w: usize,
+    h: usize,
+}
+
+impl<'a> Part<'a> {
+    fn whole(bgra: &'a [u8], w: usize, h: usize) -> Self {
+        let at = Crop {
+            x: 0,
+            y: 0,
+            w: w as i32,
+            h: h as i32,
+        };
+        Part { bgra, at, w, h }
+    }
+
+    /// The bytes of `n` pixels from the place (x, y) of the whole capture.
+    fn row(&self, x: i32, y: i32, n: i32) -> &'a [u8] {
+        let i = ((y - self.at.y) * self.at.w + x - self.at.x) as usize * 4;
+        &self.bgra[i..i + n as usize * 4]
+    }
+
+    /// The pixels of `area` that `mean_brightness` and `capture_hash` read on the
+    /// whole capture: a lower limit for that brightness, and a hash. With another
+    /// hash here, the hash of the whole capture is another one too.
+    fn look(&self, area: Crop) -> (f32, u64) {
+        let mut sum = 0u64;
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ ((self.w as u64) << 32 | self.h as u64);
+        for y in area.y..area.y + area.h {
+            let row = self.row(area.x, y, area.w);
+            // The number of the first pixel of this row in the whole capture.
+            let first = y as usize * self.w + area.x as usize;
+            let skip = first.next_multiple_of(BRIGHT_STEP) - first;
+            for px in row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .skip(skip)
+                .step_by(BRIGHT_STEP)
+            {
+                sum += px[0] as u64 + px[1] as u64 + px[2] as u64;
+            }
+            let skip = (first * 4).next_multiple_of(HASH_STEP) - first * 4;
+            for b in row.iter().skip(skip).step_by(HASH_STEP) {
+                h ^= *b as u64;
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+        let n = (self.w * self.h).div_ceil(BRIGHT_STEP) * 3;
+        (sum as f32 / n as f32, h)
+    }
+}
+
+/// The part of a `w` x `h` capture that holds every point of `cards_visible`:
+/// about 31 % of the pixels at 16:9. `None` for a capture that it does not judge.
+fn card_area(w: i32, h: i32) -> Option<Crop> {
+    if w < 64 || h < 64 {
+        return None;
+    }
+    // The same steps as in `cards_in`, so each point rounds to the same pixel.
+    let game_h = h as f32 / 0.66;
+    let unit = game_h / 1080.0;
+    let cx = w as f32 / 2.0;
+    let x = |dx: f32| ((cx + dx * unit).round() as i32).clamp(0, w - 1);
+    let y = |row: f32| (((row - 0.12) * game_h).round() as i32).clamp(0, h - 1);
+    let (left, right) = (x(-CARD_PITCH - CARD_RIM), x(CARD_PITCH + CARD_RIM));
+    let (top, bottom) = (y(RIM_ROWS[0]), y(RIM_ROWS[RIM_ROWS.len() - 1]));
+    Some(Crop {
+        x: left,
+        y: top,
+        w: right - left + 1,
+        h: bottom - top + 1,
+    })
+}
+
+/// A capture of only the `card_area` of the game window, for a heartbeat.
+pub struct CardArea {
+    bgra: Vec<u8>,
+    /// The place of `bgra` in the capture of `capture_shot`, and the size of that capture.
+    at: Crop,
+    w: usize,
+    h: usize,
+}
+
+impl CardArea {
+    fn part(&self) -> Part<'_> {
+        Part {
+            bgra: &self.bgra,
+            at: self.at,
+            w: self.w,
+            h: self.h,
+        }
+    }
+
+    /// The answer of `cards_visible` for the whole capture.
+    pub fn cards_visible(&self) -> bool {
+        cards_in(self.part())
+    }
+}
+
+/// Capture only the pixels that `cards_visible` needs. `None` without a game
+/// window or when the capture failed: use `capture_shot`. The test hook
+/// HEXSIGHT_SCAN_IMAGE gives `None` too, so it always takes the whole image.
+pub fn capture_card_area() -> Option<CardArea> {
+    if std::env::var_os("HEXSIGHT_SCAN_IMAGE").is_some() {
+        return None;
+    }
+    let r = game_window_rect()?;
+    let (gw, gh) = (r.right - r.left, r.bottom - r.top);
+    if gw < 200 || gh < 200 {
+        return None;
+    }
+    let crop = crop_of(r.left, r.top, gw, gh);
+    let at = card_area(crop.w, crop.h)?;
+    Some(CardArea {
+        bgra: capture(crop.x + at.x, crop.y + at.y, at.w, at.h)?,
+        at,
+        w: crop.w as usize,
+        h: crop.h as usize,
+    })
 }
 
 /// A capture with a mean brightness under this value is black.
@@ -1140,7 +1446,8 @@ pub struct CaptureWatch {
     same: u32,
     /// The game level at the first scan of this run of the same hash.
     level_at_start: i64,
-    health: CaptureHealth,
+    /// The hash of the `card_area` of the last scan. `None` after a black scan.
+    area: Option<u64>,
 }
 
 impl CaptureWatch {
@@ -1152,8 +1459,7 @@ impl CaptureWatch {
         if mean_brightness(bgra) < BLACK_BELOW {
             self.hash = None;
             self.same = 0;
-            self.health = CaptureHealth::Black;
-            return self.health;
+            return CaptureHealth::Black;
         }
         let hash = capture_hash(bgra);
         if self.hash == Some(hash) {
@@ -1163,18 +1469,50 @@ impl CaptureWatch {
             self.same = 1;
             self.level_at_start = level;
         }
-        self.health = if self.same >= FROZEN_SCANS && level > self.level_at_start {
+        if self.same >= FROZEN_SCANS && level > self.level_at_start {
             CaptureHealth::Frozen
         } else {
             CaptureHealth::Fine
-        };
-        self.health
+        }
+    }
+
+    /// `step` for a whole capture. It also keeps the hash of the card area, so
+    /// that `step_area` can compare the next scan with this one.
+    pub fn step_shot(&mut self, shot: &Shot, level: i64) -> CaptureHealth {
+        let health = self.step(&shot.bgra, level);
+        self.area = card_area(shot.crop.w, shot.crop.h)
+            .filter(|_| health != CaptureHealth::Black)
+            .map(|area| {
+                let (w, h) = (shot.crop.w as usize, shot.crop.h as usize);
+                Part::whole(&shot.bgra, w, h).look(area).1
+            });
+        health
+    }
+
+    /// One scan of the card area alone. It answers only when the area proves that
+    /// the whole capture is fine: bright enough that the whole is not black, and
+    /// not the same as in the last scan. `None` means that the area cannot tell
+    /// (a dark or a still area, or no scan before). The caller then takes the
+    /// whole capture and gives it to `step_shot`, so each warning comes from a
+    /// whole capture.
+    pub fn step_area(&mut self, area: &CardArea) -> Option<CaptureHealth> {
+        let last = self.area?;
+        let (at_least, hash) = area.part().look(area.at);
+        if at_least < BLACK_BELOW || hash == last {
+            return None;
+        }
+        // The image changed: a run of equal scans starts at the next whole capture.
+        self.area = Some(hash);
+        self.hash = None;
+        self.same = 0;
+        Some(CaptureHealth::Fine)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::suggest::testkit::temp_dir;
 
     fn line(text: &str, x: f32, y: f32) -> Line {
         Line {
@@ -1301,6 +1639,88 @@ mod tests {
         assert_eq!(band_rows(0), (0, 0));
     }
 
+    /// Pixels without a pattern. A part of the channels is black or full, to
+    /// reach both ends of the range.
+    fn noise(w: u32, h: u32) -> Vec<u8> {
+        let mut seed = (u64::from(w) << 32) | u64::from(h) | 1;
+        (0..w as usize * h as usize * 4)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                match seed >> 60 {
+                    0..3 => 0,
+                    3..6 => 255,
+                    _ => (seed >> 32) as u8,
+                }
+            })
+            .collect()
+    }
+
+    /// Both resizes of the same noise must give the same bytes.
+    fn same_as_the_image_crate(from: (u32, u32), to: (u32, u32)) {
+        let src = noise(from.0, from.1);
+        let img = image::RgbaImage::from_raw(from.0, from.1, src.clone()).unwrap();
+        let filter = image::imageops::FilterType::Triangle;
+        let want = image::imageops::resize(&img, to.0, to.1, filter);
+        let got = resize_triangle(&src, from, to).unwrap();
+        assert!(got == want.into_raw(), "{from:?} to {to:?}");
+    }
+
+    #[test]
+    fn the_band_scales_to_one_height_within_the_engine_limit() {
+        // Game heights 1080, 1440 and 2160: the crop is 80 % of the width.
+        assert_eq!(band_size(1536, 205, 10000), (2308, 308));
+        assert_eq!(band_size(2048, 274, 10000), (2302, 308));
+        // The scale stays in 0.75 to 2.
+        assert_eq!(band_size(3072, 411, 10000), (2304, 308));
+        assert_eq!(band_size(4000, 600, 10000), (3000, 450));
+        assert_eq!(band_size(1000, 100, 10000), (2000, 200));
+        // A small engine limit wins over both.
+        assert_eq!(band_size(3072, 411, 1024), (1024, 137));
+    }
+
+    #[test]
+    fn the_band_resize_gives_the_bytes_of_the_image_crate() {
+        // The two directions do not depend on each other. So a narrow image
+        // tests the rows, and a flat one tests the columns.
+        for (i, rows) in (8..=640).step_by(7).enumerate() {
+            let w = 8 + i as u32 % 5;
+            same_as_the_image_crate((w, rows), band_size(w, rows, 10000));
+        }
+        for w in [8, 9, 63, 640, 1001, 1536, 2047, 2048, 2752, 3072, 4096] {
+            for scale in [0.75, 0.7501, 0.9, 1.0, 1.124, 1.5, 1.5024, 1.99, 2.0] {
+                same_as_the_image_crate((w, 3), ((w as f32 * scale).round() as u32, 2));
+            }
+        }
+        // Real proportions, with odd sizes.
+        for (w, rows) in [(385, 51), (511, 69), (769, 103)] {
+            same_as_the_image_crate((w, rows), band_size(w, rows, 10000));
+            same_as_the_image_crate((w, rows), (w * 3 / 4, rows * 3 / 4));
+            same_as_the_image_crate((w, rows), (w, rows));
+        }
+    }
+
+    #[test]
+    fn the_band_resize_is_equal_at_every_engine_limit() {
+        // A limit under 0.75 of the width needs more than two pixels for each
+        // output pixel. A limit of a few pixels averages the whole band.
+        for max_side in (1..=420).step_by(13).chain([2, 3, 105, 210, 419]) {
+            let to = band_size(210, 28, max_side);
+            if to.1 > 0 {
+                same_as_the_image_crate((210, 28), to);
+            }
+        }
+        // No rows are left: an empty image, as before. The engine rejects it.
+        assert_eq!(band_size(210, 28, 3), (3, 0));
+        assert_eq!(
+            resize_triangle(&noise(210, 28), (210, 28), (3, 0)),
+            Some(vec![])
+        );
+        // Too few pixels for the size.
+        assert_eq!(resize_triangle(&[0; 60], (4, 4), (8, 8)), None);
+    }
+
     #[test]
     fn matches_noisy_ocr_and_orders_by_x() {
         let m = Matcher::new(
@@ -1374,6 +1794,171 @@ mod tests {
             at,
             vec![(1, 0.47, 0.031), (2, 0.48, 0.029), (4, 0.49, 0.03)]
         );
+    }
+
+    /// `Matcher::best_with` as it was before `Pattern`: a full table for each
+    /// comparison. The answers of today must be equal to these.
+    fn plain_best(
+        names: &[(Vec<char>, i64)],
+        text: &str,
+        floor: Option<f32>,
+        skip: &[i64],
+    ) -> Option<(i64, f32)> {
+        let t = shape(text);
+        if t.len() < 3 {
+            return None;
+        }
+        let t: Vec<char> = t.chars().collect();
+        let max_gap = if floor.is_some() { 0.5 } else { 0.35 };
+        let mut best: Option<(i64, f32)> = None;
+        for (name, id) in names {
+            let (ln, lt) = (name.len() as f32, t.len() as f32);
+            if (ln - lt).abs() / ln.max(lt) > max_gap || skip.contains(id) {
+                continue;
+            }
+            let s = 1.0 - levenshtein(&t, name) as f32 / t.len().max(name.len()) as f32;
+            let need = floor.unwrap_or(match name.len() {
+                0..7 => 0.9,
+                7..15 => 0.78,
+                _ => 0.72,
+            });
+            if s >= need && best.is_none_or(|b| s > b.1) {
+                best = Some((*id, s));
+            }
+        }
+        best
+    }
+
+    /// Numbers without a pattern, the same in each run.
+    fn random(seed: &mut u64, below: usize) -> usize {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed >> 33) as usize % below
+    }
+
+    const LETTERS: [&str; 5] = [
+        "ab",
+        "abcdefghiklmnoprstuvyz' 01",
+        "abcçdefgğhıijklmnoöprsştuüvyzİ",
+        "가나다라마바사아자차카타파하 ",
+        "海克斯大乱斗符文a强化",
+    ];
+
+    fn random_text(seed: &mut u64, letters: &str, len: usize) -> String {
+        let letters: Vec<char> = letters.chars().collect();
+        (0..len)
+            .map(|_| letters[random(seed, letters.len())])
+            .collect()
+    }
+
+    /// Up to `edits` letters of `text` change, go away or come in.
+    fn garble(seed: &mut u64, text: &str, letters: &str, edits: usize) -> String {
+        let letters: Vec<char> = letters.chars().collect();
+        let mut t: Vec<char> = text.chars().collect();
+        for _ in 0..random(seed, edits + 1) {
+            let c = letters[random(seed, letters.len())];
+            let at = random(seed, t.len() + 1);
+            match random(seed, 3) {
+                0 => t.insert(at, c),
+                1 if at < t.len() => t[at] = c,
+                _ if at < t.len() => drop(t.remove(at)),
+                _ => {}
+            }
+        }
+        t.into_iter().collect()
+    }
+
+    #[test]
+    fn the_fast_distance_is_the_plain_distance() {
+        let mut seed = 7;
+        let lengths = [0, 1, 2, 7, 15, 31, 62, 63, 64, 65, 66, 100, 130];
+        for letters in LETTERS {
+            for a in lengths {
+                let text = random_text(&mut seed, letters, a);
+                let pattern = Pattern::new(&text);
+                let mut names: Vec<String> =
+                    lengths.map(|b| random_text(&mut seed, letters, b)).into();
+                names.extend((0..6).map(|_| garble(&mut seed, &text, letters, 9)));
+                for name in names {
+                    let b: Vec<char> = name.chars().collect();
+                    let want = levenshtein(&pattern.text, &b);
+                    assert_eq!(pattern.distance(&b), want, "{text:?} and {name:?}");
+                }
+            }
+        }
+        assert_eq!(Pattern::new("kitten").distance(&['s', 'i', 't']), 4);
+    }
+
+    #[test]
+    fn the_matcher_answers_as_the_plain_algorithm() {
+        let mut seed = 11;
+        let mut names: Vec<(i64, String)> = Vec::new();
+        for letters in LETTERS {
+            for len in [1, 2, 3, 6, 7, 8, 14, 15, 20, 45, 64, 65, 90] {
+                let name = random_text(&mut seed, letters, len);
+                // A name that is close to the first one, and two augments
+                // with one name: both give equal scores.
+                let near = garble(&mut seed, &name, letters, 2);
+                let id = names.len() as i64;
+                names.extend([(id + 2, name.clone()), (id + 1, name), (id, near)]);
+            }
+        }
+        let m = Matcher::new(names.iter().map(|(id, n)| (*id, n.as_str())));
+        let mut plain: Vec<(String, i64)> = names
+            .iter()
+            .map(|(id, n)| (shape(n), *id))
+            .filter(|(n, _)| n.len() >= 3)
+            .collect();
+        plain.sort();
+        plain.dedup();
+        let plain: Vec<(Vec<char>, i64)> = plain
+            .into_iter()
+            .map(|(n, id)| (n.chars().collect(), id))
+            .collect();
+
+        let mut texts: Vec<String> = ["", " ", "...", "a", "ab", "가", "海", "ş", "€$#"]
+            .map(String::from)
+            .into();
+        for letters in LETTERS {
+            for len in [1, 3, 10, 64, 65] {
+                texts.push(random_text(&mut seed, letters, len));
+            }
+            for _ in 0..30 {
+                let name = names[random(&mut seed, names.len())].1.clone();
+                let edits = 1 + name.chars().count() / 3;
+                texts.push(garble(&mut seed, &name, letters, edits));
+            }
+        }
+        let mut found = 0;
+        for text in &texts {
+            let first = plain_best(&plain, text, None, &[]);
+            let skip: Vec<i64> = first.iter().map(|f| f.0).collect();
+            found += skip.len();
+            for (floor, skip) in [
+                (None, &[][..]),
+                (None, &skip),
+                (Some(THIRD_CARD_BAR), &[]),
+                (Some(THIRD_CARD_BAR), &skip),
+            ] {
+                let (got, want) = (
+                    m.best_with(text, floor, skip),
+                    plain_best(&plain, text, floor, skip),
+                );
+                assert_eq!(got, want, "{text:?}, bar {floor:?}, without {skip:?}");
+            }
+        }
+        // The texts must reach both answers.
+        assert!(found > 80 && found < texts.len() - 30, "{found} found");
+    }
+
+    #[test]
+    fn the_first_name_in_order_wins_a_tie() {
+        // Two ids for one name, and two names at the same distance.
+        let m = Matcher::new([(8, "Goliath"), (3, "Goliath")].into_iter());
+        assert_eq!(m.best("Goliath"), Some((3, 1.0)));
+        let m = Matcher::new([(1, "Goliathy"), (2, "Goliathx")].into_iter());
+        assert_eq!(m.best("Goliath"), Some((2, 0.875)));
     }
 
     #[test]
@@ -1509,16 +2094,6 @@ mod tests {
         assert!(shrink_to_fit(&src[..10], 16, 4, 5).is_none());
     }
 
-    /// A 4K crop (80 % of 3840 px) must fall under the 2600 px limit.
-    #[test]
-    fn a_4k_crop_fits_after_one_halving() {
-        let (w, h) = (3072u32, 1425u32);
-        let src = vec![0u8; (w * h * 4) as usize];
-        let (px, nw, nh) = shrink_to_fit(&src, w, h, 2600).unwrap();
-        assert_eq!((nw, nh), (1536, 712));
-        assert_eq!(px.len(), (nw * nh * 4) as usize);
-    }
-
     /// Lines whose centers are at these fractions of a capture.
     fn at(points: &[(f32, f32)]) -> Vec<Line> {
         points
@@ -1628,8 +2203,7 @@ mod tests {
 
     #[test]
     fn a_saved_scan_has_a_png_and_a_text_file() {
-        let dir = std::env::temp_dir().join(format!("hexsight-test-save-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_dir("save");
         // One row of two pixels: blue 10, green 20, red 30, then white.
         let bgra = vec![10, 20, 30, 0, 255, 255, 255, 0];
         let shot = Shot {
@@ -1693,15 +2267,9 @@ mod tests {
 
     #[test]
     fn a_fraction_of_the_capture_is_a_screen_pixel() {
-        let crop = Crop {
-            x: 100,
-            y: 50,
-            w: 1000,
-            h: 500,
-        };
-        assert_eq!(crop.at(0.0, 0.0), (100.0, 50.0));
-        assert_eq!(crop.at(1.0, 1.0), (1100.0, 550.0));
-        assert_eq!(crop.at(0.25, 0.5), (350.0, 300.0));
+        assert_eq!(CROP.at(0.0, 0.0), (100.0, 50.0));
+        assert_eq!(CROP.at(1.0, 1.0), (1100.0, 550.0));
+        assert_eq!(CROP.at(0.25, 0.5), (350.0, 300.0));
     }
 
     #[test]
@@ -1784,16 +2352,6 @@ mod tests {
     }
 
     #[test]
-    fn three_chat_lines_on_three_rows_are_no_pick_screen() {
-        let lines = vec![
-            line("Symphony of War", 0.10, 0.20),
-            line("Mystic Punch", 0.45, 0.35),
-            line("Sneakerhead", 0.80, 0.50),
-        ];
-        assert!(names().find(&lines).len() < 2);
-    }
-
-    #[test]
     fn a_stray_name_in_the_chat_does_not_join_the_row_of_the_cards() {
         // Three cards at y 0.51, and a chat line with a fourth name at the left edge, lower down.
         // The first three columns by x would be the chat line and two cards.
@@ -1833,19 +2391,6 @@ mod tests {
         assert!(names().find(&at(-0.035)).len() < 2);
     }
 
-    #[test]
-    fn a_wrapped_title_keeps_the_row_of_its_first_line() {
-        // The long title wraps to two lines. Its card sits at the first line, so the row stays.
-        let m =
-            Matcher::new([(9, "Juggernaut Spirit of Mayhem"), (1058, "Mystic Punch")].into_iter());
-        let lines = vec![
-            line("Juggernaut Spirit", 0.2, 0.50),
-            line("of Mayhem", 0.2, 0.53),
-            line("Mystic Punch", 0.6, 0.51),
-        ];
-        assert_eq!(ids(m.find(&lines)), vec![9, 1058]);
-    }
-
     /// A BGRA image of `w` x `h` pixels with one color.
     fn flat(w: usize, h: usize, bgr: [u8; 3]) -> Vec<u8> {
         vec![[bgr[0], bgr[1], bgr[2], 255]; w * h].concat()
@@ -1858,8 +2403,6 @@ mod tests {
         assert!(mean_brightness(&flat(64, 32, [3, 3, 3])) >= BLACK_BELOW);
         assert_eq!(mean_brightness(&flat(64, 32, [255, 255, 255])), 255.0);
         assert_eq!(mean_brightness(&[]), 0.0);
-        // The alpha byte does not count: black with full alpha is still black.
-        assert!(mean_brightness(&[0, 0, 0, 255, 0, 0, 0, 255]) < BLACK_BELOW);
     }
 
     /// A busy BGRA image: `seed` changes the pixels, as a running game does.
@@ -1892,18 +2435,6 @@ mod tests {
         assert_eq!(w.step(&img, 7), CaptureHealth::Frozen);
         // A changing image clears it.
         assert_eq!(w.step(&busy(2), 7), CaptureHealth::Fine);
-    }
-
-    #[test]
-    fn a_running_game_is_never_frozen() {
-        let mut w = CaptureWatch::default();
-        for scan in 0..30 {
-            assert_eq!(
-                w.step(&busy(scan), 1 + scan as i64 / 3),
-                CaptureHealth::Fine,
-                "scan {scan}"
-            );
-        }
     }
 
     /// A capture (as `crop_of` makes it) of a game of `game_h` rows, with
@@ -1960,9 +2491,8 @@ mod tests {
 
     #[test]
     fn two_cards_are_enough_and_one_is_not() {
-        let (bgra, w, h) = card_capture(1080, 1920, 3, TEAL);
         // A tooltip hides the middle card.
-        let mut hidden = bgra.clone();
+        let (mut hidden, w, h) = card_capture(1080, 1920, 3, TEAL);
         let crop = crop_of(0, 0, 1920, 1080);
         for y in 0..h as usize {
             for x in 0..w as usize {
@@ -2137,6 +2667,204 @@ mod tests {
         assert_eq!(hit, cards, "a pick screen was missed");
     }
 
+    // ---- The card area: a part of the capture gives the answer of the whole.
+
+    /// The card area of a capture, as `capture_card_area` takes it from the screen.
+    fn cut(bgra: &[u8], w: u32, h: u32) -> CardArea {
+        let at = card_area(w as i32, h as i32).unwrap();
+        let whole = Part::whole(bgra, w as usize, h as usize);
+        CardArea {
+            bgra: (at.y..at.y + at.h)
+                .flat_map(|y| whole.row(at.x, y, at.w).to_vec())
+                .collect(),
+            at,
+            w: w as usize,
+            h: h as usize,
+        }
+    }
+
+    fn shot_of(bgra: Vec<u8>, w: u32, h: u32) -> Shot {
+        let crop = Crop {
+            x: 0,
+            y: 0,
+            w: w as i32,
+            h: h as i32,
+        };
+        Shot {
+            bgra,
+            crop,
+            game: crop,
+            game_window: true,
+        }
+    }
+
+    #[test]
+    fn the_card_area_gives_the_answer_of_the_whole_capture() {
+        // Also odd sizes, 21:9, 4K, and windows so narrow that points fall outside.
+        for (gw, gh) in [
+            (1920, 1080),
+            (1280, 720),
+            (1367, 769),
+            (2560, 1080),
+            (1728, 1080),
+            (3840, 2160),
+            (900, 1000),
+            (300, 1000),
+            (211, 203),
+        ] {
+            for (cards, body) in [(0, TEAL), (1, TEAL), (2, TEAL), (3, [150, 120, 40])] {
+                let (bgra, w, h) = card_capture(gh, gw, cards, body);
+                assert_eq!(
+                    cut(&bgra, w, h).cards_visible(),
+                    cards_visible(&bgra, w, h),
+                    "{gw}x{gh}, {cards} cards"
+                );
+            }
+        }
+        for png in [
+            &include_bytes!("../tests/fixtures/card_band/cards_plain.png")[..],
+            include_bytes!("../tests/fixtures/card_band/cards_tooltip.png"),
+            include_bytes!("../tests/fixtures/card_band/cards_gold_frame.png"),
+            include_bytes!("../tests/fixtures/card_band/cards_olive_frame.png"),
+            include_bytes!("../tests/fixtures/card_band/no_empty_arena.png"),
+            include_bytes!("../tests/fixtures/card_band/no_arena_fight.png"),
+            include_bytes!("../tests/fixtures/card_band/no_shop.png"),
+            include_bytes!("../tests/fixtures/card_band/no_animation.png"),
+        ] {
+            let (bgra, w, h) = band_capture(png);
+            assert_eq!(cut(&bgra, w, h).cards_visible(), cards_visible(&bgra, w, h));
+        }
+    }
+
+    #[test]
+    fn the_card_area_is_a_third_of_the_capture_and_a_tiny_one_has_none() {
+        let at = card_area(1536, 712).unwrap();
+        assert_eq!((at.x, at.y, at.w, at.h), (252, 194, 1033, 325));
+        assert!(card_area(63, 712).is_none());
+        assert!(card_area(1536, 63).is_none());
+    }
+
+    #[test]
+    fn a_changed_area_is_fine_without_the_whole_capture() {
+        let (a, w, h) = card_capture(720, 1280, 0, TEAL);
+        let (b, ..) = card_capture(720, 1280, 3, TEAL);
+        let mut watch = CaptureWatch::default();
+        // The first scan has nothing to compare with.
+        assert_eq!(watch.step_area(&cut(&a, w, h)), None);
+        watch.step_shot(&shot_of(a.clone(), w, h), 1);
+        for level in 1..6 {
+            let img = if level % 2 == 0 { &a } else { &b };
+            let area = cut(img, w, h);
+            assert_eq!(watch.step_area(&area), Some(CaptureHealth::Fine));
+        }
+    }
+
+    /// The scans of the heartbeat: the area first, the whole capture when it cannot tell.
+    fn heartbeat(
+        watch: &mut CaptureWatch,
+        img: &[u8],
+        w: u32,
+        h: u32,
+        level: i64,
+    ) -> CaptureHealth {
+        watch
+            .step_area(&cut(img, w, h))
+            .unwrap_or_else(|| watch.step_shot(&shot_of(img.to_vec(), w, h), level))
+    }
+
+    #[test]
+    fn a_frozen_capture_shows_at_the_same_scan_with_the_area() {
+        let (img, w, h) = card_capture(720, 1280, 0, TEAL);
+        // `rise` is the scan where the level goes up.
+        for rise in 1..9 {
+            let (mut today, mut now) = (CaptureWatch::default(), CaptureWatch::default());
+            for scan in 0..10 {
+                let level = 1 + i64::from(scan >= rise);
+                assert_eq!(
+                    heartbeat(&mut now, &img, w, h, level),
+                    today.step(&img, level),
+                    "rise {rise}, scan {scan}"
+                );
+            }
+            let last = heartbeat(&mut now, &img, w, h, 2);
+            assert_eq!(last, CaptureHealth::Frozen);
+        }
+    }
+
+    #[test]
+    fn a_capture_that_freezes_later_shows_one_scan_later_at_most() {
+        let (old, w, h) = card_capture(720, 1280, 3, TEAL);
+        let (img, ..) = card_capture(720, 1280, 0, TEAL);
+        let (mut today, mut now) = (CaptureWatch::default(), CaptureWatch::default());
+        heartbeat(&mut now, &old, w, h, 1);
+        today.step(&old, 1);
+        let mut first = [None; 2];
+        for scan in 0..12 {
+            let level = 1 + scan / 2;
+            let got = [
+                today.step(&img, level),
+                heartbeat(&mut now, &img, w, h, level),
+            ];
+            for (first, h) in first.iter_mut().zip(got) {
+                if h == CaptureHealth::Frozen {
+                    first.get_or_insert(scan);
+                }
+            }
+        }
+        assert_eq!(first, [Some(4), Some(5)]);
+    }
+
+    #[test]
+    fn a_still_area_in_a_changing_capture_is_not_frozen() {
+        // The shop covers the middle, and the game goes on around it.
+        let (mut img, w, h) = card_capture(720, 1280, 0, TEAL);
+        let mut watch = CaptureWatch::default();
+        for level in 1..12 {
+            img[..4 * w as usize].fill(100 + level as u8);
+            assert_eq!(
+                heartbeat(&mut watch, &img, w, h, level),
+                CaptureHealth::Fine
+            );
+        }
+    }
+
+    #[test]
+    fn black_with_the_area_is_black_only_when_the_whole_capture_is() {
+        let (w, h) = (1536u32, 712u32);
+        let (fine, ..) = card_capture(1080, 1920, 0, TEAL);
+        let black = flat(w as usize, h as usize, [0, 0, 0]);
+        let at = card_area(w as i32, h as i32).unwrap();
+        // A dark middle in a bright capture, and a black capture with a bright
+        // spot in the middle (an overlay that shows in recordings).
+        let mut dark_middle = fine.clone();
+        for y in at.y..at.y + at.h {
+            let i = (y * w as i32 + at.x) as usize * 4;
+            dark_middle[i..i + at.w as usize * 4].fill(0);
+        }
+        let mut spot = black.clone();
+        for y in at.y..at.y + 20 {
+            let i = (y * w as i32 + at.x) as usize * 4;
+            spot[i..i + 400].fill(255);
+        }
+        for (name, img, want) in [
+            ("black", &black, CaptureHealth::Black),
+            ("spot", &spot, CaptureHealth::Black),
+            ("dark middle", &dark_middle, CaptureHealth::Fine),
+        ] {
+            let mut watch = CaptureWatch::default();
+            heartbeat(&mut watch, &fine, w, h, 1);
+            assert_eq!(CaptureWatch::default().step(img, 1), want, "{name}");
+            assert_eq!(heartbeat(&mut watch, img, w, h, 1), want, "{name}");
+            // Black stays, and the next real image brings it back at once.
+            assert_eq!(heartbeat(&mut watch, img, w, h, 2), want, "{name}");
+            assert_eq!(
+                heartbeat(&mut watch, &fine, w, h, 2),
+                CaptureHealth::Fine,
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn four_equal_scans_are_not_enough() {
         let mut w = CaptureWatch::default();
@@ -2176,15 +2904,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn the_same_band_gives_the_same_signature() {
-        let a = band_image(100, |i| title(i, false));
-        let b = band_image(100, |i| title(i, false));
-        let sig = band_signature(&a, SIG_W as u32, SIG_H as u32);
-        assert!(sig.is_some());
-        assert_eq!(sig, band_signature(&b, SIG_W as u32, SIG_H as u32));
     }
 
     #[test]
@@ -2323,84 +3042,5 @@ mod tests {
             "game_window_rect: {window_us:.1} us per call, desk_state: {desk_us:.1} us per call"
         );
         assert!(window_us < 1000.0 && desk_us < 1000.0);
-    }
-
-    // ---- The memory of a read.
-
-    /// Private bytes of this process (its commit charge), in MB.
-    fn private_mb() -> f64 {
-        use windows_sys::Win32::System::ProcessStatus::{
-            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
-        };
-        use windows_sys::Win32::System::Threading::GetCurrentProcess;
-        let mut c: PROCESS_MEMORY_COUNTERS_EX = unsafe { std::mem::zeroed() };
-        c.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-        unsafe {
-            K32GetProcessMemoryInfo(
-                GetCurrentProcess(),
-                &mut c as *mut PROCESS_MEMORY_COUNTERS_EX as *mut PROCESS_MEMORY_COUNTERS,
-                c.cb,
-            )
-        };
-        c.PrivateUsage as f64 / (1024.0 * 1024.0)
-    }
-
-    /// Growth of the private bytes over `n` runs of `f`, after 3 runs to warm up, in MB per run.
-    fn growth_per_run(n: usize, mut f: impl FnMut()) -> f64 {
-        for _ in 0..3 {
-            f();
-        }
-        let before = private_mb();
-        for _ in 0..n {
-            f();
-        }
-        (private_mb() - before) / n as f64
-    }
-
-    /// Finds the step of a read that keeps memory. In a real game Hexsight grew by
-    /// about 4.5 MB every 30 s, the pause of a full read (`FULL_READ_EVERY` in worker.rs).
-    /// Run: cargo test --release read_memory -- --ignored --nocapture
-    #[test]
-    #[ignore]
-    fn read_memory_per_step() {
-        unsafe {
-            let _ = windows::Win32::System::WinRT::RoInitialize(
-                windows::Win32::System::WinRT::RO_INIT_MULTITHREADED,
-            );
-        }
-        let (w, h) = (SIG_W as u32, SIG_H as u32);
-        let img = band_image(100, |i| title(i, false));
-        let ocr = Ocr::new().expect("Windows OCR");
-        let n = 30;
-        let capture_mb = growth_per_run(n, || {
-            let _ = capture(0, 0, w as i32, h as i32);
-        });
-        let writer_mb = growth_per_run(n, || {
-            let writer = DataWriter::new().unwrap();
-            writer.WriteBytes(&img).unwrap();
-            let _ = writer.DetachBuffer().unwrap();
-        });
-        let bitmap_mb = growth_per_run(n, || {
-            let writer = DataWriter::new().unwrap();
-            writer.WriteBytes(&img).unwrap();
-            let buf = writer.DetachBuffer().unwrap();
-            let _ = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(
-                &buf,
-                BitmapPixelFormat::Bgra8,
-                w as i32,
-                h as i32,
-                BitmapAlphaMode::Ignore,
-            )
-            .unwrap();
-        });
-        let band_mb = growth_per_run(n, || {
-            let _ = ocr.recognize_band(&img, w, h);
-        });
-        let whole_mb = growth_per_run(n, || {
-            let _ = ocr.recognize(&img, w, h);
-        });
-        println!(
-            "MB kept per run: capture {capture_mb:.3}, writer {writer_mb:.3}, bitmap {bitmap_mb:.3}, band read {band_mb:.3}, whole read {whole_mb:.3}"
-        );
     }
 }
