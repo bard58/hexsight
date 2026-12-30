@@ -4,6 +4,8 @@ All notable changes to this project are in this file. The format follows [Keep a
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-30
+
 ### Changed
 
 - Card reading uses less processor time between pick screens: the regular check captures only the middle part with the cards, about 31% of the area. When it sees cards, or when that part is dark or does not change, Hexsight takes the whole capture as before.
@@ -18,7 +20,6 @@ All notable changes to this project are in this file. The format follows [Keep a
 ### Added
 
 - The X hides Hexsight in the Windows notification area. Click the icon to open the window. Right-click it to open the menu or quit.
-
 - Settings > Card marks has a new switch, "Show a one-line card summary". It turns the verdict line off. It is on by default.
 
 ### Fixed
